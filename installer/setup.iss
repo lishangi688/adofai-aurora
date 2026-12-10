@@ -12,7 +12,7 @@
 ; ============================================================
 
 #ifndef AppVersion
-  #define AppVersion "0.1.13.5"
+  #define AppVersion "0.1.13.6"
 #endif
 
 #define AppName "Aurora"
