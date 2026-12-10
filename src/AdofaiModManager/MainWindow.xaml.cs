@@ -55,6 +55,9 @@ public partial class MainWindow : FluentWindow
         if (page != typeof(LoaderPage))
         {
             RefreshKernelUpdateBar();
+
+            // 资源站上的内核可能比内置的新（站长手动维护），再联网确认一次
+            _ = CheckKernelUpdateOnlineAsync();
         }
 
         if (AppServices.Settings.Settings.CheckUpdatesOnStartup)
@@ -70,6 +73,12 @@ public partial class MainWindow : FluentWindow
 
     /// <summary>内置于当前版本、且比已部署的 UMM 内核更新的版本号（有更新时才非空）。</summary>
     private string? _kernelUpdateVersion;
+
+    /// <summary>上次联网查内核更新的时间（节流，避免每次切页都打接口）。</summary>
+    private DateTime _kernelOnlineCheckedAt = DateTime.MinValue;
+
+    /// <summary>站点推荐的版本（ATL 的「最新版本」标注）；站点连不上时为 null。</summary>
+    private KernelRecommendation? _kernelRecommendation;
 
     /// <summary>启动时静默检查 Aurora 自身有没有新版本（有新版本才显示提示条）。</summary>
     private async Task RunStartupAppUpdateCheckAsync()
@@ -179,47 +188,104 @@ public partial class MainWindow : FluentWindow
     }
 
     /// <summary>
-    /// 内置 UMM 内核比已部署的新时，在顶部显示提示条。
-    /// 只读本地文件（内核 json + 已部署 dll 的程序集版本），不联网。
+    /// 内核更新提示：只认站长在 ATL 上标注的「最新版本」，比已部署的新时才显示。
+    /// 内置内核可能已经跟到上游最新版，但站长还没标为最新（例如 0.34.0 有问题时），
+    /// 所以不能用「内置版本」去催用户升级；站点连不上时不提示。
     /// </summary>
     private void RefreshKernelUpdateBar()
     {
         try
         {
-            var gamePath = AppServices.Settings.Settings.GamePath;
-            if (string.IsNullOrWhiteSpace(gamePath) || !Directory.Exists(gamePath))
+            if (GetKernelState() is not { } state)
             {
                 KernelUpdateBar.Visibility = Visibility.Collapsed;
                 return;
             }
 
-            var kernel = new KernelService(new LoaderService(gamePath));
-            var deployed = kernel.GetDeployedVersion();
-            var bundled = kernel.GetBundled();
-
-            // 没部署加载器时不提示：首次安装走首次向导或「安装 / 修复加载器」
-            if (deployed is null || bundled is null ||
-                KernelService.CompareVersions(bundled.Version, deployed) <= 0 ||
-                string.Equals(
-                    AppServices.Settings.Settings.SkippedKernelVersion,
-                    bundled.Version,
-                    StringComparison.OrdinalIgnoreCase))
-            {
-                KernelUpdateBar.Visibility = Visibility.Collapsed;
-                return;
-            }
-
-            _kernelUpdateVersion = bundled.Version;
-            KernelUpdateText.Text =
-                $"UMM 内核有新版本 v{KernelService.ToDisplayVersion(bundled.Version)}"
-                + $"（当前 v{KernelService.ToDisplayVersion(deployed)}）　·　更新后重启游戏生效";
-            KernelUpdateBar.Visibility = Visibility.Visible;
+            ApplyKernelUpdateBar(state.Deployed);
         }
         catch
         {
             // 读不到就当作没有更新，不影响使用
             KernelUpdateBar.Visibility = Visibility.Collapsed;
         }
+    }
+
+    /// <summary>联网取 ATL 标注的「最新版本」，再看要不要显示提示条。</summary>
+    private async Task CheckKernelUpdateOnlineAsync()
+    {
+        if (DateTime.UtcNow - _kernelOnlineCheckedAt < TimeSpan.FromMinutes(10))
+        {
+            return;
+        }
+
+        _kernelOnlineCheckedAt = DateTime.UtcNow;
+
+        try
+        {
+            if (GetKernelState() is not { } state)
+            {
+                return;
+            }
+
+            var client = AppServices.CreateApiClient();
+            if (client is null)
+            {
+                _kernelRecommendation = null;
+                KernelUpdateBar.Visibility = Visibility.Collapsed;
+                return;
+            }
+
+            _kernelRecommendation = await new KernelBootstrapper(state.Loader).GetRecommendationAsync(client);
+            ApplyKernelUpdateBar(state.Deployed);
+        }
+        catch
+        {
+            // 联网检查失败：保持现状，不打扰用户
+        }
+    }
+
+    /// <summary>把已部署的加载器和它的版本读出来；没装加载器时返回 null（不提示）。</summary>
+    private (KernelService Kernel, LoaderService Loader, string Deployed)? GetKernelState()
+    {
+        var gamePath = AppServices.Settings.Settings.GamePath;
+        if (string.IsNullOrWhiteSpace(gamePath) || !Directory.Exists(gamePath))
+        {
+            return null;
+        }
+
+        var loader = new LoaderService(gamePath);
+        var kernel = new KernelService(loader);
+        var deployed = kernel.GetDeployedVersion();
+        return deployed is null ? null : (kernel, loader, deployed);
+    }
+
+    private void ApplyKernelUpdateBar(string deployedVersion)
+    {
+        // UMM 环境页自己有更醒目的提示，那里不重复显示
+        if ((RootNavigation.SelectedItem as INavigationViewItem)?.TargetPageType == typeof(LoaderPage))
+        {
+            KernelUpdateBar.Visibility = Visibility.Collapsed;
+            return;
+        }
+
+        if (_kernelRecommendation is not { FromSite: true } recommendation ||
+            KernelService.CompareVersions(recommendation.Version, deployedVersion) <= 0 ||
+            string.Equals(
+                AppServices.Settings.Settings.SkippedKernelVersion,
+                recommendation.Version,
+                StringComparison.OrdinalIgnoreCase))
+        {
+            KernelUpdateBar.Visibility = Visibility.Collapsed;
+            return;
+        }
+
+        _kernelUpdateVersion = recommendation.Version;
+        KernelUpdateText.Text =
+            $"UMM 内核有新版本 v{KernelService.ToDisplayVersion(recommendation.Version)}"
+            + $"（当前 v{KernelService.ToDisplayVersion(deployedVersion)}）"
+            + $"　·　来源：{AppServices.SiteDisplayName}　·　更新后重启游戏生效";
+        KernelUpdateBar.Visibility = Visibility.Visible;
     }
 
     private void OpenKernelPage_Click(object sender, RoutedEventArgs e)
@@ -303,6 +369,7 @@ public partial class MainWindow : FluentWindow
             else
             {
                 RefreshKernelUpdateBar();
+                _ = CheckKernelUpdateOnlineAsync();
             }
         }
     }

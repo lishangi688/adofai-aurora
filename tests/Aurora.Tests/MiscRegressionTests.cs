@@ -1,5 +1,6 @@
 using System.IO;
 using System.Xml.Linq;
+using AdofaiModManager.Models;
 using AdofaiModManager.Services;
 using AdofaiModManager.Views.Dialogs;
 using Xunit;
@@ -131,4 +132,45 @@ public sealed class ExternalLinksTests
         [InlineData("", "")]
         public void ToDisplayVersion_TrimsOnlyTrailingZeroSegment(string input, string expected) =>
             Assert.Equal(expected, KernelService.ToDisplayVersion(input));
+    }
+
+    /// <summary>内核推荐版本：优先用站点标注的「最新版本」，没有标注才取版本号最高的。</summary>
+    public sealed class KernelRecommendedVersionTests
+    {
+        private static ToolDetail Detail(string? declared, params string[] versions) => new()
+        {
+            Versions = versions.Select(v => new ToolVersion { VersionId = v }).ToList(),
+            LatestVersion = declared is null ? null : new ToolLatestVersion { VersionId = declared },
+        };
+
+        [Fact]
+        public void DeclaredLatest_WinsOverHigherVersionNumber()
+        {
+            // 0.34.0 有问题时，站长会把 0.33.3 标为最新
+            var detail = Detail("0.33.3", "0.34.0", "0.33.3", "0.32.5");
+
+            Assert.Equal("0.33.3", KernelBootstrapper.PickRecommendedVersion(detail)?.VersionId);
+        }
+
+        [Fact]
+        public void NoDeclaredLatest_FallsBackToHighestVersion()
+        {
+            var detail = Detail(null, "0.33.3", "0.34.0", "0.32.5");
+
+            Assert.Equal("0.34.0", KernelBootstrapper.PickRecommendedVersion(detail)?.VersionId);
+        }
+
+        [Fact]
+        public void DeclaredVersionMissing_FallsBackToHighestVersion()
+        {
+            var detail = Detail("0.35.0", "0.33.3", "0.34.0");
+
+            Assert.Equal("0.34.0", KernelBootstrapper.PickRecommendedVersion(detail)?.VersionId);
+        }
+
+        [Fact]
+        public void NoVersions_ReturnsNull()
+        {
+            Assert.Null(KernelBootstrapper.PickRecommendedVersion(Detail("0.33.3")));
+        }
     }

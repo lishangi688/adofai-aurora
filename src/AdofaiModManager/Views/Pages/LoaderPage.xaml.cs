@@ -13,6 +13,12 @@ public partial class LoaderPage : Page
 {
     private bool _busy;
 
+    /// <summary>上次联网查内核更新的时间（节流，避免每次刷新页面都打接口）。</summary>
+    private DateTime _kernelOnlineCheckedAt = DateTime.MinValue;
+
+    /// <summary>站点推荐的版本（来自 ATL 的「最新版本」标注）；站点连不上时为 null。</summary>
+    private KernelRecommendation? _kernelRecommendation;
+
     public LoaderPage()
     {
         InitializeComponent();
@@ -80,21 +86,16 @@ public partial class LoaderPage : Page
             lines.Add("本地内核包：" + string.Join("、", kernels.Select(k => $"{k.Version}({k.Source})")));
         }
 
-        // 内置内核比已部署的新时，用顶部提示条直接给「一键更新」：
-        // 以前只在详情文字里写一句「点安装 / 修复」，很容易被忽略。
-        // （资源站上的内核归站长维护、不一定跟着更新，所以必须拿内置版本比一次）
-        if (bundled is not null && deployed is not null &&
-            KernelService.CompareVersions(bundled.Version, deployed) > 0)
+        if (!string.IsNullOrWhiteSpace(bundled?.Notes))
         {
-            KernelUpdateText.Text =
-                $"内置内核有新版本 v{KernelService.ToDisplayVersion(bundled.Version)}"
-                + $"（当前 v{KernelService.ToDisplayVersion(deployed)}）　·　更新前会自动备份当前内核，可随时回退";
-            KernelUpdateBar.Visibility = Visibility.Visible;
+            lines.Add($"内核说明：{bundled!.Notes}");
         }
-        else
-        {
-            KernelUpdateBar.Visibility = Visibility.Collapsed;
-        }
+
+        // 更新提示只认站点标注的「最新版本」（见 RefreshKernelFromSiteAsync）：
+        // 内置内核可能已经跟到上游最新版，但站长还没把它标为最新（例如 0.34.0 有问题时）。
+        ApplyKernelUpdateBanner(deployed);
+
+        RefreshKernelFromSiteAsync(loader, deployed);
 
         if (status.IsInstalled)
         {
@@ -129,6 +130,56 @@ public partial class LoaderPage : Page
         RollbackButton.IsEnabled = !_busy && kernels.Count > 1;
         CheckUpdateButton.IsEnabled = !_busy;
         UpdateKernelButton.IsEnabled = !_busy;
+    }
+
+    /// <summary>
+    /// 联网确认站长在 ATL 上标注的「最新版本」，比已部署的新时才显示提示条。
+    /// 站点连不上就藏起来：内置内核不一定被站长标为最新（例如 0.34.0 有问题时），
+    /// 不能拿内置版本去催用户升级。
+    /// </summary>
+    private async void RefreshKernelFromSiteAsync(LoaderService loader, string? deployed)
+    {
+        if (deployed is null || _busy ||
+            DateTime.UtcNow - _kernelOnlineCheckedAt < TimeSpan.FromMinutes(2))
+        {
+            return;
+        }
+
+        _kernelOnlineCheckedAt = DateTime.UtcNow;
+
+        try
+        {
+            var client = BuildClient(out _);
+            if (client is null)
+            {
+                _kernelRecommendation = null;
+                KernelUpdateBar.Visibility = Visibility.Collapsed;
+                return;
+            }
+
+            _kernelRecommendation = await new KernelBootstrapper(loader).GetRecommendationAsync(client);
+            ApplyKernelUpdateBanner(deployed);
+        }
+        catch
+        {
+            // 联网失败就保持当前状态，不打扰用户
+        }
+    }
+
+    /// <summary>按缓存的推荐版本刷新顶部提示条。</summary>
+    private void ApplyKernelUpdateBanner(string? deployed)
+    {
+        if (deployed is null || _kernelRecommendation is not { FromSite: true } recommendation ||
+            KernelService.CompareVersions(recommendation.Version, deployed) <= 0)
+        {
+            KernelUpdateBar.Visibility = Visibility.Collapsed;
+            return;
+        }
+
+        KernelUpdateText.Text =
+            $"{AppServices.SiteDisplayName} 推荐的内核版本 v{KernelService.ToDisplayVersion(recommendation.Version)}"
+            + $"（当前 v{KernelService.ToDisplayVersion(deployed)}）　·　更新前会自动备份当前内核，可随时回退";
+        KernelUpdateBar.Visibility = Visibility.Visible;
     }
 
     private void SetBusy(bool busy)
@@ -208,7 +259,7 @@ public partial class LoaderPage : Page
         }
     }
 
-    /// <summary>从资源站检查内核是否有更新（只查询，不改动）。</summary>
+    /// <summary>检查内核更新（只查询，不改动）。推荐版本以 ATL 标注的「最新版本」为准。</summary>
     private async void CheckUpdate_Click(object sender, RoutedEventArgs e)
     {
         var loader = CreateLoader();
@@ -218,9 +269,7 @@ public partial class LoaderPage : Page
             return;
         }
 
-        // 站点不可用（没填 key / 连不上）时，仍然可以用内置内核做比较
         var client = BuildClient(out _);
-
         var kernel = new KernelService(loader);
         SetBusy(true);
 
@@ -231,53 +280,30 @@ public partial class LoaderPage : Page
 
             Report(true, "正在检查内核更新…");
 
-            // 资源站上的内核归站长维护，不一定会跟着软件一起更新；
-            // 所以这里同时比较「站点版本」和「内置版本」，取更高的那个。
-            // 没有 API key / 站点连不上时，也能只靠内置内核给出判断。
-            (string VersionId, string FileId, string? Sha256)? site = null;
-            if (client is not null)
-            {
-                try
-                {
-                    site = await KernelBootstrapper.FindLatestSiteKernelAsync(client);
-                }
-                catch (AdofaiToolsException)
-                {
-                    // 站点不可用：继续用内置内核比
-                }
-            }
-
-            var siteVersion = site?.VersionId;
-            var bundledVersion = bundled?.Version;
-
-            var bestVersion = siteVersion;
-            var bestSource = "ADOFAITools";
-            var useBundled = false;
-
-            if (bundledVersion is not null &&
-                (siteVersion is null || KernelService.CompareVersions(bundledVersion, siteVersion) > 0))
-            {
-                bestVersion = bundledVersion;
-                bestSource = "内置内核";
-                useBundled = true;
-            }
-
-            if (bestVersion is null)
+            // 工具库里的内核由站长维护：优先用站点标注的最新版本，
+            // 站点不可用时才退回内置内核（内置可能比站点推荐版更新，不能直接当推荐版）。
+            var recommendation = await new KernelBootstrapper(loader).GetRecommendationAsync(client);
+            if (recommendation is null)
             {
                 Report(false, "拿不到内核版本信息（站点不可用，内置内核也缺失）。");
                 return;
             }
 
-            var summary = $"站点 {siteVersion ?? "无"}　·　内置 {bundledVersion ?? "无"}　·　已部署 {current ?? "未部署"}";
+            _kernelRecommendation = recommendation;
 
-            if (current is not null && KernelService.CompareVersions(bestVersion, current) <= 0)
+            var source = recommendation.FromSite ? AppServices.SiteDisplayName : "内置内核";
+            var summary = $"推荐 {recommendation.Version}（{source}）　·　内置 {bundled?.Version ?? "无"}"
+                          + $"　·　已部署 {(current is null ? "未部署" : KernelService.ToDisplayVersion(current))}";
+
+            if (current is not null &&
+                KernelService.CompareVersions(recommendation.Version, current) <= 0)
             {
                 Report(true, $"内核已是最新（{summary}）。");
                 return;
             }
 
             var confirm = System.Windows.MessageBox.Show(
-                $"{bestSource}有更新的内核 {bestVersion}（当前：{current ?? "未部署"}）。\n\n是否更新？\n（升级前会自动备份当前内核，可回滚）",
+                $"{source}推荐的内核版本是 {recommendation.Version}（当前：{current ?? "未部署"}）。\n\n是否更新？\n（升级前会自动备份当前内核，可回滚）",
                 "内核更新",
                 System.Windows.MessageBoxButton.YesNo,
                 System.Windows.MessageBoxImage.Question);
@@ -287,28 +313,9 @@ public partial class LoaderPage : Page
                 return;
             }
 
-            if (useBundled)
-            {
-                // 用内置的：不需要下载
-                Report(new KernelBootstrapper(loader).InstallBundled());
-            }
-            else
-            {
-                var intent = await client!.CreateToolDownloadIntentAsync(site!.Value.FileId);
-                var (imported, message) = await kernel.ImportAsync(
-                    intent.Url,
-                    site.Value.VersionId,
-                    sha256: site.Value.Sha256);
-                if (imported is null)
-                {
-                    Report(false, message);
-                    return;
-                }
-
-                Report(kernel.Deploy(imported));
-            }
+            Report(await new KernelBootstrapper(loader).InstallBestAsync(client));
         }
-        catch (AdofaiToolsException ex)
+        catch (Exception ex)
         {
             Report(false, ex.Message);
         }
@@ -319,8 +326,11 @@ public partial class LoaderPage : Page
         }
     }
 
-    /// <summary>用内置内核一键更新（部署前会自动备份当前内核，可回退）。</summary>
-    private void UpdateKernelNow_Click(object sender, RoutedEventArgs e)
+    /// <summary>
+    /// 一键更新到当前可用的最新内核：资源站上有更新的版本就下载站点版本（带 SHA256 校验），
+    /// 否则用内置内核；两种方式都会先备份当前内核，可回滚。
+    /// </summary>
+    private async void UpdateKernelNow_Click(object sender, RoutedEventArgs e)
     {
         var loader = CreateLoader();
         if (loader is null)
@@ -332,11 +342,27 @@ public partial class LoaderPage : Page
         SetBusy(true);
         try
         {
-            Report(new KernelBootstrapper(loader).InstallBundled());
+            var client = BuildClient(out _);
+            var progress = new Progress<string>(text =>
+            {
+                StatusBar.Severity = InfoBarSeverity.Informational;
+                StatusBar.Title = "正在更新内核";
+                StatusBar.Message = text;
+                StatusBar.IsOpen = true;
+            });
+
+            Report(await new KernelBootstrapper(loader).InstallBestAsync(client, progress));
+        }
+        catch (Exception ex)
+        {
+            Report(false, $"更新失败：{ex.Message}");
         }
         finally
         {
             SetBusy(false);
+
+            // 让提示条和版本号立刻反映更新后的状态；下次刷新重新联网确认一次
+            _kernelOnlineCheckedAt = DateTime.MinValue;
             Refresh();
         }
     }
