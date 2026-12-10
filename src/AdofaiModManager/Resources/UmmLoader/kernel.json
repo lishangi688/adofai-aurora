@@ -1,6 +1,6 @@
 {
-  "version": "0.33.4",
+  "version": "0.33.3",
   "name": "UnityModManager",
   "upstream": "https://github.com/newman55/unity-mod-manager",
-  "note": "内置稳定内核（随软件分发）"
+  "note": "内置稳定内核（随软件分发）；Harmony 版本与内核保持一致"
 }
