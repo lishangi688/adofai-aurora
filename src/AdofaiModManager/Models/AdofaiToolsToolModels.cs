@@ -53,6 +53,12 @@ public sealed class ToolDetail
 
     public string? Summary { get; set; }
 
+    /// <summary>
+    /// 站长在站点上标注的「最新版本」。工具库里的版本由站长手动维护，
+    /// 这个标记才是推荐版本；不能简单按版本号取最高（可能把有问题的版本推给用户）。
+    /// </summary>
+    public ToolLatestVersion? LatestVersion { get; set; }
+
     public List<ToolVersion> Versions { get; set; } = [];
 }
 

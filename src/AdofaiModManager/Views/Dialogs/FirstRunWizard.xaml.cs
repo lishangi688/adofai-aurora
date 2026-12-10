@@ -263,20 +263,22 @@ public partial class FirstRunWizard : FluentWindow
 
             var diff = KernelService.CompareVersions(siteVersion, bundled.Version);
 
-            if (diff > 0)
-            {
-                Recommend(KernelChoice.Site,
-                    $"站点上的 {siteVersion} 比内置的 {bundledText} 新，推荐从 ADOFAITools 获取最新版。");
-            }
-            else if (diff == 0)
+            if (diff == 0)
             {
                 Recommend(KernelChoice.Bundled,
                     $"两边都是 {siteVersion}，推荐用内置内核——不用下载，也不受网络影响。");
             }
+            else if (diff > 0)
+            {
+                Recommend(KernelChoice.Site,
+                    $"站点上的 {siteVersion} 比内置的 {bundledText} 新，推荐从 ADOFAITools 获取。");
+            }
             else
             {
-                Recommend(KernelChoice.Bundled,
-                    $"内置的 {bundledText} 比站点的 {siteVersion} 还新，推荐用内置内核。");
+                // 工具库的版本由站长维护：站点标注的最新版本就是推荐版本，
+                // 即使版本号比内置的旧（例如新版本有问题时，站长会把稳定版标为最新）
+                Recommend(KernelChoice.Site,
+                    $"站点标注的最新版本是 {siteVersion}（内置为 {bundledText}），推荐按站点标注获取。");
             }
         }
         catch (AdofaiToolsException ex)

@@ -26,6 +26,7 @@ ADOFAI Mod Manager — 第三方组件声明
    项目:    https://github.com/pardeike/Harmony
    许可证:  MIT
    许可原文: LICENSE-Harmony-MIT.txt
+   说明:    版本随内置 UnityModManager 内核一同升级（当前 2.3.6）。
 
 4) dnlib  (文件: dnlib.dll)
    作者:    de4dot
