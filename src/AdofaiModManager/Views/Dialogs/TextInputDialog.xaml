@@ -17,6 +17,7 @@
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto" />
             <RowDefinition Height="*" />
+            <RowDefinition Height="Auto" />
         </Grid.RowDefinitions>
 
         <ui:TitleBar x:Name="TitleBarControl" Grid.Row="0">
@@ -25,17 +26,17 @@
             </ui:TitleBar.Icon>
         </ui:TitleBar>
 
-        <StackPanel Grid.Row="1" Margin="24,8,24,20">
+        <ScrollViewer Grid.Row="1" Margin="24,8,24,0" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
             <Border Style="{StaticResource Surface}" Padding="18">
                 <StackPanel>
                     <TextBlock x:Name="PromptText" LineHeight="23" TextWrapping="Wrap" />
                     <ui:TextBox x:Name="InputBox" Margin="0,14,0,0" AutomationProperties.LabeledBy="{Binding ElementName=PromptText}" />
                 </StackPanel>
             </Border>
-            <StackPanel Margin="0,20,0,0" HorizontalAlignment="Right" Orientation="Horizontal">
+        </ScrollViewer>
+            <StackPanel Grid.Row="2" Margin="0,20,24,20" HorizontalAlignment="Right" Orientation="Horizontal">
                 <ui:Button MinWidth="88" IsCancel="True" Margin="0,0,8,0" Click="Cancel_Click" Content="取消" />
                 <ui:Button MinWidth="88" IsDefault="True" Appearance="Primary" Click="Ok_Click" Content="确定" />
             </StackPanel>
-        </StackPanel>
     </Grid>
 </ui:FluentWindow>

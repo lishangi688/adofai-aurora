@@ -17,6 +17,7 @@
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto" />
             <RowDefinition Height="*" />
+            <RowDefinition Height="Auto" />
         </Grid.RowDefinitions>
 
         <ui:TitleBar x:Name="TitleBarControl" Grid.Row="0" Title="安装 / 修复加载器">
@@ -25,7 +26,8 @@
             </ui:TitleBar.Icon>
         </ui:TitleBar>
 
-        <StackPanel Grid.Row="1" Margin="24,8,24,20">
+        <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+        <StackPanel Margin="24,8,24,0">
             <TextBlock x:Name="HeadlineText" FontSize="20" FontWeight="SemiBold" TextWrapping="Wrap" Text="选择 UnityModManager 内核来源" />
             <TextBlock Style="{StaticResource Caption}" Margin="0,6,0,16" Text="选择来源后开始安装或修复加载器。" />
             <Border Style="{StaticResource Surface}" Padding="16">
@@ -55,7 +57,8 @@
                     </StackPanel>
                 </DockPanel>
             </Border>
-            <ui:Button x:Name="CancelButton" Margin="0,18,0,0" MinWidth="88" HorizontalAlignment="Right" IsCancel="True" IsDefault="True" Click="Cancel_Click" Content="取消" />
         </StackPanel>
+        </ScrollViewer>
+        <ui:Button Grid.Row="2" x:Name="CancelButton" Margin="0,18,24,20" MinWidth="88" HorizontalAlignment="Right" IsCancel="True" IsDefault="True" Click="Cancel_Click" Content="取消" />
     </Grid>
 </ui:FluentWindow>

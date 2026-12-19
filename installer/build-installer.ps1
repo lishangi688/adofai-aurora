@@ -108,11 +108,12 @@ if ($LASTEXITCODE -ne 0) { throw 'ISCC 编译失败' }
 Write-Host ''
 Write-Host "==> 4/4 生成资源站用「合并包」" -ForegroundColor Cyan
 
-# 结构：ADOFAI Mod Manager\ + Setup.exe + 说明.txt + update.json
-# 绿色版客户端解压「ADOFAI Mod Manager」文件夹即可；安装版客户端取 Setup.exe 运行。
+# 结构：Aurora\ + Setup.exe + 说明.txt + update.json
+# 绿色版客户端解压「Aurora」文件夹即可；安装版客户端取 Setup.exe 运行。
 # 文件夹刻意用产品全名，方便用户从资源站下载后直接拖到自己想放的位置。
 $portableFolder = 'Aurora'
-$stage = "dist\_allinone"
+# .NET 的文件 API 不跟随 PowerShell 的 Set-Location，统一使用脚本所在仓库的绝对路径。
+$stage = Join-Path $root 'dist\_allinone'
 if (Test-Path $stage) { Remove-Item $stage -Recurse -Force }
 New-Item -ItemType Directory -Path "$stage\$portableFolder" -Force | Out-Null
 
@@ -157,7 +158,7 @@ Remove-Item $stage -Recurse -Force
 # ⚠ 发版时务必把它和安装包、绿色版 zip 一起上传到 GitHub Release。
 Write-Host ''
 Write-Host "==> 生成 SHA256SUMS.txt" -ForegroundColor Cyan
-$sumsPath = 'dist\SHA256SUMS.txt'
+$sumsPath = Join-Path $root 'dist\SHA256SUMS.txt'
 $hashLines = @(
     "dist\Aurora-v$Version-win-x64.zip",
     "dist\installer\Aurora-Setup-$Version.exe",

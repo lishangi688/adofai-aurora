@@ -19,6 +19,7 @@ public partial class ModFileChoiceDialog : FluentWindow
         string? preferredKey)
     {
         InitializeComponent();
+        MaxHeight = SystemParameters.WorkArea.Height;
         AuroraMotion.Dialog(this);
 
         ModNameText.Text = modName;

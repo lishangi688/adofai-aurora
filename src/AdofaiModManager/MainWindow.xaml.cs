@@ -19,6 +19,17 @@ public partial class MainWindow : FluentWindow
     public MainWindow()
     {
         InitializeComponent();
+        var work = SystemParameters.WorkArea;
+        MinWidth = Math.Min(MinWidth, work.Width);
+        MinHeight = Math.Min(MinHeight, work.Height);
+        Width = Math.Min(Width, work.Width);
+        Height = Math.Min(Height, work.Height);
+        Viewport.SizeChanged += (_, _) =>
+        {
+            var scale = WindowLayout.Scale(Viewport.ActualWidth, Viewport.ActualHeight);
+            if (scale != Shell.LayoutTransform.Value.M11)
+                Shell.LayoutTransform = new System.Windows.Media.ScaleTransform(scale, scale);
+        };
 
         VersionLabel.Text = $"v{AppUpdateService.CurrentVersion}";
         Register<LaunchPage>(HomeNav);

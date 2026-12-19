@@ -14,7 +14,8 @@
                 WindowBackdropType="Mica"
                 WindowCornerPreference="Round"
                 WindowStartupLocation="CenterScreen">
-    <Grid Background="{DynamicResource CanvasBrush}">
+    <Grid x:Name="Viewport" Background="{DynamicResource CanvasBrush}">
+    <Grid x:Name="Shell">
         <Grid.ColumnDefinitions>
             <ColumnDefinition Width="194" />
             <ColumnDefinition />
@@ -78,9 +79,7 @@
                     <ColumnDefinition Width="Auto" />
                 </Grid.ColumnDefinitions>
 
-                <StackPanel Grid.Column="0"
-                            Orientation="Horizontal"
-                            VerticalAlignment="Center">
+                <DockPanel Grid.Column="0" VerticalAlignment="Center">
                     <ui:SymbolIcon Margin="0,0,10,0"
                                    VerticalAlignment="Center"
                                    Foreground="{DynamicResource TextFillColorPrimaryBrush}"
@@ -88,7 +87,7 @@
                     <TextBlock x:Name="AppUpdateText"
                                VerticalAlignment="Center"
                                TextWrapping="Wrap" />
-                </StackPanel>
+                </DockPanel>
 
                 <StackPanel Grid.Column="1"
                             Margin="12,0,0,0"
@@ -130,16 +129,14 @@
                     <ColumnDefinition Width="Auto" />
                 </Grid.ColumnDefinitions>
 
-                <StackPanel Grid.Column="0"
-                            Orientation="Horizontal"
-                            VerticalAlignment="Center">
+                <DockPanel Grid.Column="0" VerticalAlignment="Center">
                     <ui:SymbolIcon Margin="0,0,10,0"
                                    VerticalAlignment="Center"
                                    Symbol="Wrench24" />
                     <TextBlock x:Name="KernelUpdateText"
                                VerticalAlignment="Center"
                                TextWrapping="Wrap" />
-                </StackPanel>
+                </DockPanel>
 
                 <StackPanel Grid.Column="1"
                             Margin="12,0,0,0"
@@ -160,5 +157,6 @@
         </Border>
 
         <Frame x:Name="Host" Grid.Column="1" Grid.Row="3" NavigationUIVisibility="Hidden" JournalOwnership="OwnsJournal" Navigated="Host_Navigated" />
+    </Grid>
     </Grid>
 </ui:FluentWindow>

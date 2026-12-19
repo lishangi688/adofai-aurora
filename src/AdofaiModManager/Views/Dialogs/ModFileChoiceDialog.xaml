@@ -16,7 +16,9 @@
     <Grid>
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
             <RowDefinition Height="*" />
+            <RowDefinition Height="Auto" />
         </Grid.RowDefinitions>
 
         <ui:TitleBar x:Name="TitleBarControl" Grid.Row="0" Title="选择要更新的文件">
@@ -25,11 +27,11 @@
             </ui:TitleBar.Icon>
         </ui:TitleBar>
 
-        <StackPanel Grid.Row="1" Margin="24,8,24,20">
+        <StackPanel Grid.Row="1" Margin="24,8,24,0">
             <TextBlock x:Name="ModNameText"
                        FontSize="20"
                        FontWeight="SemiBold"
-                       TextWrapping="Wrap" />
+                       TextTrimming="CharacterEllipsis" ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}" />
             <TextBlock x:Name="HeadlineText"
                        Margin="0,4,0,0"
                        FontSize="13"
@@ -41,9 +43,10 @@
                        TextWrapping="Wrap"
                        Text="下次更新时，Aurora 会优先选中同一类型的文件。" />
 
-            <ListBox x:Name="FileList"
+        </StackPanel>
+            <ListBox Grid.Row="2" x:Name="FileList"
                      Background="Transparent" BorderThickness="0" Padding="0"
-                     Margin="0,14,0,0"
+                     Margin="24,14,24,0"
                      MinHeight="72"
                      MaxHeight="330"
                      SelectionMode="Single"
@@ -130,12 +133,11 @@
                 </ListBox.ItemTemplate>
             </ListBox>
 
-            <StackPanel Margin="0,18,0,0"
+            <StackPanel Grid.Row="3" Margin="0,18,24,20"
                         HorizontalAlignment="Right"
                         Orientation="Horizontal">
                 <ui:Button MinWidth="88" IsCancel="True" Margin="0,0,8,0" Click="Cancel_Click" Content="取消" />
                 <ui:Button MinWidth="88" IsDefault="True" Appearance="Primary" Click="Ok_Click" Content="更新" />
             </StackPanel>
-        </StackPanel>
     </Grid>
 </ui:FluentWindow>
