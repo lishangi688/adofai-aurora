@@ -484,7 +484,7 @@ public static class AppUpdateService
     /// 安装版优先 Setup.exe，绿色版优先普通 zip，合并包作为兼容回退。
     /// 资源站没有文件角色字段，只能按文件名判断；发布时文件名必须保持稳定。
     /// </summary>
-    private static ToolVersionFile? SelectSiteFile(ToolVersion? version, AppDistribution distribution)
+    internal static ToolVersionFile? SelectSiteFile(ToolVersion? version, AppDistribution distribution)
     {
         if (version is null)
         {
