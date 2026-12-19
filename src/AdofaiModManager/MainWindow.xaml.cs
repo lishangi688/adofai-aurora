@@ -1,6 +1,7 @@
 using System.ComponentModel;
 using System.IO;
 using System.Windows;
+using System.Windows.Media;
 using System.Windows.Media.Animation;
 using System.Windows.Threading;
 using Page = System.Windows.Controls.Page;
@@ -366,13 +367,34 @@ public partial class MainWindow : FluentWindow
         };
     }
 
-    private void Host_Navigated(object sender, System.Windows.Navigation.NavigationEventArgs e)
+    private bool _hasPage;
+    private readonly TranslateTransform _slide = new();
+
+    private async void Host_Navigated(object sender, System.Windows.Navigation.NavigationEventArgs e)
     {
         while (Host.CanGoBack) Host.RemoveBackEntry();
-        if (!SystemParameters.ClientAreaAnimation) return;
-        Host.BeginAnimation(OpacityProperty, new DoubleAnimation(0.62, 1, TimeSpan.FromMilliseconds(140))
+        if (!_hasPage)
         {
-            EasingFunction = new QuadraticEase { EasingMode = EasingMode.EaseOut }, FillBehavior = FillBehavior.Stop,
+            _hasPage = true;
+            Host.RenderTransform = _slide;
+            return;
+        }
+
+        Host.BeginAnimation(OpacityProperty, null);
+        _slide.BeginAnimation(TranslateTransform.YProperty, null);
+        Host.Opacity = 1;
+        if (!SystemParameters.ClientAreaAnimation) return;
+        Host.Opacity = 0;
+        await Dispatcher.Yield(DispatcherPriority.Loaded);
+        if (Host.Content != e.Content) return;
+        Host.Opacity = 1;
+        Host.BeginAnimation(OpacityProperty, new DoubleAnimation(0.12, 1, TimeSpan.FromMilliseconds(200))
+        {
+            FillBehavior = FillBehavior.Stop,
+        });
+        _slide.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(19, 0, TimeSpan.FromMilliseconds(265))
+        {
+            EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut }, FillBehavior = FillBehavior.Stop,
         });
     }
 

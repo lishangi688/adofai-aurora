@@ -22,69 +22,19 @@
             </DockPanel>
             <Border x:Name="Hero" Grid.Row="1" CornerRadius="18" MinHeight="288" MaxHeight="560">
                 <Border.Background>
-                    <DrawingBrush Stretch="Fill" Viewbox="0,0,960,420" ViewboxUnits="Absolute">
-                        <DrawingBrush.Drawing>
-                            <DrawingGroup>
-                                <GeometryDrawing Geometry="M0,0H960V420H0Z">
-                                    <GeometryDrawing.Brush>
-                                        <LinearGradientBrush StartPoint="0.5,0" EndPoint="0.5,1">
-                                            <GradientStop Color="#101538" Offset="0" />
-                                            <GradientStop Color="#284884" Offset="0.43" />
-                                            <GradientStop Color="#79D3D6" Offset="0.66" />
-                                            <GradientStop Color="#FBA693" Offset="0.82" />
-                                            <GradientStop Color="#20254A" Offset="1" />
-                                        </LinearGradientBrush>
-                                    </GeometryDrawing.Brush>
-                                </GeometryDrawing>
-                                <GeometryDrawing Geometry="M160,350C450,32 678,247 965,-86L965,118C756,246 468,84 160,350Z">
-                                    <GeometryDrawing.Brush>
-                                        <LinearGradientBrush StartPoint="0.4,0.55" EndPoint="0.5,1">
-                                            <GradientStop Color="#0030FFE2" />
-                                            <GradientStop Color="#AA58FFE3" Offset="0.42" />
-                                            <GradientStop Color="#0561EBD9" Offset="1" />
-                                        </LinearGradientBrush>
-                                    </GeometryDrawing.Brush>
-                                </GeometryDrawing>
-                                <GeometryDrawing Geometry="M302,260C500,22 874,157 960,2V0H410Z">
-                                    <GeometryDrawing.Brush>
-                                        <LinearGradientBrush StartPoint="0.48,0.08" EndPoint="0.58,0.6">
-                                            <GradientStop Color="#00536BFF" />
-                                            <GradientStop Color="#668C88FF" Offset="1" />
-                                        </LinearGradientBrush>
-                                    </GeometryDrawing.Brush>
-                                </GeometryDrawing>
-                                <GeometryDrawing Brush="#57669B" Geometry="M0,335L332,241 388,274 430,253 508,315 587,262 630,281 690,210 748,272 777,253 820,298 932,197 960,216V420H0Z" />
-                                <GeometryDrawing Brush="#ADCDE9" Geometry="M570,274L587,262 610,272 585,270Z M632,280L690,210 748,272 707,246 703,258 680,234 674,252 671,246Z M860,262L932,197 905,244 907,228Z" />
-                                <GeometryDrawing Brush="#343E76" Geometry="M0,231L380,241 542,357 648,282 701,314 790,271 842,282 960,195V420H0Z" />
-                                <GeometryDrawing Brush="#202953" Geometry="M0,321L440,284 614,366 770,330 882,269 930,247 960,244V420H0Z" />
-                                <GeometryDrawing Brush="#111935" Geometry="M0,228L450,345 638,390 752,372 825,343 900,328 960,286V420H0Z" />
-                                <GeometryDrawing Geometry="M0,0H960V420H0Z">
-                                    <GeometryDrawing.Brush>
-                                        <LinearGradientBrush StartPoint="0,0.5" EndPoint="0.68,0.5">
-                                            <GradientStop Color="#111630" />
-                                            <GradientStop Color="#E8182042" Offset="0.44" />
-                                            <GradientStop Color="#00121D46" Offset="1" />
-                                        </LinearGradientBrush>
-                                    </GeometryDrawing.Brush>
-                                </GeometryDrawing>
-                            </DrawingGroup>
-                        </DrawingBrush.Drawing>
-                    </DrawingBrush>
+                    <ImageBrush ImageSource="/Aurora;component/Assets/dusk.jpg" Stretch="Fill" />
                 </Border.Background>
                 <Grid>
                     <Grid.ColumnDefinitions><ColumnDefinition Width="53*" /><ColumnDefinition Width="47*" /></Grid.ColumnDefinitions>
-                    <Viewbox Grid.Column="1" Margin="0,0,0,46">
-                        <Canvas Width="440" Height="290" IsHitTestVisible="False">
-                            <Path Fill="#D6FFFFFF" Data="M48,53h2v2h-2Z M125,32h2v2h-2Z M312,48h2v2h-2Z M388,103h2v2h-2Z M83,92h1v1h-1Z M205,71h2v2h-2Z M225,20h1v1h-1Z M323,195h2v2h-2Z M110,256h2v2h-2Z M395,22h2v2h-2Z M62,143l1,5 5,1 -5,1 -1,5 -1,-5 -5,-1 5,-1Z M338,77l1,6 5,1 -5,1 -1,6 -1,-6 -5,-1 5,-1Z" />
-                            <Path Stroke="#8FFFFFFF" StrokeThickness="1.2" Data="M108,211C150,280 380,86 292,81C206,76 41,211 108,211Z" />
-                            <Path Fill="#FF9273" Data="M127,194Q167,147 260,105Q181,151 148,214Z" />
-                            <Path Fill="#79EEFF" Data="M291,105Q262,158 166,197Q244,151 263,86Z" />
-                            <Ellipse Canvas.Left="111" Canvas.Top="176" Width="48" Height="48">
-                                <Ellipse.Fill><LinearGradientBrush EndPoint="0.25,1"><GradientStop Color="#FFE29B" /><GradientStop Color="#FF5E47" Offset="0.85" /></LinearGradientBrush></Ellipse.Fill>
-                            </Ellipse>
-                            <Ellipse Canvas.Left="252" Canvas.Top="74" Width="48" Height="48">
-                                <Ellipse.Fill><LinearGradientBrush EndPoint="0.25,1"><GradientStop Color="#DCFFFF" /><GradientStop Color="#36AEFF" Offset="0.85" /></LinearGradientBrush></Ellipse.Fill>
-                            </Ellipse>
+                    <Viewbox Grid.Column="1" Stretch="Uniform" Margin="0,0,0,12" IsHitTestVisible="False">
+                        <!-- 以 (180,180) 为圆心，球心始终在半径 98 的同一直径两端。 -->
+                        <Canvas Width="360" Height="360" RenderTransformOrigin="0.5,0.5">
+                            <Canvas.RenderTransform><RotateTransform Angle="-37" /></Canvas.RenderTransform>
+                            <Ellipse Canvas.Left="82" Canvas.Top="82" Width="196" Height="196" Stroke="#B3FFF5D9" StrokeThickness="1.6" />
+                            <Path Fill="#FFB448" Data="M180,82 A98,98 0 0 1 278,180 L259,180 A88,98 0 0 0 180,82Z" />
+                            <Path Fill="#6BE2FF" Data="M180,278 A98,98 0 0 1 82,180 L101,180 A88,98 0 0 0 180,278Z" />
+                            <Ellipse Canvas.Left="245" Canvas.Top="147" Width="66" Height="66" Fill="#FF431F" Stroke="#FFB144" StrokeThickness="3" />
+                            <Ellipse Canvas.Left="49" Canvas.Top="147" Width="66" Height="66" Fill="#168AFF" Stroke="#7DEAFF" StrokeThickness="3" />
                         </Canvas>
                     </Viewbox>
                     <StackPanel Margin="34,0,0,0" VerticalAlignment="Center" TextElement.Foreground="White">
