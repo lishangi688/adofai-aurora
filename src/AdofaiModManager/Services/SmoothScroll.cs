@@ -23,9 +23,6 @@ public static class SmoothScroll
     /// <summary>每格滚轮滚动的像素数。</summary>
     private const double PixelsPerNotch = 90;
 
-    /// <summary>指数逼近的时间常数（秒），越小越"跟手"。</summary>
-    private const double TimeConstant = 0.075;
-
     /// <summary>小于该距离就直接到位。</summary>
     private const double MinStep = 0.5;
 
@@ -280,10 +277,7 @@ public static class SmoothScroll
         }
         TimeSpan? lastFrame = null;
         // 独立累积小数位移，避免高刷新率下布局取整导致动画停在终点前。
-        var position = scrollViewer.VerticalOffset;
-        // 连续滚轮输入以短时间平滑目标，避免每一格都使瞬时速度陡增。
-        var input = position;
-        var frameSeconds = 1.0 / 60;
+        var motion = new Aurora.Motion.ScrollMotion(scrollViewer.VerticalOffset);
 
         void OnRendering(object? sender, EventArgs args)
         {
@@ -294,7 +288,7 @@ public static class SmoothScroll
             var dt = lastFrame.HasValue ? (now - lastFrame.Value).TotalSeconds : 0;
             lastFrame = now;
             state.Target = Math.Min(state.Target, scrollViewer.ScrollableHeight);
-            var diff = state.Target - position;
+            var diff = state.Target - motion.Position;
 
             if (!scrollViewer.IsLoaded || !Aurora.Motion.SpringMotion.Enabled || Math.Abs(diff) <= MinStep)
             {
@@ -307,14 +301,7 @@ public static class SmoothScroll
 
             // 首帧只建立时间基准，切回前台时限制单次位移。
             if (dt <= 0) return;
-            // 依据近期帧间隔限制追赶幅度，持续低帧率时仍按实际时间推进。
-            frameSeconds += (Math.Min(dt, 0.05) - frameSeconds) * 0.1;
-            var step = Math.Min(dt, Math.Min(0.05, frameSeconds * 1.35));
-            // 反向时丢掉旧方向的剩余速度，目标也始终限制在有效区间内。
-            input = Math.Clamp(input, Math.Min(position, state.Target), Math.Max(position, state.Target));
-            input += (state.Target - input) * (1 - Math.Exp(-step / 0.018));
-            position += (input - position) * (1 - Math.Exp(-step / TimeConstant));
-            SetOffset(position);
+            SetOffset(motion.Advance(state.Target, dt));
         }
 
         state.Handler = OnRendering;
