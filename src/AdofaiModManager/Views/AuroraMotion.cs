@@ -44,11 +44,15 @@ internal static class AuroraMotion
         }
     }
 
-    internal static Task ExitAsync(Page page)
+    internal static Task ExitAsync(Page page) => ExitAsync(page, Sections(page));
+
+    internal static Task ExitGroupAsync(ScrollViewer group) => ExitAsync(group, [group]);
+
+    private static Task ExitAsync(FrameworkElement owner, IEnumerable<FrameworkElement> sections)
     {
         if (!Enabled) return Task.CompletedTask;
         var index = 0;
-        foreach (var section in Sections(page))
+        foreach (var section in sections)
         {
             if (section.Visibility != Visibility.Visible) continue;
             if (section.RenderTransform is not TranslateTransform transform) continue;
@@ -65,30 +69,25 @@ internal static class AuroraMotion
         var startTime = Stopwatch.GetTimestamp();
         void Tick(object? sender, EventArgs args)
         {
-            if (page.IsVisible && Stopwatch.GetElapsedTime(startTime).TotalMilliseconds < 75) return;
+            if (owner.IsVisible && Stopwatch.GetElapsedTime(startTime).TotalMilliseconds < 75) return;
             CompositionTarget.Rendering -= Tick;
-            page.IsVisibleChanged -= VisibilityChanged;
+            owner.IsVisibleChanged -= VisibilityChanged;
             done.TrySetResult();
         }
         void VisibilityChanged(object sender, DependencyPropertyChangedEventArgs args) => Tick(null, EventArgs.Empty);
-        page.IsVisibleChanged += VisibilityChanged;
+        owner.IsVisibleChanged += VisibilityChanged;
         CompositionTarget.Rendering += Tick;
         return done.Task;
     }
 
-    internal static void EnterGroup(ScrollViewer group)
-    {
-        group.BeginAnimation(UIElement.OpacityProperty, null);
-        if (group.RenderTransform == Transform.Identity) group.RenderTransform = new TranslateTransform();
-        if (group.RenderTransform is not TranslateTransform transform) return;
-        SpringMotion.Move(group, transform, 0, from: 12);
-        if (Enabled) group.BeginAnimation(UIElement.OpacityProperty, Move(0.15, 1, 155));
-    }
+    // 与从侧栏进入设置时一致：内容排在标题、分组栏之后。
+    internal static void EnterGroup(ScrollViewer group, bool resume) => Enter([group], resume, 2);
 
-    internal static void Enter(Page page, bool resume = false)
+    internal static void Enter(Page page, bool resume = false) => Enter(Sections(page), resume, 0);
+
+    private static void Enter(IEnumerable<FrameworkElement> sections, bool resume, int index)
     {
-        var index = 0;
-        foreach (var section in Sections(page))
+        foreach (var section in sections)
         {
             var opacity = section.Opacity;
             if (section.RenderTransform is TranslateTransform previous)

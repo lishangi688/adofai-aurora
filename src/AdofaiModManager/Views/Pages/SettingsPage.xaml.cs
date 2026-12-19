@@ -45,11 +45,29 @@ public partial class SettingsPage : Page
     {
         InitializeComponent();
         NavigationKeys.Attach(Tabs, Orientation.Horizontal, GeneralTab, SourcesTab, UpdatesTab, DiagnosticsTab);
-        foreach (var group in ((Grid)Content).Children.OfType<ScrollViewer>())
-            group.IsVisibleChanged += (_, e) =>
+        var current = GeneralGroup;
+        var revision = 0;
+        void RegisterGroup(RadioButton tab, ScrollViewer group)
+        {
+            tab.Checked += async (_, _) =>
             {
-                if (IsLoaded && (bool)e.NewValue) AuroraMotion.EnterGroup(group);
+                var request = ++revision;
+                var resume = current == group;
+                if (!resume && IsVisible) await AuroraMotion.ExitGroupAsync(current);
+                if (request != revision) return;
+                if (!resume)
+                {
+                    current.Visibility = Visibility.Collapsed;
+                    current = group;
+                    current.Visibility = Visibility.Visible;
+                }
+                if (IsVisible) AuroraMotion.EnterGroup(current, resume);
             };
+        }
+        RegisterGroup(GeneralTab, GeneralGroup);
+        RegisterGroup(SourcesTab, SourcesGroup);
+        RegisterGroup(UpdatesTab, UpdatesGroup);
+        RegisterGroup(DiagnosticsTab, DiagnosticsGroup);
 
         var settings = AppServices.Settings.Settings;
 

@@ -36,7 +36,6 @@
                 </Setter.Value>
             </Setter>
         </Style>
-        <BooleanToVisibilityConverter x:Key="ShowGroup" />
     </Page.Resources>
     <Grid Margin="32,16,20,22" MaxWidth="1320">
         <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition /></Grid.RowDefinitions>
@@ -48,7 +47,7 @@
             <RadioButton x:Name="DiagnosticsTab" Style="{StaticResource SettingTab}" Content="诊断与反馈" />
         </WrapPanel>
         <ScrollViewer Grid.Row="2" svc:SmoothScroll.IsEnabled="True" VerticalScrollBarVisibility="Auto"
-                      Visibility="{Binding IsChecked, ElementName=GeneralTab, Converter={StaticResource ShowGroup}}">
+                      x:Name="GeneralGroup">
         <StackPanel>
 
             <!-- 外观 -->
@@ -142,7 +141,7 @@
         </StackPanel>
         </ScrollViewer>
         <ScrollViewer Grid.Row="2" svc:SmoothScroll.IsEnabled="True" VerticalScrollBarVisibility="Auto"
-                      Visibility="{Binding IsChecked, ElementName=SourcesTab, Converter={StaticResource ShowGroup}}">
+                      x:Name="SourcesGroup" Visibility="Collapsed">
         <StackPanel>
             <Border Style="{StaticResource SettingsCard}"><StackPanel>
             <TextBlock Style="{StaticResource CardTitle}" Text="Mod 来源" />
@@ -323,7 +322,7 @@
         </StackPanel>
         </ScrollViewer>
         <ScrollViewer Grid.Row="2" svc:SmoothScroll.IsEnabled="True" VerticalScrollBarVisibility="Auto"
-                      Visibility="{Binding IsChecked, ElementName=UpdatesTab, Converter={StaticResource ShowGroup}}">
+                      x:Name="UpdatesGroup" Visibility="Collapsed">
         <StackPanel>
             <Border Style="{StaticResource SettingsCard}"><StackPanel>
             <TextBlock Style="{StaticResource CardTitle}" Text="更新检查" />
@@ -389,7 +388,7 @@
         </StackPanel>
         </ScrollViewer>
         <ScrollViewer Grid.Row="2" svc:SmoothScroll.IsEnabled="True" VerticalScrollBarVisibility="Auto"
-                      Visibility="{Binding IsChecked, ElementName=DiagnosticsTab, Converter={StaticResource ShowGroup}}">
+                      x:Name="DiagnosticsGroup" Visibility="Collapsed">
             <Border Style="{StaticResource SettingsCard}" VerticalAlignment="Top"><StackPanel>
             <TextBlock Style="{StaticResource CardTitle}" Text="诊断与反馈" />
             <CheckBox x:Name="DiagnosticLogBox"
