@@ -287,6 +287,18 @@ public static class SourceHttp
         return client;
     }
 
+    internal static bool LooksLikeArchive(string? contentType, string finalName)
+    {
+        // 部分来源的跳转落在发布页，即使地址以 .zip 结尾也不能安装网页。
+        if (string.Equals(contentType, "text/html", StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(contentType, "application/xhtml+xml", StringComparison.OrdinalIgnoreCase)) return false;
+
+        return finalName.EndsWith(".zip", StringComparison.OrdinalIgnoreCase) ||
+            (contentType != null && (contentType.Contains("zip", StringComparison.OrdinalIgnoreCase) ||
+                contentType.Contains("octet-stream", StringComparison.OrdinalIgnoreCase) ||
+                contentType.Contains("compressed", StringComparison.OrdinalIgnoreCase)));
+    }
+
     /// <summary>
     /// 校验一个下载地址：**手动跟随 302**（只有这样才能拿到真实的最终文件名 ——
     /// 用来判断"这个包是不是 MelonLoader 版"），并如实判断是不是压缩包。
@@ -339,12 +351,7 @@ public static class SourceHttp
 
                 // 判断"是不是压缩包"只看证据：Content-Type + 最终 URL 的后缀。
                 // 注意：不能用兜底文件名来判断，否则会把跳到网页的情况误判成压缩包。
-                var isArchive =
-                    (contentType is not null
-                     && (contentType.Contains("zip", StringComparison.OrdinalIgnoreCase)
-                         || contentType.Contains("octet-stream", StringComparison.OrdinalIgnoreCase)
-                         || contentType.Contains("compressed", StringComparison.OrdinalIgnoreCase)))
-                    || finalName.EndsWith(".zip", StringComparison.OrdinalIgnoreCase);
+                var isArchive = LooksLikeArchive(contentType, finalName);
 
                 var displayName = finalName.Contains('.') ? finalName : fallbackName;
                 return new RemoteDownload(current, displayName, size, contentType, isArchive);
