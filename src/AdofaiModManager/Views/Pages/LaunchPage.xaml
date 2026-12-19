@@ -18,7 +18,8 @@
                         <TextBlock Text="打开游戏目录" />
                     </StackPanel>
                 </Button>
-                <TextBlock />
+                <ComboBox x:Name="Instances" Margin="18,0,16,0" MaxWidth="320" HorizontalAlignment="Left"
+                          DisplayMemberPath="Name" AutomationProperties.Name="当前实例" SelectionChanged="InstanceChanged" />
             </DockPanel>
             <Border x:Name="Hero" Grid.Row="1" CornerRadius="18" MinHeight="288" MaxHeight="560">
                 <Grid>

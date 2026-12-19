@@ -47,10 +47,11 @@ public partial class FirstRunWizard : FluentWindow
         SetStep(1);
     }
 
-    private static LoaderService? CreateLoader()
+    private LoaderService? CreateLoader()
     {
         var gamePath = AppServices.Settings.Settings.GamePath;
-        if (string.IsNullOrWhiteSpace(gamePath) || !Directory.Exists(gamePath))
+        if (string.IsNullOrWhiteSpace(gamePath) || !InstanceCatalog.Valid(gamePath) ||
+            AppServices.Instances.Find(GamePathBox.Text) != AppServices.Instances.Active)
         {
             return null;
         }
@@ -106,8 +107,11 @@ public partial class FirstRunWizard : FluentWindow
 
     private void GamePathBox_TextChanged(object sender, TextChangedEventArgs e)
     {
-        AppServices.Settings.Settings.GamePath = SteamGameLocator.NormalizePath(GamePathBox.Text);
-        AppServices.Settings.Save();
+        if (!AppServices.SelectDirectory(GamePathBox.Text, out var error))
+        {
+            GameStatusText.Text = error;
+            return;
+        }
         UpdateGameStatus();
     }
 

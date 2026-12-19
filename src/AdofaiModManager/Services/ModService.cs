@@ -79,7 +79,9 @@ public sealed class ModService
         }
     }
 
-    public IReadOnlyList<InstalledMod> Scan()
+    public IReadOnlyList<InstalledMod> Scan() => Scan(recover: true);
+
+    internal IReadOnlyList<InstalledMod> Scan(bool recover)
     {
         var result = new List<InstalledMod>();
 
@@ -91,7 +93,7 @@ public sealed class ModService
         // 清理 / 恢复临时目录要和安装互斥：安装进行中时 .aurora-new-* / .aurora-old-* 正在使用，
         // 这时清理会删掉正在合并的暂存目录，或者把刚挪开的旧版本"恢复"回去。
         // 拿不到锁就跳过这一次清理（列表照常扫描，下次再清）；用 Wait(0) 不会因为嵌套调用而死锁。
-        if (OperationGate.Wait(0))
+        if (recover && OperationGate.Wait(0))
         {
             try
             {

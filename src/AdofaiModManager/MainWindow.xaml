@@ -43,6 +43,7 @@
                 </StackPanel>
                 <StackPanel>
                     <RadioButton x:Name="HomeNav" GroupName="Pages" Style="{StaticResource RailItem}" Tag="&#xE768;" Content="启动" />
+                    <RadioButton x:Name="InstancesNav" GroupName="Pages" Style="{StaticResource RailItem}" Tag="&#xE8B7;" Content="版本管理" />
                     <TextBlock Style="{StaticResource Caption}" Margin="28,28,0,8" Text="Mod 管理" />
                     <RadioButton x:Name="OnlineNav" GroupName="Pages" Style="{StaticResource RailItem}" Tag="&#xE774;" Content="在线 Mod" />
                     <RadioButton x:Name="InstalledNav" GroupName="Pages" Style="{StaticResource RailItem}" Tag="&#xECAA;">

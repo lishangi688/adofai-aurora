@@ -182,8 +182,11 @@ public partial class LoaderPage : Page
         KernelUpdateBar.Visibility = Visibility.Visible;
     }
 
+    private IDisposable? _lease;
     private void SetBusy(bool busy)
     {
+        if (busy) _lease ??= AppServices.HoldInstance();
+        else { _lease?.Dispose(); _lease = null; }
         _busy = busy;
         InstallButton.IsEnabled = !busy;
         UninstallButton.IsEnabled = !busy;

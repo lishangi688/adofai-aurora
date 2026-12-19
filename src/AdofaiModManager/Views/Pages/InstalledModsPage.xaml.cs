@@ -83,7 +83,7 @@ public partial class InstalledModsPage : Page
         }
         try
         {
-            var scanned = await Task.Run(() => string.IsNullOrWhiteSpace(path) || !Directory.Exists(path)
+            var scanned = await Task.Run(() => string.IsNullOrWhiteSpace(path) || !InstanceCatalog.Valid(path)
                 ? Array.Empty<InstalledMod>() : new ModService(path).Scan());
             if (revision != _revision || !IsLoaded || path != AppServices.Settings.Settings.GamePath)
                 return "列表已发生变化，请重新刷新";
@@ -101,7 +101,7 @@ public partial class InstalledModsPage : Page
     private static ModService? CreateService()
     {
         var gamePath = AppServices.Settings.Settings.GamePath;
-        if (string.IsNullOrWhiteSpace(gamePath) || !Directory.Exists(gamePath))
+        if (string.IsNullOrWhiteSpace(gamePath) || !InstanceCatalog.Valid(gamePath))
         {
             return null;
         }
@@ -403,6 +403,7 @@ public partial class InstalledModsPage : Page
         }
 
         // 安装可能要处理很大的旧 Mod 目录（硬链接通常很快，但不要阻塞 UI 线程）
+        using var lease = AppServices.HoldInstance();
         _busy = true;
         var button = sender as FrameworkElement;
         if (button is not null)
@@ -715,6 +716,7 @@ public partial class InstalledModsPage : Page
             return;
         }
 
+        using var lease = AppServices.HoldInstance();
         _busy = true;
         StatusBar.Severity = InfoBarSeverity.Informational;
         StatusBar.Title = "正在更新";

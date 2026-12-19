@@ -28,7 +28,18 @@ public partial class SettingsPage : Page
             "1",
             StringComparison.Ordinal);
 
-    private readonly bool _ready;
+    private bool _ready;
+
+    private void SyncGame()
+    {
+        _ready = false;
+        GamePathBox.Text = AppServices.Settings.Settings.GamePath ?? "";
+        GameVersionBox.Text = AppServices.Settings.Settings.GameVersionOverride ?? "";
+        GameVersionBox.IsEnabled = AppServices.Instances.Active != null;
+        _ready = true;
+        UpdateGameStatus();
+        UpdateGameVersionStatus();
+    }
 
     public SettingsPage()
     {
@@ -80,6 +91,7 @@ public partial class SettingsPage : Page
         Loaded += (_, _) => PageScrollFix.DisableOuterPageScrolling(this);
         Loaded += async (_, _) =>
         {
+            SyncGame();
             await LaunchBackground.InitializeAsync();
             ShowBackground();
         };
@@ -247,8 +259,16 @@ public partial class SettingsPage : Page
             return;
         }
 
-        AppServices.Settings.Settings.GamePath = SteamGameLocator.NormalizePath(GamePathBox.Text);
-        AppServices.Settings.Save();
+        if (!AppServices.SelectDirectory(GamePathBox.Text, out var error))
+        {
+            GameStatusText.Text = error;
+            GameVersionBox.IsEnabled = false;
+            return;
+        }
+        _ready = false;
+        GameVersionBox.IsEnabled = true;
+        GameVersionBox.Text = AppServices.Settings.Settings.GameVersionOverride ?? "";
+        _ready = true;
         UpdateGameStatus();
         UpdateGameVersionStatus();
     }
@@ -261,6 +281,7 @@ public partial class SettingsPage : Page
         }
 
         AppServices.Settings.Settings.GameVersionOverride = GameVersionBox.Text.Trim();
+        if (AppServices.Instances.Active is { } active) active.GameVersionOverride = GameVersionBox.Text.Trim();
         AppServices.Settings.Save();
         UpdateGameVersionStatus();
     }
@@ -798,7 +819,7 @@ public partial class SettingsPage : Page
 
         // 向导里可能改了游戏目录 / 资源站，刷新一下界面
         var settings = AppServices.Settings.Settings;
-        GamePathBox.Text = settings.GamePath ?? string.Empty;
+        SyncGame();
         ApiBaseUrlBox.Text = settings.ApiBaseUrl;
         ApiKeyBox.Password = settings.ApiKey ?? string.Empty;
 

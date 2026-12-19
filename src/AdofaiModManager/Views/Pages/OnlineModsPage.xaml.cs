@@ -254,7 +254,7 @@ public partial class OnlineModsPage : Page
     private static ModService? BuildModService()
     {
         var gamePath = AppServices.Settings.Settings.GamePath;
-        if (string.IsNullOrWhiteSpace(gamePath) || !Directory.Exists(gamePath))
+        if (string.IsNullOrWhiteSpace(gamePath) || !InstanceCatalog.Valid(gamePath))
         {
             return null;
         }
@@ -1454,6 +1454,7 @@ public partial class OnlineModsPage : Page
 
     private async void Install_Click(object sender, RoutedEventArgs e)
     {
+        using var lease = AppServices.HoldInstance();
         if (_detail is null)
         {
             return;

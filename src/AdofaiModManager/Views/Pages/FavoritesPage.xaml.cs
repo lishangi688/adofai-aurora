@@ -112,7 +112,7 @@ public partial class FavoritesPage : Page
     private static ModService? BuildModService()
     {
         var gamePath = AppServices.Settings.Settings.GamePath;
-        if (string.IsNullOrWhiteSpace(gamePath) || !Directory.Exists(gamePath))
+        if (string.IsNullOrWhiteSpace(gamePath) || !InstanceCatalog.Valid(gamePath))
         {
             return null;
         }
@@ -144,6 +144,7 @@ public partial class FavoritesPage : Page
             return;
         }
 
+        using var lease = AppServices.HoldInstance();
         _busy = true;
         try
         {

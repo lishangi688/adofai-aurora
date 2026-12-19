@@ -25,6 +25,7 @@ public partial class MainWindow : FluentWindow
 
         VersionLabel.Text = $"v{AppUpdateService.CurrentVersion}";
         Register<LaunchPage>(HomeNav);
+        Register<InstancesPage>(InstancesNav);
         Register<OnlineModsPage>(OnlineNav);
         Register<InstalledModsPage>(InstalledNav);
         Register<FavoritesPage>(FavoritesNav);
@@ -36,7 +37,12 @@ public partial class MainWindow : FluentWindow
         };
 
         AppServices.Updates.Changed += OnUpdatesChanged;
-        Closed += (_, _) => AppServices.Updates.Changed -= OnUpdatesChanged;
+        AppServices.InstanceChanged += OnInstanceChanged;
+        Closed += (_, _) =>
+        {
+            AppServices.Updates.Changed -= OnUpdatesChanged;
+            AppServices.InstanceChanged -= OnInstanceChanged;
+        };
         Loaded += MainWindow_Loaded;
         Closing += MainWindow_Closing;
     }
@@ -320,21 +326,33 @@ public partial class MainWindow : FluentWindow
                 return "请先选择游戏目录";
             }
 
+            var updates = AppServices.Updates;
+            if (!InstanceCatalog.Valid(gamePath)) return "请先重新定位游戏目录";
             var mods = await Task.Run(() => new ModService(gamePath).Scan());
-            if (gamePath != AppServices.Settings.Settings.GamePath) return "游戏目录已更改";
+            if (updates != AppServices.Updates) return "游戏目录已更改";
             if (mods.Count == 0)
             {
                 return "尚未安装 Mod";
             }
 
-            await AppServices.Updates.CheckAllAsync(mods, forceRefresh: manual);
-            var failed = mods.Count(m => AppServices.Updates.Get(m.UpdateKey)?.Success != true);
+            await updates.CheckAllAsync(mods, forceRefresh: manual);
+            if (updates != AppServices.Updates) return "游戏目录已更改";
+            var failed = mods.Count(m => updates.Get(m.UpdateKey)?.Success != true);
             return failed == 0 ? "检查完成" : $"{failed} 个 Mod 未能检查更新";
         }
         catch
         {
             return "检查失败，请稍后重试";
         }
+    }
+
+    private void OnInstanceChanged(UpdateCenter previous)
+    {
+        previous.Changed -= OnUpdatesChanged;
+        AppServices.Updates.Changed += OnUpdatesChanged;
+        _check = null;
+        KernelUpdateBar.Visibility = Visibility.Collapsed;
+        UpdateBadge();
     }
 
     private void OnUpdatesChanged()
@@ -365,6 +383,7 @@ public partial class MainWindow : FluentWindow
     {
         _routes.Add(typeof(T).Name, item);
         T? cached = null;
+        UpdateCenter? context = null;
         item.Checked += async (_, _) =>
         {
             var request = ++_navigation;
@@ -378,6 +397,9 @@ public partial class MainWindow : FluentWindow
 #if AURORA_PROBE
             _probe.Mark("dispatch");
 #endif
+            if (context != AppServices.Updates && item != HomeNav && item != InstancesNav && item != SettingsNav)
+                cached = null;
+            context = AppServices.Updates;
             cached ??= new T();
 #if AURORA_PROBE
             _probe.Mark("constructed");
@@ -394,6 +416,12 @@ public partial class MainWindow : FluentWindow
 #if AURORA_PROBE
             _probe.Mark("navigate");
 #endif
+            // 退场期间仍能在首页切换目录，不能显示切换前构造的页面。
+            if (context != AppServices.Updates && item != HomeNav && item != InstancesNav && item != SettingsNav)
+            {
+                context = AppServices.Updates;
+                cached = new T();
+            }
             if (Host.Content == cached) AuroraMotion.Enter(cached);
             else Host.Navigate(cached);
             AppServices.Settings.Settings.LastPage = typeof(T).Name;

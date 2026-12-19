@@ -1,0 +1,40 @@
+<Page x:Class="AdofaiModManager.Views.Pages.InstancesPage"
+      xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+      xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+      Title="版本管理" Foreground="{DynamicResource TextFillColorPrimaryBrush}">
+    <Grid Margin="32,16,32,24">
+        <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition/></Grid.RowDefinitions>
+        <DockPanel>
+            <Button DockPanel.Dock="Right" Style="{StaticResource Action}" Click="Add_Click" Content="＋ 添加实例" />
+            <TextBlock Style="{StaticResource PageHeading}" Text="版本管理" />
+        </DockPanel>
+        <TextBlock x:Name="Hint" Grid.Row="1" Style="{StaticResource Caption}" TextWrapping="Wrap" Margin="0,8,0,18" />
+        <ScrollViewer Grid.Row="2" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+            <ItemsControl x:Name="Cards">
+                <ItemsControl.ItemTemplate>
+                    <DataTemplate>
+                        <Border Style="{StaticResource Surface}" Padding="20" Margin="0,0,8,12">
+                            <StackPanel>
+                                <DockPanel>
+                                    <TextBlock DockPanel.Dock="Right" Text="当前实例" Visibility="{Binding Current}" FontWeight="SemiBold" />
+                                    <TextBlock Text="{Binding Item.Name}" Style="{StaticResource SectionHeading}" TextWrapping="Wrap" />
+                                </DockPanel>
+                                <TextBlock Margin="0,8,0,4" Text="{Binding Status}" TextWrapping="Wrap" />
+                                <TextBlock Text="{Binding Item.Path}" Style="{StaticResource Caption}" TextWrapping="Wrap" />
+                                <WrapPanel Margin="-8,10,0,0">
+                                    <WrapPanel.Resources><Style TargetType="Button" BasedOn="{StaticResource Action}"><Setter Property="Margin" Value="8,6,0,0"/></Style></WrapPanel.Resources>
+                                    <Button Content="设为当前" Click="Select_Click" Visibility="{Binding Inactive}" />
+                                    <Button Content="前往启动" Click="Home_Click" />
+                                    <Button Content="打开目录" Click="Open_Click" />
+                                    <Button Content="重命名" Click="Rename_Click" />
+                                    <Button Content="重新定位" Click="Relocate_Click" />
+                                    <Button Content="移除记录" Click="Remove_Click" />
+                                </WrapPanel>
+                            </StackPanel>
+                        </Border>
+                    </DataTemplate>
+                </ItemsControl.ItemTemplate>
+            </ItemsControl>
+        </ScrollViewer>
+    </Grid>
+</Page>

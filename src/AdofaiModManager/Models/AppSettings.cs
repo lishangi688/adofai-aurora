@@ -7,6 +7,8 @@ public sealed class AppSettings
 {
     /// <summary>游戏安装目录（含 A Dance of Fire and Ice.exe）</summary>
     public string? GamePath { get; set; }
+    public List<GameInstance> GameInstances { get; set; } = [];
+    public string? ActiveInstanceId { get; set; }
 
     /// <summary>资源站接口地址</summary>
     public string ApiBaseUrl { get; set; } = "https://www.adofaitools.top";
