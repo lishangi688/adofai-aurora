@@ -44,6 +44,7 @@ public partial class SettingsPage : Page
     public SettingsPage()
     {
         InitializeComponent();
+        NavigationKeys.Attach(Tabs, Orientation.Horizontal, GeneralTab, SourcesTab, UpdatesTab, DiagnosticsTab);
 
         var settings = AppServices.Settings.Settings;
 

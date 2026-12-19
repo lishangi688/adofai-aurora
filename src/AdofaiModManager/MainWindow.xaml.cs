@@ -28,6 +28,8 @@ public partial class MainWindow : FluentWindow
         Register<FavoritesPage>(FavoritesNav);
         Register<LoaderPage>(LoaderNav);
         Register<SettingsPage>(SettingsNav);
+        NavigationKeys.Attach(Rail, System.Windows.Controls.Orientation.Vertical,
+            HomeNav, InstancesNav, OnlineNav, InstalledNav, FavoritesNav, LoaderNav, SettingsNav);
         Rail.SizeChanged += (_, _) =>
         {
             if (_currentItem != null) AuroraMotion.Select(Rail, Indicator, _currentItem, false);

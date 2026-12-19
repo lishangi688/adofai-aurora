@@ -14,6 +14,7 @@
             <Setter Property="Margin" Value="0,0,0,12" />
         </Style>
         <Style x:Key="SettingTab" TargetType="RadioButton">
+            <Setter Property="FocusVisualStyle" Value="{StaticResource NavigationFocus}" />
             <Setter Property="Cursor" Value="Hand" />
             <Setter Property="Margin" Value="0,0,6,0" />
             <Setter Property="Foreground" Value="{DynamicResource MutedBrush}" />
@@ -40,7 +41,7 @@
     <Grid Margin="32,16,20,22" MaxWidth="1320">
         <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition /></Grid.RowDefinitions>
         <TextBlock Style="{StaticResource PageHeading}" Text="设置" />
-        <WrapPanel Grid.Row="1" Margin="0,14,0,16">
+        <WrapPanel x:Name="Tabs" Grid.Row="1" Margin="0,14,0,16">
             <RadioButton x:Name="GeneralTab" Style="{StaticResource SettingTab}" Content="外观与游戏" IsChecked="True" />
             <RadioButton x:Name="SourcesTab" Style="{StaticResource SettingTab}" Content="Mod 来源" />
             <RadioButton x:Name="UpdatesTab" Style="{StaticResource SettingTab}" Content="更新与关于" />
