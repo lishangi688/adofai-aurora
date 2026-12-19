@@ -5,8 +5,8 @@
     <Grid Margin="32,16,32,24">
         <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition/></Grid.RowDefinitions>
         <DockPanel>
-            <Button DockPanel.Dock="Right" Style="{StaticResource Action}" Click="Add_Click" Content="＋ 添加实例" />
-            <TextBlock Style="{StaticResource PageHeading}" Text="版本管理" />
+            <Button DockPanel.Dock="Right" Style="{StaticResource Action}" Background="{DynamicResource SelectionBrush}" Click="Add_Click" Content="＋ 添加实例" />
+            <TextBlock Style="{StaticResource PageHeading}" VerticalAlignment="Center" Text="版本管理" />
         </DockPanel>
         <TextBlock x:Name="Hint" Grid.Row="1" Style="{StaticResource Caption}" TextWrapping="Wrap" Margin="0,8,0,18" />
         <ScrollViewer Grid.Row="2" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
@@ -16,13 +16,23 @@
                         <Border Style="{StaticResource Surface}" Padding="20" Margin="0,0,8,12">
                             <StackPanel>
                                 <DockPanel>
-                                    <TextBlock DockPanel.Dock="Right" Text="当前实例" Visibility="{Binding Current}" FontWeight="SemiBold" />
-                                    <TextBlock Text="{Binding Item.Name}" Style="{StaticResource SectionHeading}" TextWrapping="Wrap" />
+                                    <Border DockPanel.Dock="Right" Visibility="{Binding Current}" VerticalAlignment="Center"
+                                            Margin="12,0,0,0" Padding="10,4" CornerRadius="8" Background="{DynamicResource SelectionBrush}">
+                                        <TextBlock Text="当前实例" Foreground="{DynamicResource SignalBrush}" FontWeight="SemiBold" />
+                                    </Border>
+                                    <TextBlock Text="{Binding Item.Name}" Style="{StaticResource SectionHeading}" Margin="0"
+                                               VerticalAlignment="Center" TextWrapping="Wrap" />
                                 </DockPanel>
                                 <TextBlock Margin="0,8,0,4" Text="{Binding Status}" TextWrapping="Wrap" />
                                 <TextBlock Text="{Binding Item.Path}" Style="{StaticResource Caption}" TextWrapping="Wrap" />
-                                <WrapPanel Margin="-8,10,0,0">
-                                    <WrapPanel.Resources><Style TargetType="Button" BasedOn="{StaticResource Action}"><Setter Property="Margin" Value="8,6,0,0"/></Style></WrapPanel.Resources>
+                                <WrapPanel Margin="0,10,0,0">
+                                    <WrapPanel.Resources>
+                                        <Style TargetType="Button" BasedOn="{StaticResource Action}">
+                                            <Setter Property="Margin" Value="0,6,8,0" />
+                                            <Setter Property="Padding" Value="12,8" />
+                                            <Setter Property="Background" Value="{DynamicResource HoverBrush}" />
+                                        </Style>
+                                    </WrapPanel.Resources>
                                     <Button Content="设为当前" Click="Select_Click" Visibility="{Binding Inactive}" />
                                     <Button Content="前往启动" Click="Home_Click" />
                                     <Button Content="打开目录" Click="Open_Click" />

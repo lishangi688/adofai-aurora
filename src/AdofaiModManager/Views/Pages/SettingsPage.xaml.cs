@@ -45,6 +45,11 @@ public partial class SettingsPage : Page
     {
         InitializeComponent();
         NavigationKeys.Attach(Tabs, Orientation.Horizontal, GeneralTab, SourcesTab, UpdatesTab, DiagnosticsTab);
+        foreach (var group in ((Grid)Content).Children.OfType<ScrollViewer>())
+            group.IsVisibleChanged += (_, e) =>
+            {
+                if (IsLoaded && (bool)e.NewValue) AuroraMotion.EnterGroup(group);
+            };
 
         var settings = AppServices.Settings.Settings;
 

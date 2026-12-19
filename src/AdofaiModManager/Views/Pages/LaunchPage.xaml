@@ -47,7 +47,7 @@
                             <Button Style="{StaticResource Action}" x:Name="Mode" Margin="8,0,0,0" Click="Mode_Click" Foreground="White" Padding="10,8" Visibility="Collapsed">
                                 <Button.ContextMenu>
                                     <ContextMenu Placement="Bottom">
-                                        <MenuItem Header="Steam 启动" Click="Steam_Click" />
+                                        <MenuItem Header="Steam 启动" Click="Steam_Click" ToolTip="只启动 Steam 游戏库中的版本，不使用自定义目录" />
                                         <MenuItem Header="直接启动" Click="Direct_Click" ToolTip="成就、云存档和游戏时长可能不同步" />
                                     </ContextMenu>
                                 </Button.ContextMenu>

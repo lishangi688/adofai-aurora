@@ -106,7 +106,7 @@
                            Margin="0,0,8,8"
                            Click="Launch_Click"
                            Content="Steam 启动"
-                           ToolTip="通过 Steam 启动：成就、云存档、游玩时长都正常记录（推荐）">
+                           ToolTip="启动 Steam 游戏库中的版本，支持成就、云存档和游玩时长记录">
                     <ui:Button.Icon>
                         <ui:SymbolIcon Symbol="XboxController24" />
                     </ui:Button.Icon>
@@ -118,6 +118,8 @@
                            ToolTip="直接运行游戏 exe：启动更快、不必等 Steam；但成就 / 云存档可能不同步" />
             </WrapPanel>
 
+            <TextBlock Style="{StaticResource Caption}" TextWrapping="Wrap"
+                       Text="Steam 只会启动游戏库中安装的版本。要使用当前自定义目录，请选择“直接启动”。" />
             <TextBlock Margin="0,16,0,0"
                        FontSize="12"
                        Foreground="{DynamicResource MutedBrush}"

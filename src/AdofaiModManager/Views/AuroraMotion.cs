@@ -76,6 +76,15 @@ internal static class AuroraMotion
         return done.Task;
     }
 
+    internal static void EnterGroup(ScrollViewer group)
+    {
+        group.BeginAnimation(UIElement.OpacityProperty, null);
+        if (group.RenderTransform == Transform.Identity) group.RenderTransform = new TranslateTransform();
+        if (group.RenderTransform is not TranslateTransform transform) return;
+        SpringMotion.Move(group, transform, 0, from: 12);
+        if (Enabled) group.BeginAnimation(UIElement.OpacityProperty, Move(0.15, 1, 155));
+    }
+
     internal static void Enter(Page page, bool resume = false)
     {
         var index = 0;
