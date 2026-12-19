@@ -34,6 +34,24 @@ public sealed class FavoriteMod : INotifyPropertyChanged
 
     public DateTime AddedAt { get; set; } = DateTime.Now;
 
+    // 属于当前游戏目录，不写入收藏文件。null 表示尚未确认安装状态。
+    [JsonIgnore]
+    public bool? IsInstalled
+    {
+        get;
+        set
+        {
+            if (field == value) return;
+            field = value;
+            PropertyChanged?.Invoke(this, new(nameof(IsInstalled)));
+            PropertyChanged?.Invoke(this, new(nameof(CanInstall)));
+            PropertyChanged?.Invoke(this, new(nameof(InstallLabel)));
+        }
+    }
+
+    [JsonIgnore] public bool CanInstall => IsInstalled == false;
+    [JsonIgnore] public string InstallLabel => IsInstalled switch { true => "已安装", false => "安装", null => "待确认" };
+
     [JsonIgnore]
     public string Initial =>
         string.IsNullOrWhiteSpace(DisplayName) ? "?" : DisplayName.Trim()[..1].ToUpperInvariant();

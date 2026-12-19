@@ -101,10 +101,10 @@
                                     <StackPanel Grid.Column="2"
                                                 VerticalAlignment="Center"
                                                 Orientation="Horizontal">
-                                        <ui:Button Margin="0,0,6,0"
+                                        <ui:Button Margin="0,0,6,0" MinWidth="82" AutomationProperties.AutomationId="FavoriteInstall"
                                                    Appearance="Primary"
                                                    Click="Install_Click"
-                                                   Content="安装" />
+                                                   IsEnabled="{Binding CanInstall}" Content="{Binding InstallLabel}" />
                                         <Button Style="{StaticResource Action}" Margin="0,0,6,0"
                                                    Click="Open_Click"
                                                    Content="打开页面" />

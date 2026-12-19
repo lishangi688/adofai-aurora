@@ -38,6 +38,16 @@ internal static class AuroraMotion
     internal static Task ExitAsync(Page page)
     {
         if (!Enabled) return Task.CompletedTask;
+        var done = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var timer = new DispatcherTimer(DispatcherPriority.Input, page.Dispatcher)
+        {
+            Interval = TimeSpan.FromMilliseconds(90),
+        };
+        void Finish(object? sender, EventArgs args)
+        {
+            timer.Stop();
+            done.TrySetResult();
+        }
         var index = 0;
         foreach (var section in Sections(page))
         {
@@ -45,6 +55,7 @@ internal static class AuroraMotion
             if (section.RenderTransform is not TranslateTransform transform) continue;
             var start = index++ * 8;
             var fade = Move(section.Opacity, 0.32, 75, start, hold: true);
+            if (index == 1) fade.Completed += Finish;
             var slide = Move(transform.Y, -5, 75, start, hold: true);
             section.BeginAnimation(UIElement.OpacityProperty, fade);
             transform.BeginAnimation(TranslateTransform.YProperty, slide);
@@ -52,18 +63,8 @@ internal static class AuroraMotion
         }
         if (index == 0) return Task.CompletedTask;
 
-        // 退场和导航都在同一个 Dispatcher 上完成，避免 Task.Delay 等待线程池回调。
-        // 不依赖动画 Completed：快速切页会替换上一条动画。
-        var done = new TaskCompletionSource();
-        var timer = new DispatcherTimer(DispatcherPriority.Input, page.Dispatcher)
-        {
-            Interval = TimeSpan.FromMilliseconds(75),
-        };
-        timer.Tick += (_, _) =>
-        {
-            timer.Stop();
-            done.SetResult();
-        };
+        // 正常跟随首段动画结束；快速切页替换了动画时由计时器兜底。
+        timer.Tick += Finish;
         timer.Start();
         return done.Task;
     }

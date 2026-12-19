@@ -26,6 +26,7 @@ internal sealed class NavigationProbe
     private int _longTasks;
     private double _maxTask;
     private bool _layout;
+    private bool _awaitRender;
 
     internal NavigationProbe(Window window, Border indicator, Frame host)
     {
@@ -48,6 +49,7 @@ internal sealed class NavigationProbe
         _steps.Clear();
         _lastY = _indicator.Y;
         _layout = false;
+        _awaitRender = false;
         _longTasks = 0;
         _maxTask = 0;
         _indicator.Changed += Sample;
@@ -71,6 +73,7 @@ internal sealed class NavigationProbe
         if (!_layout) return;
         _layout = false;
         Mark("layout");
+        _awaitRender = true;
     }
 
     private void Sample(object? sender, EventArgs args)
@@ -86,6 +89,11 @@ internal sealed class NavigationProbe
     {
         if (!_work.Remove(e.Operation, out var start)) return;
         var duration = _clock.Elapsed.TotalMilliseconds - start;
+        if (_awaitRender && e.Operation.Priority == DispatcherPriority.Render)
+        {
+            _awaitRender = false;
+            Mark("renderDone");
+        }
         _maxTask = Math.Max(_maxTask, duration);
         if (duration >= 12 && _longTasks++ < 10)
             _line.Append($" slow={e.Operation.Priority}@{start:F1}+{duration:F1}");

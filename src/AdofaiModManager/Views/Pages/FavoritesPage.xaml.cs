@@ -15,11 +15,13 @@ public partial class FavoritesPage : Page
     private readonly ObservableCollection<FavoriteMod> _items = [];
 
     private bool _busy;
+    private int _scanRevision;
 
     public FavoritesPage()
     {
         InitializeComponent();
         FavList.ItemsSource = _items;
+        Unloaded += (_, _) => ++_scanRevision;
         Loaded += (_, _) =>
         {
             PageScrollFix.DisableOuterPageScrolling(this);
@@ -37,6 +39,7 @@ public partial class FavoritesPage : Page
         }
 
         SummaryText.Text = _items.Count == 0 ? "还没有收藏" : $"共 {_items.Count} 个收藏";
+        _ = RefreshInstalledAsync();
 
         if (_items.Count == 0)
         {
@@ -47,6 +50,35 @@ public partial class FavoritesPage : Page
         {
             EmptyHint.Visibility = Visibility.Collapsed;
             _ = LoadIconsAsync();
+        }
+    }
+
+    private async Task<bool> RefreshInstalledAsync()
+    {
+        var revision = ++_scanRevision;
+        if (_items.Count == 0) return false;
+        var service = BuildModService();
+        foreach (var item in _items) item.IsInstalled = null;
+        if (service is null)
+        {
+            SummaryText.Text = $"共 {_items.Count} 个收藏 · 请先在设置中选择游戏目录";
+            return false;
+        }
+
+        try
+        {
+            var index = await Task.Run(() => new FavoriteInstallIndex(service.Scan()));
+            if (revision != _scanRevision || !IsLoaded || service.GamePath != AppServices.Settings.Settings.GamePath)
+                return false;
+            foreach (var item in _items)
+                item.IsInstalled = index.Contains(item, AppServices.InstallMap.GetUmmId(item.SiteId));
+            SummaryText.Text = $"共 {_items.Count} 个收藏 · {_items.Count(i => i.IsInstalled == true)} 个已安装";
+            return true;
+        }
+        catch (Exception ex)
+        {
+            if (revision == _scanRevision) Report(false, $"读取安装状态失败，请刷新重试：{ex.Message}");
+            return false;
         }
     }
 
@@ -100,7 +132,7 @@ public partial class FavoritesPage : Page
 
     private async void Install_Click(object sender, RoutedEventArgs e)
     {
-        if (_busy || (sender as FrameworkElement)?.DataContext is not FavoriteMod favorite)
+        if (_busy || (sender as FrameworkElement)?.DataContext is not FavoriteMod favorite || !favorite.CanInstall)
         {
             return;
         }
@@ -112,43 +144,42 @@ public partial class FavoritesPage : Page
             return;
         }
 
-        // 第三方来源（TUF / modlist）：走它自己的解析 + 安装通道
+        _busy = true;
+        try
+        {
+            // 列表停留期间可能通过外部工具安装，下载前再核对一次。
+            if (!await RefreshInstalledAsync() || !favorite.CanInstall || !_items.Contains(favorite)) return;
+            await InstallFavoriteAsync(favorite, service);
+        }
+        catch (Exception ex) { Report(false, ex.Message); }
+        finally
+        {
+            _busy = false;
+            if (IsLoaded) await RefreshInstalledAsync();
+        }
+    }
+
+    private async Task InstallFavoriteAsync(FavoriteMod favorite, ModService service)
+    {
+        Report(true, $"正在获取「{favorite.DisplayName}」…");
         if (RemoteSources.ById(favorite.SourceId) is { } source)
         {
-            _busy = true;
-            try
+            var remoteDetail = await source.GetModDetailAsync(favorite.Slug);
+            if (remoteDetail is null)
             {
-                Report(true, $"正在获取「{favorite.DisplayName}」…");
-
-                var remoteDetail = await source.GetModDetailAsync(favorite.Slug);
-                if (remoteDetail is null)
-                {
-                    Report(false, $"在 {source.DisplayName} 上找不到这个 mod。");
-                    return;
-                }
-
-                var version = remoteDetail.Versions.FirstOrDefault(v =>
-                                  string.Equals(v.VersionId, favorite.VersionLabel, StringComparison.OrdinalIgnoreCase))
-                              ?? remoteDetail.Versions.FirstOrDefault();
-
-                if (version is null)
-                {
-                    Report(false, "这个 mod 没有可安装的版本。");
-                    return;
-                }
-
-                var result = await new RemoteInstaller(source, service).InstallAsync(remoteDetail.Mod, version);
-                Report(result.Success, result.Message);
+                Report(false, $"在 {source.DisplayName} 上找不到这个 Mod。");
+                return;
             }
-            catch (Exception ex)
+            var version = remoteDetail.Versions.FirstOrDefault(v =>
+                              string.Equals(v.VersionId, favorite.VersionLabel, StringComparison.OrdinalIgnoreCase))
+                          ?? remoteDetail.Versions.FirstOrDefault();
+            if (version is null)
             {
-                Report(false, ex.Message);
+                Report(false, "这个 Mod 没有可安装的版本。");
+                return;
             }
-            finally
-            {
-                _busy = false;
-            }
-
+            var result = await new RemoteInstaller(source, service).InstallAsync(remoteDetail.Mod, version);
+            Report(result.Success, result.Message);
             return;
         }
 
@@ -159,23 +190,9 @@ public partial class FavoritesPage : Page
             return;
         }
 
-        _busy = true;
-        try
-        {
-            Report(true, $"正在获取「{favorite.DisplayName}」…");
-            var detail = await client.GetModDetailAsync(favorite.ResourceType ?? "MOD", favorite.Slug);
-            var installer = new SiteInstaller(client, service);
-            var result = await installer.InstallAsync(detail);
-            Report(result.Success, result.Message);
-        }
-        catch (Exception ex)
-        {
-            Report(false, ex.Message);
-        }
-        finally
-        {
-            _busy = false;
-        }
+        var detail = await client.GetModDetailAsync(favorite.ResourceType ?? "MOD", favorite.Slug);
+        var installed = await new SiteInstaller(client, service).InstallAsync(detail);
+        Report(installed.Success, installed.Message);
     }
 
     private void Open_Click(object sender, RoutedEventArgs e)

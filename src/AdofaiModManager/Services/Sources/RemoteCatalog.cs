@@ -291,6 +291,9 @@ public sealed class RemoteInstaller(IRemoteSource source, ModService modService)
 
         // 走源自己的下载地址（保留它们的下载计数），ModService 会下载 + 解压 + 安装
         var cacheName = $"{source.Id}-{mod.Slug}-{version.VersionId}";
-        return await modService.InstallFromUrlAsync(download.Url, progress, ct, cacheName, expectedId);
+        var result = await modService.InstallFromUrlAsync(download.Url, progress, ct, cacheName, expectedId);
+        if (result.Success && result.ModId is { } id && !string.IsNullOrWhiteSpace(mod.Slug))
+            AppServices.InstallMap.Set($"{source.Id}:{mod.Slug}", id);
+        return result;
     }
 }
