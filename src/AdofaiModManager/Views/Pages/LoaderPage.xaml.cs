@@ -302,13 +302,8 @@ public partial class LoaderPage : Page
                 return;
             }
 
-            var confirm = System.Windows.MessageBox.Show(
-                $"{source}推荐的内核版本是 {recommendation.Version}（当前：{current ?? "未部署"}）。\n\n是否更新？\n（升级前会自动备份当前内核，可回滚）",
-                "内核更新",
-                System.Windows.MessageBoxButton.YesNo,
-                System.Windows.MessageBoxImage.Question);
-
-            if (confirm != System.Windows.MessageBoxResult.Yes)
+            if (!ConfirmDialog.Confirm(this, "更新内核",
+                $"{source}推荐的内核版本是 {recommendation.Version}（当前：{current ?? "未部署"}）。\n\n更新前会自动备份当前内核，方便回滚。", "更新内核"))
             {
                 return;
             }
@@ -378,13 +373,8 @@ public partial class LoaderPage : Page
         var kernel = new KernelService(loader);
         var current = kernel.GetDeployedVersion();
 
-        var confirm = System.Windows.MessageBox.Show(
-            $"确定要回滚内核吗？\n当前已部署：{current ?? "未部署"}\n\n会切换到本地保存的上一个内核版本（同样会先备份当前版本）。",
-            "回滚内核",
-            System.Windows.MessageBoxButton.YesNo,
-            System.Windows.MessageBoxImage.Question);
-
-        if (confirm != System.Windows.MessageBoxResult.Yes)
+        if (!ConfirmDialog.Confirm(this, "回滚内核",
+            $"当前已部署：{current ?? "未部署"}\n\n将先备份当前版本，再切换到本地保存的上一个内核版本。", "确认回滚"))
         {
             return;
         }
@@ -457,13 +447,8 @@ public partial class LoaderPage : Page
             return;
         }
 
-        var confirm = System.Windows.MessageBox.Show(
-            "确定要卸载游戏加载器吗？\n这会移除 winhttp.dll、doorstop_config.ini 和 UnityModManager 目录。\n（Mods 文件夹里的 mod 不会被删除）",
-            "确认卸载加载器",
-            System.Windows.MessageBoxButton.YesNo,
-            System.Windows.MessageBoxImage.Warning);
-
-        if (confirm != System.Windows.MessageBoxResult.Yes)
+        if (!ConfirmDialog.Confirm(this, "卸载游戏加载器",
+            "将移除 winhttp.dll、doorstop_config.ini 和 UnityModManager 目录。\n\nMods 文件夹里的 Mod 会保留。", "确认卸载"))
         {
             return;
         }

@@ -1,6 +1,7 @@
 using AdofaiModManager.Models;
 using AdofaiModManager.Services;
 using AdofaiModManager.Services.Sources;
+using AdofaiModManager.Views.Dialogs;
 using Microsoft.Win32;
 using System.Diagnostics;
 using System.IO;
@@ -705,9 +706,7 @@ public partial class SettingsPage : Page
 
         if (canDownloadFromSite)
         {
-            text += "· 「是」= 立即更新（自动下载；绿色版自动替换并重启，安装版会打开安装程序）\n"
-                    + "· 「否」= 打开发布页，自己下载\n"
-                    + "· 「取消」= 稍后再更新";
+            text += "选择「立即更新」后将开始下载。绿色版会自动替换并重启，安装版会打开安装程序。";
         }
         else
         {
@@ -715,23 +714,18 @@ public partial class SettingsPage : Page
                     + "（安装版直接运行安装包覆盖安装；绿色版解压替换即可。）";
         }
 
-        var choice = System.Windows.MessageBox.Show(
-            text,
-            "发现新版本",
-            canDownloadFromSite
-                ? System.Windows.MessageBoxButton.YesNoCancel
-                : System.Windows.MessageBoxButton.YesNo,
-            System.Windows.MessageBoxImage.Information);
+        var choice = ConfirmDialog.Ask(this, "发现新版本", text,
+            canDownloadFromSite ? "立即更新" : "打开下载页", canDownloadFromSite ? "打开发布页" : null);
 
-        if (choice == System.Windows.MessageBoxResult.Yes && canDownloadFromSite)
+        if (choice == ConfirmDialog.Choice.Confirm && canDownloadFromSite)
         {
             AppUpdateNow_Click(sender, e);
             return;
         }
 
-        var target = choice == System.Windows.MessageBoxResult.Yes
+        var target = choice == ConfirmDialog.Choice.Confirm
             ? info.PageUrl
-            : choice == System.Windows.MessageBoxResult.No && canDownloadFromSite
+            : choice == ConfirmDialog.Choice.Other && canDownloadFromSite
                 ? AppUpdateService.ReleasesPageUrl
                 : null;
 

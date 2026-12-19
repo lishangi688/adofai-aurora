@@ -587,17 +587,7 @@ public partial class FirstRunWizard : FluentWindow
             return;
         }
 
-        var answer = System.Windows.MessageBox.Show(
-            this,
-            $"Aurora 正在{CriticalWork.Description}。\n\n"
-            + "现在关闭可能会中断写入，游戏目录里可能留下不完整的文件。\n\n"
-            + "确定要退出吗？",
-            "操作尚未完成",
-            System.Windows.MessageBoxButton.YesNo,
-            System.Windows.MessageBoxImage.Warning,
-            System.Windows.MessageBoxResult.No);
-
-        if (answer != System.Windows.MessageBoxResult.Yes)
+        if (!ConfirmDialog.ConfirmExit(this, CriticalWork.Description))
         {
             e.Cancel = true;
         }

@@ -450,13 +450,8 @@ public partial class InstalledModsPage : Page
             return;
         }
 
-        var confirm = System.Windows.MessageBox.Show(
-            $"确定要卸载「{mod.DisplayName}」吗？\n这会删除文件夹：{mod.FolderPath}",
-            "确认卸载",
-            System.Windows.MessageBoxButton.YesNo,
-            System.Windows.MessageBoxImage.Warning);
-
-        if (confirm != System.Windows.MessageBoxResult.Yes)
+        if (!ConfirmDialog.Confirm(this, "卸载 Mod",
+            $"将删除「{mod.DisplayName}」的整个文件夹，包括其中的配置和预设。\n\n{mod.FolderPath}", "确认卸载"))
         {
             return;
         }
