@@ -102,6 +102,10 @@ public partial class OnlineModsPage : Page
             {
                 _ = SearchAsync(1);
             }
+            else if (!_busy)
+            {
+                _ = RefreshCachedStateAsync();
+            }
         };
     }
 
@@ -251,19 +255,42 @@ public partial class OnlineModsPage : Page
         return new ModService(gamePath);
     }
 
-    private void LoadInstalled()
+    private async Task RefreshCachedStateAsync()
+    {
+        var path = AppServices.Settings.Settings.GamePath;
+        try
+        {
+            var mods = await Task.Run(() => BuildModService()?.Scan());
+            if (!IsLoaded || _busy || path != AppServices.Settings.Settings.GamePath) return;
+            SetInstalled(mods);
+            foreach (var mod in _mods) ApplyLocalState(mod);
+            if (_detail == null || ModList.SelectedItem is not ModListItem selected) return;
+            UpdateFavoriteButton(FavoriteKey(_detail.Id));
+            if (InstallButton.IsEnabled)
+                InstallButton.Content = selected.LocalState switch
+                {
+                    "可更新" => "更新",
+                    "已安装" => "重新安装",
+                    _ => "安装",
+                };
+        }
+        catch (Exception ex) { AppPaths.AppendDebugLog($"[online] 刷新本地状态失败：{ex.Message}"); }
+    }
+
+    private void LoadInstalled() => SetInstalled(BuildModService()?.Scan());
+
+    private void SetInstalled(IReadOnlyList<InstalledMod>? mods)
     {
         _installedIds.Clear();
         _installedVersions.Clear();
         _installedByNormalized.Clear();   // 不清的话卸载过的 mod 还会被标成"已安装"
 
-        var service = BuildModService();
-        if (service is null)
+        if (mods is null)
         {
             return;
         }
 
-        foreach (var mod in service.Scan())
+        foreach (var mod in mods)
         {
             _installedIds.Add(mod.Id);
             if (!string.IsNullOrWhiteSpace(mod.Version))

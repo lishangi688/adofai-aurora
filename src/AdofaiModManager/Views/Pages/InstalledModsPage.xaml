@@ -7,6 +7,11 @@
       Title="已安装">
     <Page.Resources>
         <BooleanToVisibilityConverter x:Key="BoolToVis" />
+        <Style x:Key="OptionalLine" TargetType="TextBlock">
+            <Style.Triggers>
+                <Trigger Property="Text" Value=""><Setter Property="Visibility" Value="Collapsed" /></Trigger>
+            </Style.Triggers>
+        </Style>
     </Page.Resources>
 
     <Grid Margin="28">
@@ -50,17 +55,26 @@
                     IsClosable="True"
                     IsOpen="False" />
 
-        <ScrollViewer x:Name="ModsScroller" svc:SmoothScroll.IsEnabled="True" Grid.Row="2" Margin="0,12,0,0" VerticalScrollBarVisibility="Auto">
-            <Grid>
-                <ItemsControl x:Name="ModsList">
-                    <ItemsControl.ItemTemplate>
+        <Grid Grid.Row="2" Margin="0,16,0,0">
+                <ListBox x:Name="ModsList" BorderThickness="0" Background="Transparent" Padding="0"
+                         ScrollViewer.HorizontalScrollBarVisibility="Disabled" ScrollViewer.CanContentScroll="True"
+                         VirtualizingPanel.IsVirtualizing="True" VirtualizingPanel.VirtualizationMode="Recycling"
+                         VirtualizingPanel.ScrollUnit="Pixel">
+                    <ListBox.ItemsPanel>
+                        <ItemsPanelTemplate><VirtualizingStackPanel /></ItemsPanelTemplate>
+                    </ListBox.ItemsPanel>
+                    <ListBox.ItemContainerStyle>
+                        <Style TargetType="ListBoxItem">
+                            <Setter Property="Template">
+                                <Setter.Value>
+                                    <ControlTemplate TargetType="ListBoxItem"><ContentPresenter /></ControlTemplate>
+                                </Setter.Value>
+                            </Setter>
+                        </Style>
+                    </ListBox.ItemContainerStyle>
+                    <ListBox.ItemTemplate>
                         <DataTemplate>
-                            <Border Margin="0,0,12,8"
-                                    Padding="14"
-                                    Background="{DynamicResource AmmCardBackgroundBrush}"
-                                    BorderBrush="{DynamicResource AmmCardBorderBrush}"
-                                    BorderThickness="1"
-                                    CornerRadius="8">
+                            <Border Margin="0,0,12,12" Padding="18,16" Style="{StaticResource Surface}">
                                 <Grid>
                                     <Grid.RowDefinitions>
                                         <RowDefinition Height="Auto" />
@@ -78,7 +92,7 @@
                                         <Border Grid.Column="0"
                                                 Width="44"
                                                 Height="44"
-                                                Background="{DynamicResource ControlFillColorDefaultBrush}"
+                                                Background="{DynamicResource SelectionBrush}"
                                                 CornerRadius="10">
                                             <Grid>
                                                 <TextBlock HorizontalAlignment="Center"
@@ -93,7 +107,7 @@
                                         <StackPanel Grid.Column="1"
                                                     Margin="14,0,14,0"
                                                     VerticalAlignment="Center">
-                                            <TextBlock FontSize="15"
+                                            <TextBlock FontSize="17"
                                                        FontWeight="SemiBold"
                                                        Text="{Binding DisplayName}"
                                                        TextTrimming="CharacterEllipsis" />
@@ -105,22 +119,22 @@
                                             <TextBlock Margin="0,1,0,0"
                                                        FontSize="12"
                                                        Foreground="{DynamicResource TextFillColorTertiaryBrush}"
-                                                       Text="{Binding ExtraInfo}"
+                                                       Style="{StaticResource OptionalLine}" Text="{Binding ExtraInfo}"
                                                        TextTrimming="CharacterEllipsis" />
                                             <TextBlock Margin="0,1,0,0"
                                                        FontSize="12"
                                                        Foreground="{DynamicResource TextFillColorTertiaryBrush}"
-                                                       Text="{Binding RequirementsLabel}"
+                                                       Style="{StaticResource OptionalLine}" Text="{Binding RequirementsLabel}"
                                                        TextTrimming="CharacterEllipsis" />
                                             <TextBlock Margin="0,1,0,0"
                                                        FontSize="12"
                                                        Foreground="#E06C5A"
-                                                       Text="{Binding CompatibilityWarning}"
+                                                       Style="{StaticResource OptionalLine}" Text="{Binding CompatibilityWarning}"
                                                        TextWrapping="Wrap" />
                                             <TextBlock Margin="0,1,0,0"
                                                        FontSize="12"
                                                        Foreground="#E06C5A"
-                                                       Text="{Binding DuplicateWarning}"
+                                                       Style="{StaticResource OptionalLine}" Text="{Binding DuplicateWarning}"
                                                        TextWrapping="Wrap" />
                                         </StackPanel>
 
@@ -154,7 +168,7 @@
                                                        TextTrimming="CharacterEllipsis" />
                                             <TextBlock FontSize="12"
                                                        Foreground="#2E9E5B"
-                                                       Text="{Binding UpdateStatus}" />
+                                                       Style="{StaticResource OptionalLine}" Text="{Binding UpdateStatus}" />
                                         </StackPanel>
 
                                         <StackPanel Grid.Column="1" Orientation="Horizontal">
@@ -172,8 +186,8 @@
                                 </Grid>
                             </Border>
                         </DataTemplate>
-                    </ItemsControl.ItemTemplate>
-                </ItemsControl>
+                    </ListBox.ItemTemplate>
+                </ListBox>
 
                 <TextBlock x:Name="EmptyHint"
                            Margin="0,80,0,0"
@@ -185,6 +199,5 @@
                            TextWrapping="Wrap"
                            Visibility="Collapsed" />
             </Grid>
-        </ScrollViewer>
     </Grid>
 </Page>

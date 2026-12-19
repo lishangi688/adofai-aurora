@@ -14,7 +14,11 @@
                 WindowBackdropType="Mica"
                 WindowCornerPreference="Round"
                 WindowStartupLocation="CenterScreen">
-    <Grid>
+    <Grid Background="{DynamicResource CanvasBrush}">
+        <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="194" />
+            <ColumnDefinition />
+        </Grid.ColumnDefinitions>
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto" />
             <RowDefinition Height="Auto" />
@@ -22,14 +26,37 @@
             <RowDefinition Height="*" />
         </Grid.RowDefinitions>
 
-        <ui:TitleBar Grid.Row="0" Title="Aurora">
-            <ui:TitleBar.Icon>
-                <ui:ImageIcon Source="pack://application:,,,/Assets/app-128.png" />
-            </ui:TitleBar.Icon>
-        </ui:TitleBar>
+        <Border Grid.RowSpan="4" Background="{DynamicResource RailBrush}" BorderBrush="{DynamicResource StrokeBrush}" BorderThickness="0,0,1,0">
+            <DockPanel>
+                <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Margin="23,38,0,32">
+                    <Image Source="Assets/app-128.png" Width="36" Height="36" RenderOptions.BitmapScalingMode="HighQuality" />
+                    <TextBlock Text="Aurora" FontFamily="Segoe UI" FontSize="25" FontWeight="SemiBold" Margin="9,0,0,0" />
+                </StackPanel>
+                <StackPanel DockPanel.Dock="Bottom" Margin="0,0,0,22">
+                    <RadioButton x:Name="SettingsNav" GroupName="Pages" Style="{StaticResource RailItem}" Tag="&#xE713;" Content="设置" />
+                    <TextBlock x:Name="VersionLabel" Style="{StaticResource Caption}" Margin="28,10,0,0" />
+                </StackPanel>
+                <StackPanel>
+                    <RadioButton x:Name="HomeNav" GroupName="Pages" Style="{StaticResource RailItem}" Tag="&#xE768;" Content="启动" />
+                    <TextBlock Style="{StaticResource Caption}" Margin="28,28,0,8" Text="Mod 管理" />
+                    <RadioButton x:Name="OnlineNav" GroupName="Pages" Style="{StaticResource RailItem}" Tag="&#xE774;" Content="在线 Mod" />
+                    <RadioButton x:Name="InstalledNav" GroupName="Pages" Style="{StaticResource RailItem}" Tag="&#xECAA;">
+                        <DockPanel>
+                            <TextBlock x:Name="Badge" DockPanel.Dock="Right" Foreground="{DynamicResource SignalBrush}" />
+                            <TextBlock Text="已安装" />
+                        </DockPanel>
+                    </RadioButton>
+                    <RadioButton x:Name="FavoritesNav" GroupName="Pages" Style="{StaticResource RailItem}" Tag="&#xE734;" Content="收藏" />
+                    <TextBlock Style="{StaticResource Caption}" Margin="28,28,0,8" Text="游戏环境" />
+                    <RadioButton x:Name="LoaderNav" GroupName="Pages" Style="{StaticResource RailItem}" Tag="&#xE90F;" Content="UMM 环境" />
+                </StackPanel>
+            </DockPanel>
+        </Border>
+        <ui:TitleBar Grid.ColumnSpan="2" Height="32" />
 
         <!-- Aurora 自身有新版本时的提示条（可关闭；「忽略此版本」后同一版本不再提示） -->
         <Border x:Name="AppUpdateBar"
+                Grid.Column="1"
                 Grid.Row="1"
                 Margin="12,8,12,0"
                 Padding="14,10"
@@ -81,6 +108,7 @@
 
         <!-- 内置 UMM 内核比已部署的新时提示（可关闭；「忽略此版本」后同一版本不再提示） -->
         <Border x:Name="KernelUpdateBar"
+                Grid.Column="1"
                 Grid.Row="2"
                 Margin="12,8,12,0"
                 Padding="14,10"
@@ -124,38 +152,6 @@
             </Grid>
         </Border>
 
-        <ui:NavigationView x:Name="RootNavigation"
-                           Grid.Row="3"
-                           IsBackButtonVisible="Collapsed"
-                           IsPaneToggleVisible="True"
-                           OpenPaneLength="220"
-                           PaneDisplayMode="Left"
-                           SelectionChanged="RootNavigation_SelectionChanged"
-                           Transition="FadeInWithSlide">
-            <ui:NavigationView.MenuItems>
-                <ui:NavigationViewItem Content="在线 Mod"
-                                       FocusVisualStyle="{x:Null}"
-                                       Icon="{ui:SymbolIcon Symbol=CloudArrowDown24}"
-                                       TargetPageType="{x:Type pages:OnlineModsPage}" />
-                <ui:NavigationViewItem x:Name="InstalledNavItem"
-                                       Content="已安装"
-                                       FocusVisualStyle="{x:Null}"
-                                       Icon="{ui:SymbolIcon Symbol=Apps24}"
-                                       TargetPageType="{x:Type pages:InstalledModsPage}" />
-                <ui:NavigationViewItem Content="收藏"
-                                       FocusVisualStyle="{x:Null}"
-                                       Icon="{ui:SymbolIcon Symbol=Star24}"
-                                       TargetPageType="{x:Type pages:FavoritesPage}" />
-                <ui:NavigationViewItem Content="UMM 环境"
-                                       FocusVisualStyle="{x:Null}"
-                                       Icon="{ui:SymbolIcon Symbol=Wrench24}"
-                                       TargetPageType="{x:Type pages:LoaderPage}" />
-            </ui:NavigationView.MenuItems>
-            <ui:NavigationView.FooterMenuItems>
-                <ui:NavigationViewItem Content="设置"
-                                       Icon="{ui:SymbolIcon Symbol=Settings24}"
-                                       TargetPageType="{x:Type pages:SettingsPage}" />
-            </ui:NavigationView.FooterMenuItems>
-        </ui:NavigationView>
+        <Frame x:Name="Host" Grid.Column="1" Grid.Row="3" NavigationUIVisibility="Hidden" JournalOwnership="OwnsJournal" Navigated="Host_Navigated" />
     </Grid>
 </ui:FluentWindow>

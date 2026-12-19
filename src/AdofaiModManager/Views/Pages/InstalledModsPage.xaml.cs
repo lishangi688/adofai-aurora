@@ -202,7 +202,7 @@ public partial class InstalledModsPage : Page
         {
             Dispatcher.BeginInvoke(
                 new Action(() => AppPaths.AppendDebugLog(
-                    $"[installed] Extent={ModsScroller.ExtentHeight} Viewport={ModsScroller.ViewportHeight} Scrollable={ModsScroller.ScrollableHeight}")),
+                    $"[installed] 列表高度={ModsList.ActualHeight} 条目数={ModsList.Items.Count}")),
                 System.Windows.Threading.DispatcherPriority.Loaded);
         }
     }
