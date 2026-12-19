@@ -1637,10 +1637,6 @@ public partial class OnlineModsPage : Page
         MoreHistory.Content = _history.Count == 0
             ? $"查看更新日志与文件（共 {remaining} 个版本）"
             : $"显示更多版本（剩余 {remaining} 个）";
-#if AURORA_PROBE
-        var message = $"[history] pid={Environment.ProcessId} visible={_history.Count} total={detail.Versions.Count}";
-        _ = Task.Run(() => AppPaths.AppendDebugLog(message));
-#endif
     }
 
     private void VersionCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)

@@ -19,9 +19,6 @@ public partial class MainWindow : FluentWindow
     public MainWindow()
     {
         InitializeComponent();
-#if AURORA_PROBE
-        _probe = new NavigationProbe(this, Indicator, Host);
-#endif
 
         VersionLabel.Text = $"v{AppUpdateService.CurrentVersion}";
         Register<LaunchPage>(HomeNav);
@@ -373,9 +370,6 @@ public partial class MainWindow : FluentWindow
     private readonly Dictionary<string, RadioButton> _routes = [];
     private RadioButton? _currentItem;
     private int _navigation;
-#if AURORA_PROBE
-    private readonly NavigationProbe _probe;
-#endif
 
     internal void Navigate(string name) => (_routes.GetValueOrDefault(name) ?? HomeNav).IsChecked = true;
 
@@ -387,35 +381,19 @@ public partial class MainWindow : FluentWindow
         item.Checked += async (_, _) =>
         {
             var request = ++_navigation;
-#if AURORA_PROBE
-            _probe.Begin(request, item.Name, cached != null, _check is { IsCompleted: false });
-#endif
             AuroraMotion.Select(Rail, Indicator, item, _currentItem != null);
             _currentItem = item;
             await Dispatcher.Yield(DispatcherPriority.Background);
             if (request != _navigation || !IsLoaded) return;
-#if AURORA_PROBE
-            _probe.Mark("dispatch");
-#endif
             if (context != AppServices.Updates && item != HomeNav && item != InstancesNav && item != SettingsNav)
                 cached = null;
             context = AppServices.Updates;
             cached ??= new T();
-#if AURORA_PROBE
-            _probe.Mark("constructed");
-#endif
             if (Host.Content is Page previous && previous != cached)
             {
-                var exit = AuroraMotion.ExitAsync(previous);
-#if AURORA_PROBE
-                _probe.Mark("exitScheduled");
-#endif
-                await exit;
+                await AuroraMotion.ExitAsync(previous);
                 if (request != _navigation || !IsLoaded) return;
             }
-#if AURORA_PROBE
-            _probe.Mark("navigate");
-#endif
             // 退场期间仍能在首页切换目录，不能显示切换前构造的页面。
             if (context != AppServices.Updates && item != HomeNav && item != InstancesNav && item != SettingsNav)
             {
@@ -436,9 +414,6 @@ public partial class MainWindow : FluentWindow
     {
         while (Host.CanGoBack) Host.RemoveBackEntry();
         if (e.Content is Page page) AuroraMotion.Enter(page);
-#if AURORA_PROBE
-        _probe.Mark("entered");
-#endif
     }
 
     /// <summary>

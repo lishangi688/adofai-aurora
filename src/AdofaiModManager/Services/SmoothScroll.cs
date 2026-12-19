@@ -284,10 +284,6 @@ public static class SmoothScroll
         // 连续滚轮输入以短时间平滑目标，避免每一格都使瞬时速度陡增。
         var input = position;
         var frameSeconds = 1.0 / 60;
-#if AURORA_PROBE
-        var watch = System.Diagnostics.Stopwatch.StartNew();
-        var samples = new List<(double Ms, double Offset)>(100);
-#endif
 
         void OnRendering(object? sender, EventArgs args)
         {
@@ -297,10 +293,6 @@ public static class SmoothScroll
             if (scrollViewer.IsLoaded && now == lastFrame) return;
             var dt = lastFrame.HasValue ? (now - lastFrame.Value).TotalSeconds : 0;
             lastFrame = now;
-#if AURORA_PROBE
-            if (AppPaths.DiagnosticLogEnabled && samples.Count < 500)
-                samples.Add((watch.Elapsed.TotalMilliseconds, scrollViewer.VerticalOffset));
-#endif
             state.Target = Math.Min(state.Target, scrollViewer.ScrollableHeight);
             var diff = state.Target - position;
 
@@ -310,14 +302,6 @@ public static class SmoothScroll
                 CompositionTarget.Rendering -= state.Handler!;
                 state.Handler = null;
                 state.Running = false;
-#if AURORA_PROBE
-                if (samples.Count > 1)
-                {
-                    var name = (scrollViewer.TemplatedParent as FrameworkElement)?.Name ?? scrollViewer.Name;
-                    _ = Task.Run(() => AppPaths.AppendDebugLog($"[wheel] pid={Environment.ProcessId} {name} " +
-                        string.Join(" ", samples.Select(s => FormattableString.Invariant($"{s.Ms:F1}:{s.Offset:F2}")))));
-                }
-#endif
                 return;
             }
 
