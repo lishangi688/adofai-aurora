@@ -115,6 +115,7 @@
                      SelectionChanged="ModList_SelectionChanged"
                      ScrollViewer.CanContentScroll="True"
                      VirtualizingPanel.IsVirtualizing="True" VirtualizingPanel.VirtualizationMode="Recycling"
+                     VirtualizingPanel.CacheLength="1.5" VirtualizingPanel.CacheLengthUnit="Page"
                      VirtualizingPanel.ScrollUnit="Pixel"
                      ScrollViewer.HorizontalScrollBarVisibility="Disabled">
                 <ListBox.ItemsPanel>
@@ -138,34 +139,15 @@
                 <ListBox.ItemTemplate>
                     <DataTemplate>
                         <Grid>
-                            <Grid.Triggers>
-                                <EventTrigger RoutedEvent="MouseEnter">
-                                    <BeginStoryboard>
-                                        <Storyboard>
-                                            <DoubleAnimation Storyboard.TargetName="HoverOverlay"
-                                                             Storyboard.TargetProperty="Opacity"
-                                                             To="1"
-                                                             Duration="0:0:0.16" />
-                                        </Storyboard>
-                                    </BeginStoryboard>
-                                </EventTrigger>
-                                <EventTrigger RoutedEvent="MouseLeave">
-                                    <BeginStoryboard>
-                                        <Storyboard>
-                                            <DoubleAnimation Storyboard.TargetName="HoverOverlay"
-                                                             Storyboard.TargetProperty="Opacity"
-                                                             To="0"
-                                                             Duration="0:0:0.22" />
-                                        </Storyboard>
-                                    </BeginStoryboard>
-                                </EventTrigger>
-                            </Grid.Triggers>
 
                             <!-- 卡片底：占满整张卡片（圆角 + 描边，选中时换色） -->
                             <Border x:Name="CardSurface">
                                 <Border.Style>
                                     <Style TargetType="Border" BasedOn="{StaticResource Surface}">
                                         <Style.Triggers>
+                                            <DataTrigger Binding="{Binding IsMouseOver, RelativeSource={RelativeSource AncestorType=ListBoxItem}}" Value="True">
+                                                <Setter Property="Background" Value="{DynamicResource HoverBrush}" />
+                                            </DataTrigger>
                                             <DataTrigger Binding="{Binding IsSelected, RelativeSource={RelativeSource AncestorType=ListBoxItem}}" Value="True">
                                                 <Setter Property="Background" Value="{DynamicResource SelectionBrush}" />
                                                 <Setter Property="BorderBrush" Value="{DynamicResource SignalBrush}" />
@@ -174,13 +156,6 @@
                                     </Style>
                                 </Border.Style>
                             </Border>
-
-                            <!-- 悬停提亮层：覆盖整张卡片 -->
-                            <Border x:Name="HoverOverlay"
-                                    Background="{DynamicResource AmmHoverOverlayBrush}"
-                                    CornerRadius="14"
-                                    IsHitTestVisible="False"
-                                    Opacity="0" />
 
                             <Grid Margin="14,13">
                                 <Grid.ColumnDefinitions>

@@ -2,7 +2,7 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
-using System.Windows.Threading;
+using System.Diagnostics;
 
 namespace AdofaiModManager.Views;
 
@@ -38,16 +38,6 @@ internal static class AuroraMotion
     internal static Task ExitAsync(Page page)
     {
         if (!Enabled) return Task.CompletedTask;
-        var done = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var timer = new DispatcherTimer(DispatcherPriority.Input, page.Dispatcher)
-        {
-            Interval = TimeSpan.FromMilliseconds(90),
-        };
-        void Finish(object? sender, EventArgs args)
-        {
-            timer.Stop();
-            done.TrySetResult();
-        }
         var index = 0;
         foreach (var section in Sections(page))
         {
@@ -55,7 +45,6 @@ internal static class AuroraMotion
             if (section.RenderTransform is not TranslateTransform transform) continue;
             var start = index++ * 8;
             var fade = Move(section.Opacity, 0.32, 75, start, hold: true);
-            if (index == 1) fade.Completed += Finish;
             var slide = Move(transform.Y, -5, 75, start, hold: true);
             section.BeginAnimation(UIElement.OpacityProperty, fade);
             transform.BeginAnimation(TranslateTransform.YProperty, slide);
@@ -63,9 +52,19 @@ internal static class AuroraMotion
         }
         if (index == 0) return Task.CompletedTask;
 
-        // 正常跟随首段动画结束；快速切页替换了动画时由计时器兜底。
-        timer.Tick += Finish;
-        timer.Start();
+        // 在已有动画的帧回调中检查实际耗时，不等计时器消息或被替换的动画。
+        var done = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var startTime = Stopwatch.GetTimestamp();
+        void Tick(object? sender, EventArgs args)
+        {
+            if (page.IsVisible && Stopwatch.GetElapsedTime(startTime).TotalMilliseconds < 75) return;
+            CompositionTarget.Rendering -= Tick;
+            page.IsVisibleChanged -= VisibilityChanged;
+            done.TrySetResult();
+        }
+        void VisibilityChanged(object sender, DependencyPropertyChangedEventArgs args) => Tick(null, EventArgs.Empty);
+        page.IsVisibleChanged += VisibilityChanged;
+        CompositionTarget.Rendering += Tick;
         return done.Task;
     }
 

@@ -18,6 +18,7 @@ public partial class InstalledModsPage : Page
 
     private bool _busy;
     private int _revision;
+    private int _feedbackRevision;
     private string? _displayedPath;
 
     public InstalledModsPage()
@@ -45,6 +46,9 @@ public partial class InstalledModsPage : Page
         Unloaded += (_, _) =>
         {
             ++_revision;
+            ++_feedbackRevision;
+            RefreshFeedback.Text = string.Empty;
+            RefreshButton.IsEnabled = true;
             AppServices.Updates.Changed -= OnUpdatesChanged;
         };
     }
@@ -63,9 +67,11 @@ public partial class InstalledModsPage : Page
         _ = Dispatcher.BeginInvoke(new Action(RefreshInBackground), System.Windows.Threading.DispatcherPriority.Background);
     }
 
-    private async void RefreshInBackground()
+    private void RefreshInBackground() => _ = ScanAsync();
+
+    private async Task<string> ScanAsync()
     {
-        if (!IsLoaded) return;
+        if (!IsLoaded) return string.Empty;
         var revision = ++_revision;
         var path = AppServices.Settings.Settings.GamePath;
         if (_displayedPath != path)
@@ -79,12 +85,16 @@ public partial class InstalledModsPage : Page
         {
             var scanned = await Task.Run(() => string.IsNullOrWhiteSpace(path) || !Directory.Exists(path)
                 ? Array.Empty<InstalledMod>() : new ModService(path).Scan());
-            if (revision == _revision && IsLoaded && path == AppServices.Settings.Settings.GamePath)
-                ApplyScan(scanned);
+            if (revision != _revision || !IsLoaded || path != AppServices.Settings.Settings.GamePath)
+                return "列表已发生变化，请重新刷新";
+            ApplyScan(scanned);
+            return string.IsNullOrWhiteSpace(path) || !Directory.Exists(path)
+                ? "请先设置有效的游戏目录" : $"已刷新 · 共 {_mods.Count} 个 Mod";
         }
         catch (Exception ex)
         {
             if (revision == _revision) Report(false, $"读取 Mod 失败：{ex.Message}");
+            return "刷新失败";
         }
     }
 
@@ -353,7 +363,18 @@ public partial class InstalledModsPage : Page
         StatusBar.IsOpen = true;
     }
 
-    private void Refresh_Click(object sender, RoutedEventArgs e) => Reload();
+    private async void Refresh_Click(object sender, RoutedEventArgs e)
+    {
+        var id = ++_feedbackRevision;
+        RefreshButton.IsEnabled = false;
+        RefreshFeedback.Text = "正在扫描本地 Mod…";
+        var result = await ScanAsync();
+        if (id != _feedbackRevision) return;
+        RefreshButton.IsEnabled = true;
+        RefreshFeedback.Text = result;
+        await Task.Delay(2500);
+        if (id == _feedbackRevision) RefreshFeedback.Text = string.Empty;
+    }
 
     private async void InstallZip_Click(object sender, RoutedEventArgs e)
     {

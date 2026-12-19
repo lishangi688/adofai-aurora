@@ -212,7 +212,7 @@ public static class SmoothScroll
 
         state.Target = Math.Clamp(state.Target - delta / 120.0 * step, 0, max);
 
-        StartAnimation(target, state);
+        StartAnimation(target, state, owner);
         return true;
     }
 
@@ -257,7 +257,7 @@ public static class SmoothScroll
         return LogicalTreeHelper.GetParent(node);
     }
 
-    private static void StartAnimation(ScrollViewer scrollViewer, ScrollState state)
+    private static void StartAnimation(ScrollViewer scrollViewer, ScrollState state, ItemsControl? owner)
     {
         if (state.Running)
         {
@@ -265,9 +265,20 @@ public static class SmoothScroll
         }
 
         state.Running = true;
+        // 列表直接更新负责滚动的面板，避免每一帧向 ScrollViewer 排队一次滚动命令。
+        var panel = owner is ListBox && scrollViewer.CanContentScroll
+            ? FindVisualChild<VirtualizingStackPanel>(scrollViewer) : null;
+        void SetOffset(double offset)
+        {
+            if (panel?.ScrollOwner == scrollViewer) panel.SetVerticalOffset(offset);
+            else scrollViewer.ScrollToVerticalOffset(offset);
+        }
         TimeSpan? lastFrame = null;
         // 独立累积小数位移，避免高刷新率下布局取整导致动画停在终点前。
         var position = scrollViewer.VerticalOffset;
+        // 连续滚轮输入以短时间平滑目标，避免每一格都使瞬时速度陡增。
+        var input = position;
+        var frameSeconds = 1.0 / 60;
 #if AURORA_PROBE
         var watch = System.Diagnostics.Stopwatch.StartNew();
         var samples = new List<(double Ms, double Offset)>(100);
@@ -290,7 +301,7 @@ public static class SmoothScroll
 
             if (!scrollViewer.IsLoaded || Math.Abs(diff) <= MinStep)
             {
-                if (scrollViewer.IsLoaded) scrollViewer.ScrollToVerticalOffset(state.Target);
+                if (scrollViewer.IsLoaded) SetOffset(state.Target);
                 CompositionTarget.Rendering -= state.Handler!;
                 state.Handler = null;
                 state.Running = false;
@@ -307,9 +318,14 @@ public static class SmoothScroll
 
             // 首帧只建立时间基准，切回前台时限制单次位移。
             if (dt <= 0) return;
-            var factor = 1 - Math.Exp(-Math.Min(dt, 0.05) / TimeConstant);
-            position += diff * factor;
-            scrollViewer.ScrollToVerticalOffset(position);
+            // 依据近期帧间隔限制追赶幅度，持续低帧率时仍按实际时间推进。
+            frameSeconds += (Math.Min(dt, 0.05) - frameSeconds) * 0.1;
+            var step = Math.Min(dt, Math.Min(0.05, frameSeconds * 1.35));
+            // 反向时丢掉旧方向的剩余速度，目标也始终限制在有效区间内。
+            input = Math.Clamp(input, Math.Min(position, state.Target), Math.Max(position, state.Target));
+            input += (state.Target - input) * (1 - Math.Exp(-step / 0.018));
+            position += (input - position) * (1 - Math.Exp(-step / TimeConstant));
+            SetOffset(position);
         }
 
         state.Handler = OnRendering;

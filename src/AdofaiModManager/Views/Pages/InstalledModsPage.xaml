@@ -33,7 +33,7 @@
                            Click="CheckAll_Click"
                            Content="检查全部更新"
                            Icon="{ui:SymbolIcon Symbol=ArrowSync24}" />
-                <ui:Button Margin="0,0,8,0"
+                <ui:Button x:Name="RefreshButton" Margin="0,0,8,0" ToolTip="重新扫描游戏目录中的 Mod"
                            Click="Refresh_Click"
                            Content="刷新"
                            Icon="{ui:SymbolIcon Symbol=ArrowClockwise24}" />
@@ -46,7 +46,11 @@
 
         <Grid Grid.Row="1" Margin="0,6,0,0">
             <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
-            <TextBlock x:Name="SummaryText" Style="{StaticResource Caption}" TextWrapping="Wrap" Text="正在读取…" />
+            <DockPanel>
+                <TextBlock x:Name="RefreshFeedback" DockPanel.Dock="Right" Margin="10,0,0,0" Style="{StaticResource Caption}"
+                           Foreground="{DynamicResource SignalBrush}" AutomationProperties.LiveSetting="Polite" />
+                <TextBlock x:Name="SummaryText" Style="{StaticResource Caption}" TextWrapping="Wrap" Text="正在读取…" />
+            </DockPanel>
             <DockPanel Grid.Row="1" Margin="0,14,0,0">
                 <ComboBox x:Name="StateFilter" DockPanel.Dock="Right" Width="140" Margin="10,0,0,0"
                           AutomationProperties.Name="筛选 Mod 状态" SelectedIndex="0">
@@ -69,6 +73,7 @@
                          svc:SmoothScroll.IsEnabled="True"
                          ScrollViewer.HorizontalScrollBarVisibility="Disabled" ScrollViewer.CanContentScroll="True"
                          VirtualizingPanel.IsVirtualizing="True" VirtualizingPanel.VirtualizationMode="Recycling"
+                         VirtualizingPanel.CacheLength="1.5" VirtualizingPanel.CacheLengthUnit="Page"
                          VirtualizingPanel.ScrollUnit="Pixel">
                     <ListBox.ItemsPanel>
                         <ItemsPanelTemplate><VirtualizingStackPanel /></ItemsPanelTemplate>
