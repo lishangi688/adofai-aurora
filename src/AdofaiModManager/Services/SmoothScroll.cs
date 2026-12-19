@@ -178,7 +178,7 @@ public static class SmoothScroll
                 return;
             }
 
-            if (SmoothScrollBy(target, e.Delta))
+            if (SmoothScrollBy(target, e.Delta, sender as ItemsControl))
             {
                 e.Handled = true;
             }
@@ -190,7 +190,7 @@ public static class SmoothScroll
         }
     }
 
-    private static bool SmoothScrollBy(ScrollViewer target, int delta)
+    private static bool SmoothScrollBy(ScrollViewer target, int delta, ItemsControl? owner = null)
     {
         var max = target.ScrollableHeight;
         if (max <= MinStep)
@@ -205,8 +205,10 @@ public static class SmoothScroll
             state.Target = target.VerticalOffset;
         }
 
-        // 按项滚动的控件（CanContentScroll=true）偏移量单位是"项"，不能按像素算。
-        var step = target.CanContentScroll ? 1.0 : PixelsPerNotch;
+        // CanContentScroll 只表示由面板负责滚动；虚拟化列表的偏移单位由 ScrollUnit 决定。
+        owner ??= target.TemplatedParent as ItemsControl;
+        var byItem = target.CanContentScroll && (owner is null || VirtualizingPanel.GetScrollUnit(owner) == ScrollUnit.Item);
+        var step = byItem ? 1.0 : PixelsPerNotch;
 
         state.Target = Math.Clamp(state.Target - delta / 120.0 * step, 0, max);
 
@@ -264,6 +266,8 @@ public static class SmoothScroll
 
         state.Running = true;
         state.LastTime = 0;
+        // 独立累积小数位移，避免高刷新率下布局取整导致动画停在终点前。
+        var position = scrollViewer.VerticalOffset;
 
         void OnRendering(object? sender, EventArgs args)
         {
@@ -274,12 +278,12 @@ public static class SmoothScroll
             // 帧间隔异常（切后台等）时不跳变
             dt = Math.Clamp(dt, 0.001, 0.05);
 
-            var current = scrollViewer.VerticalOffset;
-            var diff = state.Target - current;
+            state.Target = Math.Min(state.Target, scrollViewer.ScrollableHeight);
+            var diff = state.Target - position;
 
-            if (Math.Abs(diff) <= MinStep)
+            if (!scrollViewer.IsLoaded || Math.Abs(diff) <= MinStep)
             {
-                scrollViewer.ScrollToVerticalOffset(state.Target);
+                if (scrollViewer.IsLoaded) scrollViewer.ScrollToVerticalOffset(state.Target);
                 CompositionTarget.Rendering -= state.Handler!;
                 state.Handler = null;
                 state.Running = false;
@@ -289,7 +293,8 @@ public static class SmoothScroll
 
             // 与帧率无关的指数逼近
             var factor = 1 - Math.Exp(-dt / TimeConstant);
-            scrollViewer.ScrollToVerticalOffset(current + diff * factor);
+            position += diff * factor;
+            scrollViewer.ScrollToVerticalOffset(position);
         }
 
         state.Handler = OnRendering;

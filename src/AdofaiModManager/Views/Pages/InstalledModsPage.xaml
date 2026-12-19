@@ -66,6 +66,7 @@
 
         <Grid Grid.Row="3" Margin="0,18,0,0">
                 <ListBox x:Name="ModsList" BorderThickness="0" Background="Transparent" Padding="0"
+                         svc:SmoothScroll.IsEnabled="True"
                          ScrollViewer.HorizontalScrollBarVisibility="Disabled" ScrollViewer.CanContentScroll="True"
                          VirtualizingPanel.IsVirtualizing="True" VirtualizingPanel.VirtualizationMode="Recycling"
                          VirtualizingPanel.ScrollUnit="Pixel">
