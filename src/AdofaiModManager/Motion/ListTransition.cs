@@ -26,11 +26,12 @@ internal static class ListTransition
         }
     }
 
-    internal static void BeforeFilter(ListBox list)
+    internal static void BeforeChange(ListBox list, Func<object, string?> key)
     {
         if (!SpringMotion.Enabled || !list.IsVisible) return;
-        var positions = new Dictionary<object, double>(ReferenceEqualityComparer.Instance);
-        foreach (var row in Visible(list)) positions[row.DataContext] = row.TranslatePoint(default, list).Y;
+        var positions = new Dictionary<string, double>(StringComparer.OrdinalIgnoreCase);
+        foreach (var row in Visible(list))
+            if (key(row.DataContext) is { } id) positions[id] = row.TranslatePoint(default, list).Y;
         if (positions.Count == 0) return;
         list.LayoutUpdated += AfterLayout;
         void AfterLayout(object? sender, EventArgs args)
@@ -39,7 +40,7 @@ internal static class ListTransition
             if (!list.IsVisible) return;
             foreach (var row in Visible(list))
             {
-                if (!positions.TryGetValue(row.DataContext, out var before)) continue;
+                if (key(row.DataContext) is not { } id || !positions.TryGetValue(id, out var before)) continue;
                 if (row.RenderTransform == Transform.Identity) row.RenderTransform = new TranslateTransform();
                 if (row.RenderTransform is not TranslateTransform t || t.IsFrozen) continue;
                 var offset = before - row.TranslatePoint(default, list).Y + t.Y;

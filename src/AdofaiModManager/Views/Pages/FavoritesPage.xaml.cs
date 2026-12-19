@@ -225,6 +225,7 @@ public partial class FavoritesPage : Page
         }
 
         AppServices.Favorites.Remove(favorite.SiteId);
+        Aurora.Motion.ListTransition.BeforeChange(FavList, item => (item as FavoriteMod)?.SiteId);
         Report(true, $"已取消收藏「{favorite.DisplayName}」。");
         Reload();
     }

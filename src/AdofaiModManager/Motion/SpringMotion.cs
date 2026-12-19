@@ -26,7 +26,7 @@ internal static class SpringMotion
     internal static bool Enabled => SystemParameters.ClientAreaAnimation && !SystemParameters.HighContrast;
 
     internal static void Move(FrameworkElement owner, TranslateTransform transform, double target,
-        bool animate = true, object? item = null, double? from = null)
+        bool animate = true, object? item = null, double? from = null, int delayMs = 0)
     {
         if (!animate || !Enabled)
         {
@@ -37,10 +37,10 @@ internal static class SpringMotion
         }
         var now = Stopwatch.GetTimestamp();
         var velocity = Active.TryGetValue(transform, out var old) && old.Item == item
-            ? old.Start.Advance(old.Target, Stopwatch.GetElapsedTime(old.Time, now).TotalSeconds).Velocity : 0;
+            ? old.Start.Advance(old.Target, Math.Max(0, Stopwatch.GetElapsedTime(old.Time, now).TotalSeconds)).Velocity : 0;
         if (from.HasValue) transform.Y = from.Value;
         if (Active.Count == 0) CompositionTarget.Rendering += Tick;
-        Active[transform] = new(owner, item, new(transform.Y, velocity), target, now);
+        Active[transform] = new(owner, item, new(transform.Y, velocity), target, now + Stopwatch.Frequency * delayMs / 1000);
     }
 
     private static void Tick(object? sender, EventArgs e)
@@ -49,7 +49,7 @@ internal static class SpringMotion
         var enabled = Enabled;
         foreach (var (transform, track) in Active)
         {
-            var state = track.Start.Advance(track.Target, Stopwatch.GetElapsedTime(track.Time, now).TotalSeconds);
+            var state = track.Start.Advance(track.Target, Math.Max(0, Stopwatch.GetElapsedTime(track.Time, now).TotalSeconds));
             if (!enabled || !track.Owner.IsVisible || track.Item != null && track.Owner.DataContext != track.Item ||
                 Math.Abs(state.Position - track.Target) < 0.1 && Math.Abs(state.Velocity) < 4)
             {

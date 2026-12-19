@@ -54,9 +54,8 @@ internal static class AuroraMotion
             if (section.RenderTransform is not TranslateTransform transform) continue;
             var start = index++ * 8;
             var fade = Move(section.Opacity, 0.32, 75, start, hold: true);
-            var slide = Move(transform.Y, -5, 75, start, hold: true);
             section.BeginAnimation(UIElement.OpacityProperty, fade);
-            transform.BeginAnimation(TranslateTransform.YProperty, slide);
+            SpringMotion.Move(section, transform, -5);
             if (index == 5) break;
         }
         if (index == 0) return Task.CompletedTask;
@@ -77,38 +76,39 @@ internal static class AuroraMotion
         return done.Task;
     }
 
-    internal static void Enter(Page page)
+    internal static void Enter(Page page, bool resume = false)
     {
         var index = 0;
         foreach (var section in Sections(page))
         {
+            var opacity = section.Opacity;
             if (section.RenderTransform is TranslateTransform previous)
             {
-                previous.BeginAnimation(TranslateTransform.YProperty, null);
                 section.BeginAnimation(UIElement.OpacityProperty, null);
+                if (!Enabled || index >= 5 || section.Visibility != Visibility.Visible)
+                    SpringMotion.Move(section, previous, 0, animate: false);
             }
             if (!Enabled || index >= 5 || section.Visibility != Visibility.Visible) continue;
             if (section.RenderTransform == Transform.Identity) section.RenderTransform = new TranslateTransform();
             var transform = (TranslateTransform)section.RenderTransform;
-            var delay = index++ * 23;
-            var slide = Move(-14, 0, 315, delay, bounce: true);
-            section.BeginAnimation(UIElement.OpacityProperty, Move(0.1, section.Opacity, 125, delay));
-            transform.BeginAnimation(TranslateTransform.YProperty, slide);
+            var delay = resume ? 0 : index * 23;
+            index++;
+            section.BeginAnimation(UIElement.OpacityProperty, Move(resume ? opacity : 0.1, section.Opacity, 125, delay));
+            SpringMotion.Move(section, transform, 0, from: resume ? null : -14, delayMs: delay);
         }
     }
 
     // 第一帧就固定起点，避免 BeginTime 延迟期间控件先以最终状态闪现。
     private static DoubleAnimationUsingKeyFrames Move(double from, double to, int duration, int delay = 0,
-        bool hold = false, bool bounce = false) => new()
+        bool hold = false) => new()
     {
         FillBehavior = hold ? FillBehavior.HoldEnd : FillBehavior.Stop,
         KeyFrames =
         {
             new DiscreteDoubleKeyFrame(from, TimeSpan.Zero),
             new LinearDoubleKeyFrame(from, TimeSpan.FromMilliseconds(delay)),
-            new EasingDoubleKeyFrame(to, TimeSpan.FromMilliseconds(delay + duration), bounce
-                ? new BackEase { Amplitude = 0.45, EasingMode = EasingMode.EaseOut }
-                : new CubicEase { EasingMode = EasingMode.EaseOut }),
+            new EasingDoubleKeyFrame(to, TimeSpan.FromMilliseconds(delay + duration),
+                new CubicEase { EasingMode = EasingMode.EaseOut }),
         },
     };
 }

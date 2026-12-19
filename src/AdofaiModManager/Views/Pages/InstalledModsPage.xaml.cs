@@ -181,6 +181,8 @@ public partial class InstalledModsPage : Page
 
         // 保留未变化的卡片和滚动位置；手动操作后强制重新绑定以还原复选框状态。
         var sorted = scanned.OrderByDescending(m => m.HasUpdate).ToList();
+        if (!_mods.Select(m => m.FolderPath).SequenceEqual(sorted.Select(m => m.FolderPath), StringComparer.OrdinalIgnoreCase))
+            AnimateChanges();
         while (_mods.Count > sorted.Count) _mods.RemoveAt(_mods.Count - 1);
         for (var i = 0; i < sorted.Count; i++)
         {
@@ -325,9 +327,11 @@ public partial class InstalledModsPage : Page
         a.CompatibilityWarning == b.CompatibilityWarning && a.DuplicateWarning == b.DuplicateWarning &&
         a.IconSource == b.IconSource && (a.IconSource != null || string.IsNullOrEmpty(AppServices.Updates.FindSiteMod(b)?.IconUrl));
 
+    private void AnimateChanges() => Aurora.Motion.ListTransition.BeforeChange(ModsList, item => (item as InstalledMod)?.FolderPath);
+
     private void FilterList()
     {
-        Aurora.Motion.ListTransition.BeforeFilter(ModsList);
+        AnimateChanges();
         var query = LocalSearch.Text.Trim();
         var state = StateFilter.SelectedIndex;
         ModsList.Items.Filter = value => value is InstalledMod mod && (state switch
