@@ -17,6 +17,8 @@ public partial class InstalledModsPage : Page
     private readonly ObservableCollection<InstalledMod> _mods = [];
 
     private bool _busy;
+    private int _revision;
+    private string? _displayedPath;
 
     public InstalledModsPage()
     {
@@ -31,21 +33,18 @@ public partial class InstalledModsPage : Page
 
             PageScrollFix.DisableOuterPageScrolling(this);
 
-            // 先把切换动画让出去，再做列表重建：Reload 实测约 100ms，
-            // 同步跑在 Loaded 里会把页面切换动画拖住（看起来"顿一下才出来"）。
-            _ = Dispatcher.BeginInvoke(new Action(() =>
-            {
-                var reloadWatch = System.Diagnostics.Stopwatch.StartNew();
-                Reload();
-                AppPaths.AppendDebugLog($"[perf] 已安装页 Reload {reloadWatch.ElapsedMilliseconds}ms（{_mods.Count} 个）");
-            }), System.Windows.Threading.DispatcherPriority.Background);
+            RefreshInBackground();
 
             // 拉一次资源站映射，用于显示"更新源：资源站"和同步图标；
             // 完成后会触发 Changed → 本页自动再刷新一次
             await AppServices.Updates.EnsureSiteMapAsync();
         };
 
-        Unloaded += (_, _) => AppServices.Updates.Changed -= OnUpdatesChanged;
+        Unloaded += (_, _) =>
+        {
+            ++_revision;
+            AppServices.Updates.Changed -= OnUpdatesChanged;
+        };
     }
 
     private static async Task LoadModIconAsync(InstalledMod mod, string iconUrl)
@@ -59,15 +58,32 @@ public partial class InstalledModsPage : Page
 
     private void OnUpdatesChanged()
     {
-        // 检查完成时会触发一次；Reload 约 100ms，用 Background 优先级延后，
-        // 避免正好赶上页面切换/动画时"顿一下"。
-        if (!Dispatcher.CheckAccess())
-        {
-            _ = Dispatcher.BeginInvoke(new Action(Reload), System.Windows.Threading.DispatcherPriority.Background);
-            return;
-        }
+        _ = Dispatcher.BeginInvoke(new Action(RefreshInBackground), System.Windows.Threading.DispatcherPriority.Background);
+    }
 
-        _ = Dispatcher.BeginInvoke(new Action(Reload), System.Windows.Threading.DispatcherPriority.Background);
+    private async void RefreshInBackground()
+    {
+        if (!IsLoaded) return;
+        var revision = ++_revision;
+        var path = AppServices.Settings.Settings.GamePath;
+        if (_displayedPath != path)
+        {
+            _mods.Clear();
+            _displayedPath = path;
+            SummaryText.Text = "正在读取已安装的 Mod…";
+            HideHint();
+        }
+        try
+        {
+            var scanned = await Task.Run(() => string.IsNullOrWhiteSpace(path) || !Directory.Exists(path)
+                ? Array.Empty<InstalledMod>() : new ModService(path).Scan());
+            if (revision == _revision && IsLoaded && path == AppServices.Settings.Settings.GamePath)
+                ApplyScan(scanned);
+        }
+        catch (Exception ex)
+        {
+            if (revision == _revision) Report(false, $"读取 Mod 失败：{ex.Message}");
+        }
     }
 
     private static ModService? CreateService()
@@ -83,11 +99,16 @@ public partial class InstalledModsPage : Page
 
     private void Reload()
     {
-        _mods.Clear();
+        ++_revision;
+        ApplyScan(null);
+    }
 
+    private void ApplyScan(IReadOnlyList<InstalledMod>? snapshot)
+    {
         var service = CreateService();
         if (service is null)
         {
+            _mods.Clear();
             SummaryText.Text = "尚未设置游戏目录";
             ShowHint("还没有设置游戏目录。\n请到左侧「设置」里自动检测或手动选择《冰与火之舞》的安装目录。");
             return;
@@ -95,6 +116,7 @@ public partial class InstalledModsPage : Page
 
         if (!Directory.Exists(service.ModsPath))
         {
+            _mods.Clear();
             SummaryText.Text = $"没有找到 Mods 文件夹：{service.ModsPath}";
             ShowHint("游戏目录里还没有 Mods 文件夹。\n装过至少一个 mod（或运行过一次游戏）后就会出现。");
             return;
@@ -106,7 +128,7 @@ public partial class InstalledModsPage : Page
 
         var scanned = new List<InstalledMod>();
 
-        foreach (var mod in service.Scan())
+        foreach (var mod in snapshot ?? service.Scan())
         {
             try
             {
@@ -118,12 +140,6 @@ public partial class InstalledModsPage : Page
             }
 
             scanned.Add(mod);
-        }
-
-        // 可更新的置顶（组内保持原顺序）
-        foreach (var mod in scanned.OrderByDescending(m => m.HasUpdate))
-        {
-            _mods.Add(mod);
         }
 
         // 检测"重复安装"：同一个 Id 出现在多个文件夹（历史遗留，例如文件夹名与 Id 不一致）。
@@ -151,6 +167,15 @@ public partial class InstalledModsPage : Page
             }
         }
 
+        // 保留未变化的卡片和滚动位置；手动操作后强制重新绑定以还原复选框状态。
+        var sorted = scanned.OrderByDescending(m => m.HasUpdate).ToList();
+        while (_mods.Count > sorted.Count) _mods.RemoveAt(_mods.Count - 1);
+        for (var i = 0; i < sorted.Count; i++)
+        {
+            var mod = sorted[i];
+            if (i == _mods.Count) _mods.Add(mod);
+            else if (snapshot == null || !SameCard(_mods[i], mod)) _mods[i] = mod;
+        }
         var enabled = _mods.Count(m => m.IsEnabled);
         var updatable = _mods.Count(m => m.HasUpdate);
         SummaryText.Text = $"共 {_mods.Count} 个 mod（{enabled} 个已启用"
@@ -276,6 +301,17 @@ public partial class InstalledModsPage : Page
 
     private static bool VersionsMatch(string a, string b) =>
         KernelService.CompareVersions(a, b) == 0;
+
+    private static bool SameCard(InstalledMod a, InstalledMod b) =>
+        a.FolderPath == b.FolderPath && a.Id == b.Id && a.DisplayName == b.DisplayName &&
+        a.Version == b.Version && a.Author == b.Author && a.GameVersion == b.GameVersion &&
+        a.ManagerVersion == b.ManagerVersion && a.RequirementsLabel == b.RequirementsLabel &&
+        a.HomePage == b.HomePage && a.Repository == b.Repository && a.IsEnabled == b.IsEnabled &&
+        a.UpdateSourceLabel == b.UpdateSourceLabel && a.UpdateStatus == b.UpdateStatus &&
+        a.HasUpdate == b.HasUpdate && a.RemoteVersion == b.RemoteVersion &&
+        a.UpdateDownloadUrl == b.UpdateDownloadUrl && a.UpdateFileName == b.UpdateFileName &&
+        a.CompatibilityWarning == b.CompatibilityWarning && a.DuplicateWarning == b.DuplicateWarning &&
+        a.IconSource == b.IconSource && (a.IconSource != null || string.IsNullOrEmpty(AppServices.Updates.FindSiteMod(b)?.IconUrl));
 
     private void ShowHint(string text)
     {

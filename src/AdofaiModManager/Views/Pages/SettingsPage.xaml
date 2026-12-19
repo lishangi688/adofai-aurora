@@ -36,6 +36,22 @@
                        Text="「跟随系统」会自动读取 Windows 的浅色 / 深色模式，并在系统切换时实时跟随。"
                        TextWrapping="Wrap" />
 
+            <Grid Margin="0,20,0,0">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition />
+                </Grid.ColumnDefinitions>
+                <Border x:Name="BackgroundPreview" Width="208" Height="104" CornerRadius="10" />
+                <StackPanel Grid.Column="1" Margin="18,0,0,0" VerticalAlignment="Center">
+                    <TextBlock Text="启动页背景" FontWeight="SemiBold" FontSize="15" />
+                    <TextBlock x:Name="BackgroundHint" Margin="0,5,0,10" Style="{StaticResource Caption}" TextWrapping="Wrap" />
+                    <StackPanel Orientation="Horizontal">
+                        <ui:Button x:Name="ChooseBackground" Content="选择图片" Click="ChooseBackground_Click" />
+                        <ui:Button x:Name="ResetBackground" Margin="8,0,0,0" Content="恢复默认" Click="ResetBackground_Click" />
+                    </StackPanel>
+                </StackPanel>
+            </Grid>
+
             <!-- 游戏目录 -->
             <TextBlock Margin="0,32,0,8" FontSize="16" FontWeight="SemiBold" Text="游戏目录" />
             <Grid>

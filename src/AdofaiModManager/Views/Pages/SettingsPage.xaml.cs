@@ -77,6 +77,46 @@ public partial class SettingsPage : Page
         _ready = true;
 
         Loaded += (_, _) => PageScrollFix.DisableOuterPageScrolling(this);
+        Loaded += async (_, _) =>
+        {
+            await LaunchBackground.InitializeAsync();
+            ShowBackground();
+        };
+    }
+
+    private void ShowBackground()
+    {
+        BackgroundPreview.Background = LaunchBackground.Current;
+        ResetBackground.IsEnabled = ChooseBackground.IsEnabled && (LaunchBackground.IsCustom || LaunchBackground.InvalidFile);
+        BackgroundHint.Text = LaunchBackground.InvalidFile ? "自定义背景无法读取，已显示默认图片。"
+            : LaunchBackground.IsCustom ? "已保存本地副本，可移动原图。图片将居中裁切。"
+            : "默认 · 极光与双星　建议选择 2:1 横图，左侧留给启动按钮。";
+    }
+
+    private async void ChooseBackground_Click(object sender, RoutedEventArgs e)
+    {
+        var dialog = new OpenFileDialog { Title = "选择启动页背景", Filter = "图片文件|*.png;*.jpg;*.jpeg;*.bmp" };
+        if (dialog.ShowDialog(Window.GetWindow(this)) == true) await ChangeBackgroundAsync(dialog.FileName);
+    }
+
+    private async void ResetBackground_Click(object sender, RoutedEventArgs e) => await ChangeBackgroundAsync(null);
+
+    private async Task ChangeBackgroundAsync(string? source)
+    {
+        ChooseBackground.IsEnabled = ResetBackground.IsEnabled = false;
+        BackgroundHint.Text = "正在处理背景…";
+        try
+        {
+            await LaunchBackground.SetAsync(source);
+            ChooseBackground.IsEnabled = true;
+            ShowBackground();
+        }
+        catch (Exception ex)
+        {
+            ChooseBackground.IsEnabled = true;
+            ShowBackground();
+            BackgroundHint.Text = $"背景未更改：{ex.Message}";
+        }
     }
 
     /// <summary>
