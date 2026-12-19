@@ -365,7 +365,9 @@ public static class SourceHttp
 public static class SourceCache
 {
     private static readonly Dictionary<string, (DateTime Expires, string Body)> Memory = new(StringComparer.Ordinal);
-    private static readonly Dictionary<string, string> Stale = new(StringComparer.Ordinal);
+    private const int MaxEntries = 400;
+    private const long MaxChars = 8 * 1024 * 1024;
+    private static long _chars;
 
     /// <summary>可选的磁盘缓存读（返回 null 表示没有）。</summary>
     public static Func<string, TimeSpan, string?>? DiskRead { get; set; }
@@ -399,9 +401,9 @@ public static class SourceCache
     {
         lock (Memory)
         {
-            if (Stale.TryGetValue(key, out var stale))
+            if (Memory.TryGetValue(key, out var stale))
             {
-                body = stale;
+                body = stale.Body;
                 return true;
             }
         }
@@ -422,7 +424,7 @@ public static class SourceCache
         lock (Memory)
         {
             Memory.Clear();
-            Stale.Clear();
+            _chars = 0;
         }
     }
 
@@ -430,17 +432,17 @@ public static class SourceCache
     {
         lock (Memory)
         {
-            Memory[key] = (DateTime.UtcNow.Add(ttl), body);
-            Stale[key] = body;
-
-            // 简单的容量保护，避免长时间运行后无限增长
-            if (Memory.Count > 400)
+            // 新鲜与过期响应共用容量限制；优先淘汰已过期或最早到期的条目。
+            if (Memory.Remove(key, out var previous)) _chars -= previous.Body.Length;
+            if (body.Length > MaxChars) return;
+            while (Memory.Count >= MaxEntries || _chars + body.Length > MaxChars)
             {
-                foreach (var old in Memory.Where(kv => kv.Value.Expires <= DateTime.UtcNow).Select(kv => kv.Key).ToList())
-                {
-                    Memory.Remove(old);
-                }
+                var oldest = Memory.MinBy(pair => pair.Value.Expires);
+                _chars -= oldest.Value.Body.Length;
+                Memory.Remove(oldest.Key);
             }
+            Memory[key] = (DateTime.UtcNow.Add(ttl), body);
+            _chars += body.Length;
         }
     }
 }

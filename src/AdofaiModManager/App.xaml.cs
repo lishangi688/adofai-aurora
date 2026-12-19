@@ -26,9 +26,17 @@ public partial class App : Application
 
     protected override void OnStartup(StartupEventArgs e)
     {
+#if AURORA_PROBE
+        var timer = System.Diagnostics.Stopwatch.StartNew();
+        var startup = new System.Text.StringBuilder($"[startup] pid={Environment.ProcessId}");
+        void Mark(string phase) => startup.Append($" {phase}={timer.ElapsedMilliseconds}");
+#endif
         base.OnStartup(e);
 
         AppServices.Initialize();
+#if AURORA_PROBE
+        Mark("services");
+#endif
 
         // 诊断日志从这一版起默认开启：每次启动写一行环境摘要（版本/系统/安装形态），
         // 用户反馈问题时直接导出日志即可，不用再教他开环境变量。
@@ -38,6 +46,9 @@ public partial class App : Application
 
         // 先按主题铺好资源（向导也要用）
         ThemeService.Apply(theme);
+#if AURORA_PROBE
+        Mark("theme");
+#endif
 
         // 首次使用：先走一遍向导（每步都可跳过）
         if (!AppServices.Settings.Settings.HasCompletedSetup)
@@ -54,9 +65,22 @@ public partial class App : Application
 
         var window = new MainWindow();
         MainWindow = window;
+#if AURORA_PROBE
+        Mark("window");
+        window.ContentRendered += Rendered;
+        void Rendered(object? sender, EventArgs args)
+        {
+            window.ContentRendered -= Rendered;
+            Mark("contentRendered");
+            AppPaths.AppendDebugLog(startup.ToString());
+        }
+#endif
 
-        // 应用主题（并在「跟随系统」时监听系统主题变化）
-        ThemeService.Apply(theme, window);
+        // 资源已在首次向导前应用，主窗口只需接入系统主题监听。
+        ThemeService.UpdateWatcher(theme, window);
+#if AURORA_PROBE
+        Mark("themeWindow");
+#endif
 
         window.Show();
 

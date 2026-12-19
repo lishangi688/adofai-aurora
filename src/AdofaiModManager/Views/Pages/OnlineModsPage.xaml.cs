@@ -62,6 +62,8 @@ public partial class OnlineModsPage : Page
         // 来源选择：第一项是原有资源站通道（行为不变），后面是第三方源
         SourceCombo.ItemsSource = RemoteSources.Choices;
         SourceCombo.SelectedIndex = 0;
+        _remoteSource = (SourceCombo.SelectedItem as SourceChoice)?.Source;
+        if (_remoteSource is { } initialSource) UpdateRemoteTypeFilter(initialSource);
         SubtitleText.Text = "浏览各来源的 mod，一键下载安装。";
 
         _ready = true;
@@ -101,6 +103,7 @@ public partial class OnlineModsPage : Page
             PageScrollFix.DisableOuterPageScrolling(this);
             HookListScroll();
             RefreshSourceChoices();
+            if (_busy) return;
 
             if (_mods.Count == 0)
             {
@@ -354,6 +357,8 @@ public partial class OnlineModsPage : Page
 
     private Task SearchAsync(int page)
     {
+        _remoteCts?.Cancel();
+        _siteFillId++;
         if (!_busy) return FetchAsync(page, append: false);
         // 扫描、读取缓存期间也允许改筛选条件，只重放最后一次搜索。
         _searchPending = true;
@@ -817,7 +822,7 @@ public partial class OnlineModsPage : Page
     /// <summary>来源切换：清空重来（资源站与第三方来源互不干扰）。</summary>
     private void Source_Changed(object sender, SelectionChangedEventArgs e)
     {
-        if (!_ready)
+        if (!_ready || SourceCombo.SelectedItem is not SourceChoice)
         {
             return;
         }
@@ -913,11 +918,6 @@ public partial class OnlineModsPage : Page
         var cts = new CancellationTokenSource();
         _remoteCts = cts;
 
-        if (!append)
-        {
-            LoadInstalled();
-        }
-
         var filterKey = CurrentFilterKey();
         var search = string.IsNullOrWhiteSpace(SearchBox.Text) ? null : SearchBox.Text.Trim();
         var category = (TypeCombo.SelectedItem as ComboBoxItem)?.Tag as string;
@@ -934,37 +934,48 @@ public partial class OnlineModsPage : Page
         // 这样切来源 / 刷新时不会白屏干等（第三方站有时要好几秒）。
         var cacheKey = RemotePageCacheKey(source, query, filterKey);
 
-        var shownFromCache = false;
-
-        if (!append && ApiCache.TryGetStale<RemoteModPage>(cacheKey, out var cached) && cached is { Items.Count: > 0 })
-        {
-            _loadedFilter = filterKey;
-            ShowRemotePage(cached, append: false);
-            shownFromCache = true;
-            AppPaths.AppendDebugLog($"[remote] {source.Id} 先显示缓存（{cached.Items.Count} 个），后台刷新中");
-        }
-
         SetBusy(true);
         RetryButton.Visibility = Visibility.Collapsed;
-
-        SubtitleText.Text = shownFromCache
-            ? $"{source.DisplayName}：已显示上次的结果，正在刷新…"
-            : $"正在从 {source.DisplayName} 加载…";
+        SubtitleText.Text = $"正在从 {source.DisplayName} 加载…";
 
         try
         {
+            var ct = cts.Token;
+            if (!append)
+            {
+                var path = AppServices.Settings.Settings.GamePath;
+                var (installed, cached) = await Task.Run(() => (BuildModService()?.Scan(),
+                    ApiCache.TryGetStale<RemoteModPage>(cacheKey, out var hit) ? hit : null), ct);
+                ct.ThrowIfCancellationRequested();
+                if (path != AppServices.Settings.Settings.GamePath)
+                {
+                    _searchPending = true;
+                    return;
+                }
+                SetInstalled(installed);
+                if (cached is { Items.Count: > 0 })
+                {
+                    _loadedFilter = filterKey;
+                    ShowRemotePage(cached, append: false);
+                    SubtitleText.Text = $"{source.DisplayName}：已显示上次的结果，正在刷新…";
+                }
+            }
             AppPaths.AppendDebugLog(
                 $"[remote] {source.Id} page={page} search={search ?? "-"} sort={sort} category={category ?? "-"}");
 
-            var result = await source.GetModsAsync(query, cts.Token);
+            var result = await Task.Run(async () =>
+            {
+                var fresh = await source.GetModsAsync(query, ct);
+                ct.ThrowIfCancellationRequested();
+                ApiCache.Set(cacheKey, fresh);
+                return fresh;
+            }, ct);
 
             if (requestId != _remoteRequestId || _searchPending || _remoteSource != source)
             {
                 // 这次的结果已经过期（用户又换了来源/条件），直接丢掉
                 return;
             }
-
-            ApiCache.Set(cacheKey, result);
 
             _loadedFilter = filterKey;
             ShowRemotePage(result, append);
@@ -986,7 +997,7 @@ public partial class OnlineModsPage : Page
         }
         catch (Exception ex)
         {
-            if (requestId != _remoteRequestId)
+            if (requestId != _remoteRequestId || cts.IsCancellationRequested)
             {
                 return;
             }
@@ -1056,14 +1067,12 @@ public partial class OnlineModsPage : Page
 
                 AppPaths.AppendDebugLog($"[remote] {source.Id} 后台补页 page={next}");
 
-                var page = await source.GetModsAsync(query, ct);
+                var page = await Task.Run(() => source.GetModsAsync(query, ct), ct);
 
-                if (requestId != _remoteRequestId)
+                if (ct.IsCancellationRequested || requestId != _remoteRequestId || CurrentFilterKey() != filterKey)
                 {
                     return;
                 }
-
-                ApiCache.Set(RemotePageCacheKey(source, query, filterKey), page);
 
                 var before = _mods.Count;
                 ShowRemotePage(page, append: true);
@@ -1090,7 +1099,7 @@ public partial class OnlineModsPage : Page
         }
         finally
         {
-            if (requestId == _remoteRequestId && _mods.Count > 0)
+            if (!ct.IsCancellationRequested && requestId == _remoteRequestId && _mods.Count > 0)
             {
                 UpdateFooter();
                 SubtitleText.Text = $"{source.DisplayName} 共 {_total} 个资源，已加载 {_mods.Count} 个。";
@@ -1101,7 +1110,9 @@ public partial class OnlineModsPage : Page
     private async Task LoadRemoteDetailAsync(IRemoteSource source, ModListItem item, int requestId)
     {
         var cacheKey = ApiCache.Key("remotedetail", CacheIdOf(source), item.Slug);
-        var fromCache = ApiCache.TryGetStale<RemoteModDetail>(cacheKey, out var cachedDetail) && cachedDetail is not null;
+        var cachedDetail = await Task.Run(() => ApiCache.TryGetStale<RemoteModDetail>(cacheKey, out var hit) ? hit : null);
+        if (requestId != _detailRequestId) return;
+        var fromCache = cachedDetail is not null;
         AppPaths.AppendDebugLog($"[remote] {source.Id} 详情 {item.Slug} 缓存={(fromCache ? "命中" : "未命中")}");
 
         try
@@ -1119,7 +1130,7 @@ public partial class OnlineModsPage : Page
                 DetailScroll.Visibility = Visibility.Collapsed;
             }
 
-            var detail = await source.GetModDetailAsync(item.Slug);
+            var detail = await Task.Run(() => source.GetModDetailAsync(item.Slug));
 
             if (requestId != _detailRequestId)
             {
@@ -1133,7 +1144,8 @@ public partial class OnlineModsPage : Page
                 return;
             }
 
-            ApiCache.Set(cacheKey, detail);
+            await Task.Run(() => ApiCache.Set(cacheKey, detail));
+            if (requestId != _detailRequestId) return;
             RenderRemoteDetail(source, item, detail);
         }
         catch (Exception ex)

@@ -38,11 +38,11 @@ public static class ThemeService
         ApplicationThemeManager.Apply(theme, WindowBackdropType.Mica, true);
         ApplyCustomBrushes(theme);
 
-        if (window is null)
-        {
-            return;
-        }
+        if (window is not null) UpdateWatcher(setting, window);
+    }
 
+    internal static void UpdateWatcher(string? setting, Window window)
+    {
         try
         {
             if (IsSystem(setting))
