@@ -6,6 +6,8 @@
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <UseWPF>true</UseWPF>
+    <!-- 仅本地诊断构建传入 -p:AuroraProbe=true；常规构建及发布不包含探针。 -->
+    <DefineConstants Condition="'$(AuroraProbe)' == 'true'">$(DefineConstants);AURORA_PROBE</DefineConstants>
     <AssemblyTitle>Aurora</AssemblyTitle>
     <Product>Aurora</Product>
     <AssemblyName>Aurora</AssemblyName>

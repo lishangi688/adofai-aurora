@@ -46,6 +46,8 @@ public static class ImageLoader
             return null;
         }
 
+        // 内存命中直接返回。磁盘缓存即使同步完成，也在工作线程解码并冻结图片。
+        await Task.CompletedTask.ConfigureAwait(ConfigureAwaitOptions.ForceYielding);
         var file = Path.Combine(AppPaths.IconCacheDirectory, ApiCache.Hash(url) + ".img");
 
         // 1) 磁盘缓存（未过期）

@@ -23,6 +23,7 @@ public partial class OnlineModsPage : Page
     private readonly bool _ready;
 
     private bool _busy;
+    private bool _searchPending;
 
     private int _page = 1;
 
@@ -348,7 +349,13 @@ public partial class OnlineModsPage : Page
         item.LocalState = VersionScheme.IsRemoteNewer(local, remote) ? "可更新" : "已安装";
     }
 
-    private Task SearchAsync(int page) => FetchAsync(page, append: false);
+    private Task SearchAsync(int page)
+    {
+        if (!_busy) return FetchAsync(page, append: false);
+        // 扫描、读取缓存期间也允许改筛选条件，只重放最后一次搜索。
+        _searchPending = true;
+        return Task.CompletedTask;
+    }
 
     /// <param name="page">要请求的页码</param>
     /// <param name="append">true = 追加到列表末尾（滚动加载）；false = 重新搜索（清空重来）</param>
@@ -389,11 +396,6 @@ public partial class OnlineModsPage : Page
 
         try
         {
-            if (!append)
-            {
-                LoadInstalled();
-            }
-
             // 这次请求用的筛选条件（请求过程中用户可能又改了输入框，所以先固定下来）
             var filterKey = CurrentFilterKey();
 
@@ -401,7 +403,15 @@ public partial class OnlineModsPage : Page
             var type = (TypeCombo.SelectedItem as ComboBoxItem)?.Tag as string;
             var search = SearchBox.Text;
 
-            var result = await client.GetModsAsync(page, _pageSize, search, type, null, sort);
+            if (!append)
+            {
+                var path = AppServices.Settings.Settings.GamePath;
+                var installed = await Task.Run(() => BuildModService()?.Scan());
+                if (path != AppServices.Settings.Settings.GamePath) return;
+                SetInstalled(installed);
+            }
+            var result = await Task.Run(() => client.GetModsAsync(page, _pageSize, search, type, null, sort));
+            if (_searchPending || _remoteSource != null) return;
 
             ApplySitePage(result, append, filterKey);
 
@@ -420,6 +430,10 @@ public partial class OnlineModsPage : Page
         {
             Report(false, ex.Message);
             SubtitleText.Text = ex.Message;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            Report(false, $"读取 Mod 列表失败：{ex.Message}");
         }
         finally
         {
@@ -501,7 +515,7 @@ public partial class OnlineModsPage : Page
                 }
 
                 var next = _page + 1;
-                var result = await client.GetModsAsync(next, _pageSize, search, type, null, sort);
+                var result = await Task.Run(() => client.GetModsAsync(next, _pageSize, search, type, null, sort));
 
                 if (fillId != _siteFillId)
                 {
@@ -623,6 +637,11 @@ public partial class OnlineModsPage : Page
         _busy = busy;
         LoadingRing.Visibility = busy ? Visibility.Visible : Visibility.Collapsed;
         UpdateFooter();
+        if (!busy && _searchPending)
+        {
+            _searchPending = false;
+            _ = SearchAsync(1);
+        }
     }
 
     private void Retry_Click(object sender, RoutedEventArgs e) => _ = SearchAsync(1);
@@ -934,7 +953,7 @@ public partial class OnlineModsPage : Page
 
             var result = await source.GetModsAsync(query, cts.Token);
 
-            if (requestId != _remoteRequestId)
+            if (requestId != _remoteRequestId || _searchPending || _remoteSource != source)
             {
                 // 这次的结果已经过期（用户又换了来源/条件），直接丢掉
                 return;
