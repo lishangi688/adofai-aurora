@@ -39,6 +39,8 @@ public partial class OnlineModsPage : Page
     private readonly int _pageSize = 30;
 
     private ModDetail? _detail;
+    private readonly ObservableCollection<ModVersion> _history = [];
+    private string? _historyId;
 
     /// <summary>当前选中的第三方来源；为 null 表示走原有资源站通道。</summary>
     private IRemoteSource? _remoteSource;
@@ -54,6 +56,7 @@ public partial class OnlineModsPage : Page
         InitializeComponent();
 
         ModList.ItemsSource = _mods;
+        VersionHistory.ItemsSource = _history;
         SortCombo.SelectedIndex = 0;
 
         // 来源选择：第一项是原有资源站通道（行为不变），后面是第三方源
@@ -833,6 +836,8 @@ public partial class OnlineModsPage : Page
 
         _detailRequestId++;
         DetailPanel.DataContext = null;
+        _history.Clear();
+        _historyId = null;
         DetailScroll.Visibility = Visibility.Collapsed;
         DetailEmpty.Text = "从左侧选择一个 mod 查看详情";
         DetailEmpty.Visibility = Visibility.Visible;
@@ -1560,6 +1565,13 @@ public partial class OnlineModsPage : Page
 
     private void PopulateVersions(ModDetail detail)
     {
+        // 每条更新日志都会创建 FlowDocument。仅展开首批，安装下拉框仍保留所有版本。
+        var count = _historyId == detail.Id ? Math.Max(3, _history.Count) : 3;
+        if (_historyId != detail.Id) DetailScroll.ScrollToTop();
+        _historyId = detail.Id;
+        _history.Clear();
+        AppendHistory(detail, count);
+
         var ordered = detail.Versions
             .Where(v => !string.IsNullOrWhiteSpace(v.VersionId))
             .OrderByDescending(v => v.VersionId!, Comparer<string>.Create(KernelService.CompareVersions))
@@ -1568,6 +1580,23 @@ public partial class OnlineModsPage : Page
         VersionCombo.ItemsSource = ordered;
         VersionCombo.SelectedIndex = ordered.Count > 0 ? 0 : -1;
         PopulateFiles(VersionCombo.SelectedItem as ModVersion);
+    }
+
+    private void MoreHistory_Click(object sender, RoutedEventArgs e)
+    {
+        if (_detail != null) AppendHistory(_detail, 3);
+    }
+
+    private void AppendHistory(ModDetail detail, int count)
+    {
+        foreach (var version in detail.Versions.Skip(_history.Count).Take(count)) _history.Add(version);
+        var remaining = detail.Versions.Count - _history.Count;
+        MoreHistory.Visibility = remaining > 0 ? Visibility.Visible : Visibility.Collapsed;
+        MoreHistory.Content = $"显示更多版本（剩余 {remaining} 个）";
+#if AURORA_PROBE
+        var message = $"[history] pid={Environment.ProcessId} visible={_history.Count} total={detail.Versions.Count}";
+        _ = Task.Run(() => AppPaths.AppendDebugLog(message));
+#endif
     }
 
     private void VersionCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)

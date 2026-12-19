@@ -345,7 +345,7 @@
                                                  EmptyText="暂无介绍" />
 
                         <TextBlock Margin="0,20,0,6" FontSize="16" FontWeight="SemiBold" Text="版本与文件" />
-                        <ItemsControl ItemsSource="{Binding Versions}">
+                        <ItemsControl x:Name="VersionHistory">
                             <ItemsControl.ItemTemplate>
                                 <DataTemplate>
                                     <Border Margin="0,0,0,8"
@@ -378,6 +378,8 @@
                                 </DataTemplate>
                             </ItemsControl.ItemTemplate>
                         </ItemsControl>
+                        <ui:Button x:Name="MoreHistory" Margin="0,8,0,0" Visibility="Collapsed"
+                                   Click="MoreHistory_Click" />
                     </StackPanel>
                 </ScrollViewer>
             </Grid>
