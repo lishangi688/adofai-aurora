@@ -24,6 +24,8 @@ public partial class InstalledModsPage : Page
     {
         InitializeComponent();
         ModsList.ItemsSource = _mods;
+        LocalSearch.TextChanged += (_, _) => FilterList();
+        StateFilter.SelectionChanged += (_, _) => FilterList();
         Loaded += async (_, _) =>
         {
             // 更新检查（含启动时的后台检查）完成后，列表同步刷新。
@@ -190,7 +192,7 @@ public partial class InstalledModsPage : Page
         }
         else
         {
-            HideHint();
+            UpdateFilterHint();
         }
 
         if (hasCompatibilityInfo || hasDuplicate)
@@ -312,6 +314,28 @@ public partial class InstalledModsPage : Page
         a.UpdateDownloadUrl == b.UpdateDownloadUrl && a.UpdateFileName == b.UpdateFileName &&
         a.CompatibilityWarning == b.CompatibilityWarning && a.DuplicateWarning == b.DuplicateWarning &&
         a.IconSource == b.IconSource && (a.IconSource != null || string.IsNullOrEmpty(AppServices.Updates.FindSiteMod(b)?.IconUrl));
+
+    private void FilterList()
+    {
+        var query = LocalSearch.Text.Trim();
+        var state = StateFilter.SelectedIndex;
+        ModsList.Items.Filter = value => value is InstalledMod mod && (state switch
+        {
+            1 => mod.IsEnabled,
+            2 => !mod.IsEnabled,
+            3 => mod.HasUpdate,
+            _ => true,
+        }) && (query.Length == 0 || mod.DisplayName.Contains(query, StringComparison.OrdinalIgnoreCase)
+            || mod.Id.Contains(query, StringComparison.OrdinalIgnoreCase)
+            || mod.Author?.Contains(query, StringComparison.OrdinalIgnoreCase) == true);
+        if (_mods.Count > 0) UpdateFilterHint();
+    }
+
+    private void UpdateFilterHint()
+    {
+        if (ModsList.Items.IsEmpty) ShowHint("没有符合条件的 Mod，试试更换关键词或筛选状态。");
+        else HideHint();
+    }
 
     private void ShowHint(string text)
     {

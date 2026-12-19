@@ -14,21 +14,16 @@
         </Style>
     </Page.Resources>
 
-    <Grid Margin="28">
+    <Grid Margin="32,16,32,22" MaxWidth="1320">
         <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
             <RowDefinition Height="Auto" />
             <RowDefinition Height="Auto" />
             <RowDefinition Height="*" />
         </Grid.RowDefinitions>
 
-        <DockPanel Grid.Row="0">
-            <StackPanel DockPanel.Dock="Left">
-                <TextBlock FontSize="28" FontWeight="SemiBold" Text="已安装的 Mod" />
-                <TextBlock x:Name="SummaryText"
-                           Margin="0,4,0,0"
-                           Opacity="0.6"
-                           Text="正在读取…" />
-            </StackPanel>
+        <DockPanel Grid.Row="0" LastChildFill="False">
+            <TextBlock Style="{StaticResource PageHeading}" Text="已安装的 Mod" />
             <StackPanel DockPanel.Dock="Right"
                         HorizontalAlignment="Right"
                         VerticalAlignment="Top"
@@ -44,18 +39,32 @@
                            Icon="{ui:SymbolIcon Symbol=ArrowClockwise24}" />
                 <ui:Button Appearance="Primary"
                            Click="InstallZip_Click"
-                           Content="安装本地 zip"
+                           Content="安装本地 ZIP"
                            Icon="{ui:SymbolIcon Symbol=ArrowDownload24}" />
             </StackPanel>
         </DockPanel>
 
+        <Grid Grid.Row="1" Margin="0,6,0,0">
+            <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+            <TextBlock x:Name="SummaryText" Style="{StaticResource Caption}" TextWrapping="Wrap" Text="正在读取…" />
+            <DockPanel Grid.Row="1" Margin="0,14,0,0">
+                <ComboBox x:Name="StateFilter" DockPanel.Dock="Right" Width="140" Margin="10,0,0,0"
+                          AutomationProperties.Name="筛选 Mod 状态" SelectedIndex="0">
+                    <ComboBoxItem Content="全部状态" />
+                    <ComboBoxItem Content="已启用" />
+                    <ComboBoxItem Content="已停用" />
+                    <ComboBoxItem Content="可更新" />
+                </ComboBox>
+                <ui:TextBox x:Name="LocalSearch" PlaceholderText="搜索名称、ID 或作者" AutomationProperties.Name="搜索已安装的 Mod" />
+            </DockPanel>
+        </Grid>
         <ui:InfoBar x:Name="StatusBar"
-                    Grid.Row="1"
+                    Grid.Row="2"
                     Margin="0,12,0,0"
                     IsClosable="True"
                     IsOpen="False" />
 
-        <Grid Grid.Row="2" Margin="0,16,0,0">
+        <Grid Grid.Row="3" Margin="0,18,0,0">
                 <ListBox x:Name="ModsList" BorderThickness="0" Background="Transparent" Padding="0"
                          ScrollViewer.HorizontalScrollBarVisibility="Disabled" ScrollViewer.CanContentScroll="True"
                          VirtualizingPanel.IsVirtualizing="True" VirtualizingPanel.VirtualizationMode="Recycling"
@@ -74,7 +83,7 @@
                     </ListBox.ItemContainerStyle>
                     <ListBox.ItemTemplate>
                         <DataTemplate>
-                            <Border Margin="0,0,12,12" Padding="18,16" Style="{StaticResource Surface}">
+                            <Border Margin="0,0,12,10" Padding="16,14" Style="{StaticResource Surface}">
                                 <Grid>
                                     <Grid.RowDefinitions>
                                         <RowDefinition Height="Auto" />
@@ -107,7 +116,7 @@
                                         <StackPanel Grid.Column="1"
                                                     Margin="14,0,14,0"
                                                     VerticalAlignment="Center">
-                                            <TextBlock FontSize="17"
+                                            <TextBlock FontSize="16" ToolTip="{Binding DisplayName}"
                                                        FontWeight="SemiBold"
                                                        Text="{Binding DisplayName}"
                                                        TextTrimming="CharacterEllipsis" />
@@ -118,12 +127,12 @@
                                                        TextTrimming="CharacterEllipsis" />
                                             <TextBlock Margin="0,1,0,0"
                                                        FontSize="12"
-                                                       Foreground="{DynamicResource TextFillColorTertiaryBrush}"
+                                                        Foreground="{DynamicResource MutedBrush}"
                                                        Style="{StaticResource OptionalLine}" Text="{Binding ExtraInfo}"
                                                        TextTrimming="CharacterEllipsis" />
                                             <TextBlock Margin="0,1,0,0"
                                                        FontSize="12"
-                                                       Foreground="{DynamicResource TextFillColorTertiaryBrush}"
+                                                        Foreground="{DynamicResource MutedBrush}"
                                                        Style="{StaticResource OptionalLine}" Text="{Binding RequirementsLabel}"
                                                        TextTrimming="CharacterEllipsis" />
                                             <TextBlock Margin="0,1,0,0"
@@ -150,7 +159,7 @@
                                                        Click="OpenFolder_Click"
                                                        Icon="{ui:SymbolIcon Symbol=FolderOpen24}"
                                                        ToolTip="打开文件夹" />
-                                            <ui:Button Click="Uninstall_Click" Content="卸载" />
+                                            <Button Style="{StaticResource Action}" Padding="10,6" Click="Uninstall_Click" Content="卸载" />
                                         </StackPanel>
                                     </Grid>
 
@@ -162,17 +171,17 @@
                                         </Grid.ColumnDefinitions>
 
                                         <StackPanel Grid.Column="0" VerticalAlignment="Center">
-                                            <TextBlock FontSize="11"
-                                                       Opacity="0.5"
+                                            <TextBlock FontSize="12" ToolTip="{Binding UpdateSourceLabel}"
+                                                       Foreground="{DynamicResource MutedBrush}"
                                                        Text="{Binding UpdateSourceLabel}"
                                                        TextTrimming="CharacterEllipsis" />
                                             <TextBlock FontSize="12"
-                                                       Foreground="#2E9E5B"
+                                                       Foreground="{DynamicResource SignalBrush}" TextWrapping="Wrap"
                                                        Style="{StaticResource OptionalLine}" Text="{Binding UpdateStatus}" />
                                         </StackPanel>
 
                                         <StackPanel Grid.Column="1" Orientation="Horizontal">
-                                            <ui:Button Margin="0,0,6,0"
+                                            <Button Style="{StaticResource Action}" Padding="10,6" Margin="0,0,6,0"
                                                        Click="CheckUpdate_Click"
                                                        Content="检查更新" />
                                             <ui:Button Margin="0,0,6,0"
@@ -180,7 +189,7 @@
                                                        Click="Update_Click"
                                                        Content="更新"
                                                        Visibility="{Binding HasUpdate, Converter={StaticResource BoolToVis}}" />
-                                            <ui:Button Click="BindGitHub_Click" Content="绑定 GitHub" />
+                                            <Button Style="{StaticResource Action}" Padding="10,6" Click="BindGitHub_Click" Content="绑定 GitHub" />
                                         </StackPanel>
                                     </Grid>
                                 </Grid>

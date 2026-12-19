@@ -1330,11 +1330,22 @@ public partial class OnlineModsPage : Page
     {
         if (ModList.SelectedItem is not ModListItem item)
         {
+            _detailRequestId++;
+            _detail = null;
+            _remoteDetail = null;
+            DetailScroll.Visibility = Visibility.Collapsed;
+            ResetDetailPlaceholder();
             DebugLog("SelectionChanged: 选中项不是 ModListItem");
             return;
         }
 
         var requestId = ++_detailRequestId;
+        // 在等待读盘时禁止操作上一项的安装按钮。
+        _detail = null;
+        _remoteDetail = null;
+        DetailScroll.Visibility = Visibility.Collapsed;
+        DetailEmpty.Text = "正在加载 Mod 详情…";
+        DetailEmpty.Visibility = Visibility.Visible;
         DebugLog($"SelectionChanged -> {item.DisplayName} (req={requestId}, type={item.ResourceType}, slug={item.Slug})");
 
         // 第三方来源：走自己的详情加载
@@ -1354,22 +1365,16 @@ public partial class OnlineModsPage : Page
         try
         {
             var detailCacheKey = ApiCache.Key("sitedetail", client.ApiRoot, item.ResourceType ?? "MOD", item.Slug);
-            var hasCache = ApiCache.TryGetStale<ModDetail>(detailCacheKey, out var cachedDetail) && cachedDetail is not null;
+            var cachedDetail = await Task.Run(() => ApiCache.TryGetStale<ModDetail>(detailCacheKey, out var cached) ? cached : null);
+            if (requestId != _detailRequestId) return;
 
             // ① 有缓存就直接铺出来（点一下马上有内容），再后台刷新
-            if (hasCache && cachedDetail is not null)
+            if (cachedDetail is not null)
             {
                 RenderSiteDetail(item, cachedDetail);
             }
-            else
-            {
-                // 没有缓存：先说清楚"正在加载"，别让右侧空着不动
-                DetailEmpty.Text = "正在加载 mod 详情…";
-                DetailEmpty.Visibility = Visibility.Visible;
-                DetailScroll.Visibility = Visibility.Collapsed;
-            }
 
-            var detail = await client.GetModDetailAsync(item.ResourceType ?? "MOD", item.Slug);
+            var detail = await Task.Run(() => client.GetModDetailAsync(item.ResourceType ?? "MOD", item.Slug));
 
             if (requestId != _detailRequestId)
             {
@@ -1377,18 +1382,21 @@ public partial class OnlineModsPage : Page
                 return;
             }
 
-            ApiCache.Set(detailCacheKey, detail);
+            await Task.Run(() => ApiCache.Set(detailCacheKey, detail));
+            if (requestId != _detailRequestId) return;
             RenderSiteDetail(item, detail);
             DebugLog($"详情已加载 -> {detail.DisplayName}");
         }
         catch (AdofaiToolsException ex)
         {
+            if (requestId != _detailRequestId) return;
             DebugLog("AdofaiToolsException: " + ex.Message);
             ResetDetailPlaceholder();
             Report(false, ex.Message);
         }
         catch (Exception ex)
         {
+            if (requestId != _detailRequestId) return;
             DebugLog("Exception: " + ex);
             ResetDetailPlaceholder();
             Report(false, $"加载详情失败：{ex.Message}");
@@ -1565,12 +1573,24 @@ public partial class OnlineModsPage : Page
 
     private void PopulateVersions(ModDetail detail)
     {
-        // 每条更新日志都会创建 FlowDocument。仅展开首批，安装下拉框仍保留所有版本。
-        var count = _historyId == detail.Id ? Math.Max(3, _history.Count) : 3;
-        if (_historyId != detail.Id) DetailScroll.ScrollToTop();
-        _historyId = detail.Id;
-        _history.Clear();
-        AppendHistory(detail, count);
+        // 历史记录按需展开，安装下拉框始终保留所有版本。
+        if (_historyId != detail.Id)
+        {
+            DetailScroll.ScrollToTop();
+            _historyId = detail.Id;
+            _history.Clear();
+        }
+        // 缓存和联网结果常常相同，保留已有的富文本控件，只替换显示内容有变化的项。
+        while (_history.Count > detail.Versions.Count) _history.RemoveAt(_history.Count - 1);
+        for (var i = 0; i < _history.Count; i++)
+        {
+            var old = _history[i];
+            var next = detail.Versions[i];
+            if (old.VersionId != next.VersionId || old.Changelog != next.Changelog ||
+                !old.Files.Select(f => (f.Name, f.Size)).SequenceEqual(next.Files.Select(f => (f.Name, f.Size))))
+                _history[i] = next;
+        }
+        AppendHistory(detail, 0);
 
         var ordered = detail.Versions
             .Where(v => !string.IsNullOrWhiteSpace(v.VersionId))
@@ -1592,7 +1612,9 @@ public partial class OnlineModsPage : Page
         foreach (var version in detail.Versions.Skip(_history.Count).Take(count)) _history.Add(version);
         var remaining = detail.Versions.Count - _history.Count;
         MoreHistory.Visibility = remaining > 0 ? Visibility.Visible : Visibility.Collapsed;
-        MoreHistory.Content = $"显示更多版本（剩余 {remaining} 个）";
+        MoreHistory.Content = _history.Count == 0
+            ? $"查看更新日志与文件（共 {remaining} 个版本）"
+            : $"显示更多版本（剩余 {remaining} 个）";
 #if AURORA_PROBE
         var message = $"[history] pid={Environment.ProcessId} visible={_history.Count} total={detail.Versions.Count}";
         _ = Task.Run(() => AppPaths.AppendDebugLog(message));

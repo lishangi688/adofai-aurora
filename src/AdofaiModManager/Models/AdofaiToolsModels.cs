@@ -96,7 +96,16 @@ public sealed class ModListItem : INotifyPropertyChanged
 
     /// <summary>本地状态（已安装 / 可更新），由页面在加载后填入。</summary>
     [JsonIgnore]
-    public string? LocalState { get; set; }
+    public string? LocalState
+    {
+        get;
+        set
+        {
+            if (field == value) return;
+            field = value;
+            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(LocalState)));
+        }
+    }
 
     /// <summary>图标（页面异步加载后填入）。</summary>
     [JsonIgnore]
