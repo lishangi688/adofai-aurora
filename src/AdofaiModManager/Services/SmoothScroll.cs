@@ -265,19 +265,26 @@ public static class SmoothScroll
         }
 
         state.Running = true;
-        state.LastTime = 0;
+        TimeSpan? lastFrame = null;
         // 独立累积小数位移，避免高刷新率下布局取整导致动画停在终点前。
         var position = scrollViewer.VerticalOffset;
+#if AURORA_PROBE
+        var watch = System.Diagnostics.Stopwatch.StartNew();
+        var samples = new List<(double Ms, double Offset)>(100);
+#endif
 
         void OnRendering(object? sender, EventArgs args)
         {
-            var now = args is RenderingEventArgs rendering ? rendering.RenderingTime.TotalSeconds : 0;
-            var dt = state.LastTime <= 0 ? 0.016 : now - state.LastTime;
-            state.LastTime = now;
-
-            // 帧间隔异常（切后台等）时不跳变
-            dt = Math.Clamp(dt, 0.001, 0.05);
-
+            // 布局期间可能在相同的呈现时间收到多次回调。只在帧时间前进时更新一次偏移。
+            if (args is not RenderingEventArgs rendering) return;
+            var now = rendering.RenderingTime;
+            if (scrollViewer.IsLoaded && now == lastFrame) return;
+            var dt = lastFrame.HasValue ? (now - lastFrame.Value).TotalSeconds : 0;
+            lastFrame = now;
+#if AURORA_PROBE
+            if (AppPaths.DiagnosticLogEnabled && samples.Count < 500)
+                samples.Add((watch.Elapsed.TotalMilliseconds, scrollViewer.VerticalOffset));
+#endif
             state.Target = Math.Min(state.Target, scrollViewer.ScrollableHeight);
             var diff = state.Target - position;
 
@@ -287,12 +294,20 @@ public static class SmoothScroll
                 CompositionTarget.Rendering -= state.Handler!;
                 state.Handler = null;
                 state.Running = false;
-                state.LastTime = 0;
+#if AURORA_PROBE
+                if (samples.Count > 1)
+                {
+                    var name = (scrollViewer.TemplatedParent as FrameworkElement)?.Name ?? scrollViewer.Name;
+                    _ = Task.Run(() => AppPaths.AppendDebugLog($"[wheel] pid={Environment.ProcessId} {name} " +
+                        string.Join(" ", samples.Select(s => FormattableString.Invariant($"{s.Ms:F1}:{s.Offset:F2}")))));
+                }
+#endif
                 return;
             }
 
-            // 与帧率无关的指数逼近
-            var factor = 1 - Math.Exp(-dt / TimeConstant);
+            // 首帧只建立时间基准，切回前台时限制单次位移。
+            if (dt <= 0) return;
+            var factor = 1 - Math.Exp(-Math.Min(dt, 0.05) / TimeConstant);
             position += diff * factor;
             scrollViewer.ScrollToVerticalOffset(position);
         }
@@ -341,8 +356,6 @@ public static class SmoothScroll
     private sealed class ScrollState
     {
         public double Target;
-
-        public double LastTime;
 
         public bool Running;
 

@@ -29,17 +29,18 @@ public partial class FavoritesPage : Page
 
     private void Reload()
     {
-        _items.Clear();
-        foreach (var favorite in AppServices.Favorites.Items)
+        var favorites = AppServices.Favorites.Items;
+        if (!_items.SequenceEqual(favorites))
         {
-            _items.Add(favorite);
+            _items.Clear();
+            foreach (var favorite in favorites) _items.Add(favorite);
         }
 
         SummaryText.Text = _items.Count == 0 ? "还没有收藏" : $"共 {_items.Count} 个收藏";
 
         if (_items.Count == 0)
         {
-            EmptyHint.Text = "在「在线 Mod」里打开一个 mod，点「收藏」即可加到这里。";
+            EmptyHint.Text = "在「在线 Mod」中选择一个 Mod，点击「收藏」即可添加到这里。";
             EmptyHint.Visibility = Visibility.Visible;
         }
         else
@@ -51,7 +52,7 @@ public partial class FavoritesPage : Page
 
     private async Task LoadIconsAsync()
     {
-        var tasks = _items.Select(async item =>
+        var tasks = _items.Where(item => item.IconSource is null).Select(async item =>
         {
             var source = await ImageLoader.LoadAsync(item.IconUrl);
             if (source is not null)
