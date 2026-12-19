@@ -68,7 +68,7 @@ public sealed record RemoteModPage(IReadOnlyList<RemoteMod> Items, int Total, in
 
 public sealed record RemoteModDetail(RemoteMod Mod, string? Description, IReadOnlyList<RemoteVersion> Versions);
 
-/// <summary>已解析出的下载文件（后续要过一遍 <see cref="SourceHttp.ProbeAsync"/> 校验）。</summary>
+/// <summary>已解析出的下载文件。安装时直接校验下载响应，独立来源测试可用 ProbeAsync 探测。</summary>
 public sealed record RemoteDownload(string Url, string FileName, long Size, string? ContentType, bool IsArchive)
 {
     /// <summary>没有校验信息时就当"未知/可疑"，让调用方自己去判断。</summary>
@@ -234,7 +234,7 @@ public static class SourceHttp
     ///    而路径最后一段可能是 GUID；
     /// ② 普通直链就看路径最后一段。
     /// </summary>
-    private static string ExtractFileNameFromUrl(string url)
+    internal static string ExtractFileNameFromUrl(string url)
     {
         try
         {

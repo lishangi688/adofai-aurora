@@ -1,6 +1,7 @@
 using System.IO;
 using System.Net;
 using System.Net.Sockets;
+using AdofaiModManager.Services.Sources;
 using Xunit;
 
 namespace AdofaiModManager.Tests;
@@ -14,7 +15,7 @@ public sealed class ConcurrencyTests
         private readonly HttpListener _listener = new();
         private readonly TaskCompletionSource _release = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
-        public SlowServer(byte[] body)
+        public SlowServer(byte[] body, string? mediaType = null, string? attachment = null)
         {
             var port = FreePort();
             Url = $"http://127.0.0.1:{port}/mod.zip";
@@ -25,6 +26,8 @@ public sealed class ConcurrencyTests
             {
                 var context = await _listener.GetContextAsync();
                 await _release.Task;
+                if (mediaType != null) context.Response.ContentType = mediaType;
+                if (attachment != null) context.Response.Headers["Content-Disposition"] = $"attachment; filename=\"{attachment}\"";
                 await context.Response.OutputStream.WriteAsync(body);
                 context.Response.Close();
             });
@@ -49,6 +52,26 @@ public sealed class ConcurrencyTests
             probe.Stop();
             return port;
         }
+    }
+
+    [Theory]
+    [InlineData("application/zip", "Demo.zip", true)]
+    [InlineData("text/html", "Demo.zip", false)]
+    [InlineData("application/octet-stream", "Demo_ML_win.zip", false)]
+    public async Task ValidateActualResponseBeforeInstalling(string mediaType, string file, bool accepted)
+    {
+        using var game = new TestGame();
+        var folder = game.AddMod("Demo", "Demo", "1.0", ("preset.txt", "keep"));
+        using var server = new SlowServer(File.ReadAllBytes(game.MakeZip("Demo", "2.0")), mediaType, file);
+        server.Release();
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        timeout.CancelAfter(TimeSpan.FromSeconds(5));
+        var result = await game.Mods().InstallFromUrlAsync(server.Url, expectedId: "Demo", ct: timeout.Token,
+            validateResponse: response => RemoteInstaller.Validate(response, "Demo.zip", "测试来源"));
+        Assert.Equal(accepted, result.Success);
+        Assert.Equal(accepted ? "2.0" : "1.0", Assert.Single(game.Mods().Scan()).Version);
+        Assert.Equal("keep", File.ReadAllText(Path.Combine(folder, "preset.txt")));
+        if (!accepted) Assert.Contains(mediaType == "text/html" ? "压缩包" : "MelonLoader", result.Message);
     }
 
     [Fact]

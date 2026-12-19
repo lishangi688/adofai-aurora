@@ -260,40 +260,26 @@ public sealed class RemoteInstaller(IRemoteSource source, ModService modService)
             return new InstallResult(false, $"{source.DisplayName} 没有给出可下载的地址。");
         }
 
-        // 校验：有的源会把"下载"指向项目主页（Content-Type 是 text/html），必须先挡住
-        var probe = await SourceHttp.ProbeAsync(download.Url, download.FileName, ct);
-        if (probe is null)
-        {
-            return new InstallResult(false, $"下载地址不可用（{source.DisplayName}）。");
-        }
-
-        if (!probe.IsArchive)
-        {
-            return new InstallResult(false, $"{source.DisplayName} 给出的不是压缩包（可能是项目主页），无法自动安装。");
-        }
-
-        // 有的站点（如 modlist）没有"加载器"字段，但文件名会带 ML 标记（例：Overlayer_ML_win.zip）；
-        // 个别 CDN 会把文件名只放在 URL 里，所以两处都看一眼。
-        var melonEvidence =
-            ModLoaderHeuristics.LooksLikeMelonLoader(probe.FileName)
-            || (probe.Url?.Contains("melonloader", StringComparison.OrdinalIgnoreCase) ?? false);
-
-        if (melonEvidence)
-        {
-            var shown = ModLoaderHeuristics.LooksLikeMelonLoader(probe.FileName)
-                ? probe.FileName
-                : probe.Url ?? probe.FileName;
-
-            return new InstallResult(
-                false,
-                $"这个 mod 的对应版本是 MelonLoader 版（{shown}），Aurora 目前只支持 UMM，无法自动安装。可到该 mod 的发布页手动下载并自行安装。");
-        }
-
-        // 走源自己的下载地址（保留它们的下载计数），ModService 会下载 + 解压 + 安装
+        // 只请求一次原站下载端点，跟随重定向后、读取响应体前校验，避免额外探测计数。
         var cacheName = $"{source.Id}-{mod.Slug}-{version.VersionId}";
-        var result = await modService.InstallFromUrlAsync(download.Url, progress, ct, cacheName, expectedId);
+        var result = await modService.InstallFromUrlAsync(download.Url, progress, ct, cacheName, expectedId,
+            validateResponse: response => Validate(response, download.FileName, source.DisplayName));
         if (result.Success && result.ModId is { } id && !string.IsNullOrWhiteSpace(mod.Slug))
             AppServices.InstallMap.Set($"{source.Id}:{mod.Slug}", id);
         return result;
+    }
+
+    internal static string? Validate(System.Net.Http.HttpResponseMessage response, string fallback, string sourceName)
+    {
+        var url = response.RequestMessage?.RequestUri?.AbsoluteUri ?? "";
+        var name = SourceHttp.ExtractFileNameFromUrl(url);
+        var headers = response.Content.Headers;
+        var attachment = (headers.ContentDisposition?.FileNameStar ?? headers.ContentDisposition?.FileName)?.Trim('"') ?? "";
+        if (!SourceHttp.LooksLikeArchive(headers.ContentType?.MediaType, attachment.Length > 0 ? attachment : name))
+            return $"{sourceName} 给出的不是压缩包（可能是项目主页），无法自动安装。";
+        if (ModLoaderHeuristics.LooksLikeMelonLoader(name) || ModLoaderHeuristics.LooksLikeMelonLoader(attachment) ||
+            ModLoaderHeuristics.LooksLikeMelonLoader(fallback) || url.Contains("melonloader", StringComparison.OrdinalIgnoreCase))
+            return "这个版本需要 MelonLoader，Aurora 目前只支持 UMM。请到发布页确认加载器和版本。";
+        return null;
     }
 }

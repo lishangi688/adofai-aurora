@@ -781,7 +781,8 @@ public sealed class ModService
         CancellationToken ct = default,
         string? cacheName = null,
         string? expectedId = null,
-        string? expectedSha256 = null)
+        string? expectedSha256 = null,
+        Func<HttpResponseMessage, string?>? validateResponse = null)
     {
         // 下载阶段也要占住：否则两个安装可以同时下载，先下完的那个装到一半时另一个也开始装
         if (!OperationGate.Wait(0))
@@ -791,7 +792,7 @@ public sealed class ModService
 
         try
         {
-            return await InstallFromUrlCoreAsync(url, progress, ct, cacheName, expectedId, expectedSha256);
+            return await InstallFromUrlCoreAsync(url, progress, ct, cacheName, expectedId, expectedSha256, validateResponse);
         }
         finally
         {
@@ -805,7 +806,8 @@ public sealed class ModService
         CancellationToken ct,
         string? cacheName,
         string? expectedId,
-        string? expectedSha256)
+        string? expectedSha256,
+        Func<HttpResponseMessage, string?>? validateResponse)
     {
         using var criticalWork = CriticalWork.Begin("下载并安装 Mod");
 
@@ -817,6 +819,7 @@ public sealed class ModService
             using (var response = await Http.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, ct))
             {
                 response.EnsureSuccessStatusCode();
+                if (validateResponse?.Invoke(response) is { } error) return new InstallResult(false, error);
                 var total = response.Content.Headers.ContentLength ?? -1L;
                 await using var source = await response.Content.ReadAsStreamAsync(ct);
                 await using var target = File.Create(temp);
