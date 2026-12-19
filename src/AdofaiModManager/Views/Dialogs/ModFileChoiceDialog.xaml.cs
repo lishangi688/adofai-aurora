@@ -32,6 +32,7 @@ public partial class ModFileChoiceDialog : FluentWindow
                        ?? files.FirstOrDefault();
 
         FileList.SelectedItem = selected;
+        if (selected is not null) Loaded += (_, _) => FileList.ScrollIntoView(selected);
     }
 
     public ModVersionFile? Selected => FileList.SelectedItem as ModVersionFile;

@@ -126,14 +126,13 @@ public static class AppServices
         // 以前是"自动检测打分更高就覆盖"，会把用户明确选定的目录顶掉 —— 用户可能
         // 故意指向另一份带 mod 的游戏副本，这种选择不该被自动改。
         var configured = Settings.Settings.GamePath;
-        var best = GameLocator.FindBest();
-
         var configuredUsable = !string.IsNullOrWhiteSpace(configured)
             && Directory.Exists(configured)
             && File.Exists(Path.Combine(configured!, SteamGameLocator.GameExeName));
+        if (configuredUsable) return;
 
+        var best = GameLocator.FindBest();
         if (best is not null &&
-            !configuredUsable &&
             !string.Equals(best, configured, StringComparison.OrdinalIgnoreCase))
         {
             Settings.Settings.GamePath = best;

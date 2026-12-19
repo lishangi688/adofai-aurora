@@ -49,8 +49,7 @@ public partial class App : Application
             var wizard = new Views.Dialogs.FirstRunWizard();
             wizard.ShowDialog();
 
-            AppServices.Settings.Settings.HasCompletedSetup = true;
-            AppServices.Settings.Save();
+            wizard.CompleteInitialSetup();
         }
 
         var window = new MainWindow();
