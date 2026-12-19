@@ -207,7 +207,10 @@ public static class SmoothScroll
         var byItem = target.CanContentScroll && (owner is null || VirtualizingPanel.GetScrollUnit(owner) == ScrollUnit.Item);
         var step = byItem ? 1.0 : PixelsPerNotch;
 
-        state.Target = Math.Clamp(state.Target - delta / 120.0 * step, 0, max);
+        var next = Math.Clamp(state.Target - delta / 120.0 * step, 0, max);
+        // 到达边界后继续向外滚动仍要消费事件，避免外层跟滚，无需再订阅渲染回调。
+        if (next == state.Target) return true;
+        state.Target = next;
 
         if (!Aurora.Motion.SpringMotion.Enabled)
         {

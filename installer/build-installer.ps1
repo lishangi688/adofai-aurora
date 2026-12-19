@@ -10,9 +10,8 @@
 #   dist\Aurora-v{版本}-win-x64.zip    绿色版压缩包（GitHub 发布用）
 #   dist\installer\Aurora-Setup-{版本}.exe   安装包（GitHub 发布用，需要 -Installer）
 #   dist\Aurora-{版本}-all.zip                        资源站用「合并包」（需要 -Installer）
-#       结构：portable\（绿色版文件） + Setup.exe + 说明.txt + update.json
-#       原因：资源站一个版本只能挂一个 zip，所以把两种形态打在一起；
-#             客户端按自己的形态取用（绿色版用 portable\，安装版取 Setup.exe）。
+#       结构：Aurora\（绿色版文件） + Setup.exe + 说明.txt + update.json
+#       资源站主文件为合并包，另附绿色版 ZIP；旧客户端仍可按安装形态取用合并包。
 #   dist\SHA256SUMS.txt                上面三个文件的 SHA256（需要 -Installer；发版时上传到 GitHub Release）
 
 param(

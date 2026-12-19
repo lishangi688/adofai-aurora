@@ -8,6 +8,16 @@ namespace AdofaiModManager.Tests;
 
 public class AppUpdateTests
 {
+    [Fact]
+    public void SiteDownloadIntentRequiresNewerVersionAndUsesItsFiles()
+    {
+        var newest = new ToolVersion { VersionId = "0.1.13.10", File = new() { Name = "Aurora-0.1.13.10-all.zip" } };
+        var detail = new ToolDetail { Versions = [new(), newest, new() { VersionId = "0.1.13.9" }] };
+        Assert.Null(AppUpdateService.NewerSiteVersion(detail, "0.1.13.10"));
+        Assert.Null(AppUpdateService.NewerSiteVersion(detail, "0.2.0"));
+        Assert.Same(newest, AppUpdateService.NewerSiteVersion(detail, "0.1.13.9"));
+    }
+
     [Theory]
     [InlineData(AppDistribution.Installed)]
     [InlineData(AppDistribution.Portable)]

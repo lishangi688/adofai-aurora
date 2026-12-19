@@ -325,10 +325,11 @@ public static class AppUpdateService
                 return null;
             }
 
-            var version = PickNewestVersion(detail);
+            var newest = NewerSiteVersion(detail, CurrentVersion);
+            var version = newest?.VersionId;
 
             AppPaths.AppendDebugLog(
-                $"[appupdate] 资源站条目：{detail.DisplayName}（slug={detail.Slug}）版本={version ?? "-"}");
+                $"[appupdate] 资源站条目：{detail.DisplayName}（slug={detail.Slug}）可更新版本={version ?? "无"}");
 
             if (string.IsNullOrWhiteSpace(version))
             {
@@ -342,11 +343,6 @@ public static class AppUpdateService
             string? downloadUrl = null;
             string? fileName = null;
             string? sha256 = null;
-
-            var newest = detail.Versions
-                .Where(v => !string.IsNullOrWhiteSpace(v.VersionId))
-                .OrderByDescending(v => v.VersionId!, Comparer<string>.Create(KernelService.CompareVersions))
-                .FirstOrDefault();
 
             var selectedFile = SelectSiteFile(newest, Distribution);
             if (selectedFile is { } file && !string.IsNullOrWhiteSpace(file.Id))
@@ -473,11 +469,12 @@ public static class AppUpdateService
     }
 
     /// <summary>接口返回的 versions 不一定按新到旧排序，这里自己挑最新的。</summary>
-    private static string? PickNewestVersion(ToolDetail detail) =>
+    // 同版或旧版无需申请下载意图，版本号和文件始终来自同一条记录。
+    internal static ToolVersion? NewerSiteVersion(ToolDetail detail, string current) =>
         detail.Versions
-            .Where(v => !string.IsNullOrWhiteSpace(v.VersionId))
+            .Where(v => !string.IsNullOrWhiteSpace(v.VersionId) && KernelService.CompareVersions(v.VersionId, current) > 0)
             .OrderByDescending(v => v.VersionId!, Comparer<string>.Create(KernelService.CompareVersions))
-            .FirstOrDefault()?.VersionId;
+            .FirstOrDefault();
 
     /// <summary>
     /// 从工具版本的文件列表里，按当前安装形态选一个：
