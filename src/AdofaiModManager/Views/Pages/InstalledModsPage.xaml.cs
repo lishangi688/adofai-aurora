@@ -327,6 +327,7 @@ public partial class InstalledModsPage : Page
 
     private void FilterList()
     {
+        Aurora.Motion.ListTransition.BeforeFilter(ModsList);
         var query = LocalSearch.Text.Trim();
         var state = StateFilter.SelectedIndex;
         ModsList.Items.Filter = value => value is InstalledMod mod && (state switch

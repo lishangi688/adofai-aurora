@@ -19,6 +19,7 @@ public partial class ModFileChoiceDialog : FluentWindow
         string? preferredKey)
     {
         InitializeComponent();
+        AuroraMotion.Dialog(this);
 
         ModNameText.Text = modName;
         HeadlineText.Text = string.IsNullOrWhiteSpace(version)

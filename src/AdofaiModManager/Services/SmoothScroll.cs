@@ -212,6 +212,11 @@ public static class SmoothScroll
 
         state.Target = Math.Clamp(state.Target - delta / 120.0 * step, 0, max);
 
+        if (!Aurora.Motion.SpringMotion.Enabled)
+        {
+            target.ScrollToVerticalOffset(state.Target);
+            return true;
+        }
         StartAnimation(target, state, owner);
         return true;
     }
@@ -299,7 +304,7 @@ public static class SmoothScroll
             state.Target = Math.Min(state.Target, scrollViewer.ScrollableHeight);
             var diff = state.Target - position;
 
-            if (!scrollViewer.IsLoaded || Math.Abs(diff) <= MinStep)
+            if (!scrollViewer.IsLoaded || !Aurora.Motion.SpringMotion.Enabled || Math.Abs(diff) <= MinStep)
             {
                 if (scrollViewer.IsLoaded) SetOffset(state.Target);
                 CompositionTarget.Rendering -= state.Handler!;

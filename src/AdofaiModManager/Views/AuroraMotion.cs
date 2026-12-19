@@ -3,23 +3,32 @@ using System.Windows.Controls;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
 using System.Diagnostics;
+using Aurora.Motion;
 
 namespace AdofaiModManager.Views;
 
 internal static class AuroraMotion
 {
-    private static bool Enabled => SystemParameters.ClientAreaAnimation && !SystemParameters.HighContrast;
+    private static bool Enabled => SpringMotion.Enabled;
+
+    internal static void Dialog(Window window)
+    {
+        window.Loaded += (_, _) =>
+        {
+            if (!Enabled || window.Content is not FrameworkElement root || root.RenderTransform != Transform.Identity) return;
+            var transform = new TranslateTransform();
+            root.RenderTransform = transform;
+            SpringMotion.Move(root, transform, 0, from: 9);
+            root.BeginAnimation(UIElement.OpacityProperty, Move(0.4, root.Opacity, 115));
+        };
+    }
 
     internal static void Select(Grid rail, Border indicator, RadioButton item, bool animate)
     {
         var transform = (TranslateTransform)indicator.RenderTransform;
-        var from = transform.Y;
         var to = item.TranslatePoint(new Point(), rail).Y;
-        transform.BeginAnimation(TranslateTransform.YProperty, null);
-        transform.Y = to;
         indicator.Visibility = Visibility.Visible;
-        if (animate && Enabled)
-            transform.BeginAnimation(TranslateTransform.YProperty, Move(from, to, 205));
+        SpringMotion.Move(indicator, transform, to, animate);
     }
 
     // 只处理页面顶层布局分区，不遍历列表项，也不接管控件自己的变换。

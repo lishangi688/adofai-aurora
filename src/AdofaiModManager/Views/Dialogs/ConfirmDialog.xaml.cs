@@ -11,6 +11,7 @@ public partial class ConfirmDialog : FluentWindow
     private ConfirmDialog(string title, string message, string action, string? other)
     {
         InitializeComponent();
+        AuroraMotion.Dialog(this);
         Title = Heading.Text = title;
         Message.Text = message;
         ConfirmAction.Content = action;

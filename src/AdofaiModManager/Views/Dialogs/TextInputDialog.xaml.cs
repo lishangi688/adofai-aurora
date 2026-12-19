@@ -8,6 +8,7 @@ public partial class TextInputDialog : FluentWindow
     public TextInputDialog(string title, string prompt, string initialText = "")
     {
         InitializeComponent();
+        AuroraMotion.Dialog(this);
 
         Title = title;
         TitleBarControl.Title = title;

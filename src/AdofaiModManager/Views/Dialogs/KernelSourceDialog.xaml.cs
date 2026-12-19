@@ -16,6 +16,7 @@ public partial class KernelSourceDialog : FluentWindow
     public KernelSourceDialog(string? latestFromSite = null)
     {
         InitializeComponent();
+        AuroraMotion.Dialog(this);
 
         if (!string.IsNullOrWhiteSpace(latestFromSite))
         {
