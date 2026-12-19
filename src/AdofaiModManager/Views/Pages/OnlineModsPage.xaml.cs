@@ -1376,8 +1376,19 @@ public partial class OnlineModsPage : Page
 
         try
         {
-            var detailCacheKey = ApiCache.Key("sitedetail", client.ApiRoot, item.ResourceType ?? "MOD", item.Slug);
-            var cachedDetail = await Task.Run(() => ApiCache.TryGetStale<ModDetail>(detailCacheKey, out var cached) ? cached : null);
+            var type = item.ResourceType ?? "MOD";
+            var fresh = await Task.Run(() => client.ReadFreshDetail(type, item.Slug));
+            if (requestId != _detailRequestId) return;
+            if (fresh is not null)
+            {
+                RenderSiteDetail(item, fresh);
+                return;
+            }
+
+            // 与客户端共用详情缓存，兼容旧版单独保存的页面快照。
+            var cachedDetail = await Task.Run(() =>
+                ApiCache.TryGetStale<ModDetail>(client.DetailCacheKey(type, item.Slug), out var cached) ? cached :
+                ApiCache.TryGetStale<ModDetail>(ApiCache.Key("sitedetail", client.ApiRoot, type, item.Slug), out var legacy) ? legacy : null);
             if (requestId != _detailRequestId) return;
 
             // ① 有缓存就直接铺出来（点一下马上有内容），再后台刷新
@@ -1394,8 +1405,6 @@ public partial class OnlineModsPage : Page
                 return;
             }
 
-            await Task.Run(() => ApiCache.Set(detailCacheKey, detail));
-            if (requestId != _detailRequestId) return;
             RenderSiteDetail(item, detail);
             DebugLog($"详情已加载 -> {detail.DisplayName}");
         }
