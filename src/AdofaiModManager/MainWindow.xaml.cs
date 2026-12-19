@@ -384,7 +384,11 @@ public partial class MainWindow : FluentWindow
 #endif
             if (Host.Content is Page previous && previous != cached)
             {
-                await AuroraMotion.ExitAsync(previous);
+                var exit = AuroraMotion.ExitAsync(previous);
+#if AURORA_PROBE
+                _probe.Mark("exitScheduled");
+#endif
+                await exit;
                 if (request != _navigation || !IsLoaded) return;
             }
 #if AURORA_PROBE

@@ -61,6 +61,8 @@ internal sealed class NavigationProbe
     {
         if (!_clock.IsRunning) return;
         _line.Append($" {name}={_clock.Elapsed.TotalMilliseconds:F1}");
+        if (name is "exitScheduled" or "navigate")
+            _line.Append($" pool={ThreadPool.ThreadCount}/{ThreadPool.PendingWorkItemCount}");
         if (name == "entered") _layout = true;
     }
 

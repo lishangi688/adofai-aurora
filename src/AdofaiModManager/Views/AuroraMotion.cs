@@ -2,6 +2,7 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
+using System.Windows.Threading;
 
 namespace AdofaiModManager.Views;
 
@@ -49,7 +50,22 @@ internal static class AuroraMotion
             transform.BeginAnimation(TranslateTransform.YProperty, slide);
             if (index == 5) break;
         }
-        return Task.Delay(75);
+        if (index == 0) return Task.CompletedTask;
+
+        // 退场和导航都在同一个 Dispatcher 上完成，避免 Task.Delay 等待线程池回调。
+        // 不依赖动画 Completed：快速切页会替换上一条动画。
+        var done = new TaskCompletionSource();
+        var timer = new DispatcherTimer(DispatcherPriority.Input, page.Dispatcher)
+        {
+            Interval = TimeSpan.FromMilliseconds(75),
+        };
+        timer.Tick += (_, _) =>
+        {
+            timer.Stop();
+            done.SetResult();
+        };
+        timer.Start();
+        return done.Task;
     }
 
     internal static void Enter(Page page)
