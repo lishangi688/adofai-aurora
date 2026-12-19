@@ -1,8 +1,7 @@
 using System.ComponentModel;
 using System.IO;
 using System.Windows;
-using System.Windows.Media;
-using System.Windows.Media.Animation;
+using AdofaiModManager.Views;
 using System.Windows.Threading;
 using Page = System.Windows.Controls.Page;
 using RadioButton = System.Windows.Controls.RadioButton;
@@ -28,6 +27,10 @@ public partial class MainWindow : FluentWindow
         Register<FavoritesPage>(FavoritesNav);
         Register<LoaderPage>(LoaderNav);
         Register<SettingsPage>(SettingsNav);
+        Rail.SizeChanged += (_, _) =>
+        {
+            if (_currentItem != null) AuroraMotion.Select(Rail, Indicator, _currentItem, false);
+        };
 
         AppServices.Updates.Changed += OnUpdatesChanged;
         Closed += (_, _) => AppServices.Updates.Changed -= OnUpdatesChanged;
@@ -347,6 +350,8 @@ public partial class MainWindow : FluentWindow
 
     private int _badgePending;
     private readonly Dictionary<string, RadioButton> _routes = [];
+    private RadioButton? _currentItem;
+    private int _navigation;
 
     internal void Navigate(string name) => (_routes.GetValueOrDefault(name) ?? HomeNav).IsChecked = true;
 
@@ -356,9 +361,19 @@ public partial class MainWindow : FluentWindow
         T? cached = null;
         item.Checked += async (_, _) =>
         {
+            var request = ++_navigation;
+            AuroraMotion.Select(Rail, Indicator, item, _currentItem != null);
+            _currentItem = item;
             await Dispatcher.Yield(DispatcherPriority.Background);
-            if (item.IsChecked != true || !IsLoaded) return;
-            Host.Navigate(cached ??= new T());
+            if (request != _navigation || !IsLoaded) return;
+            cached ??= new T();
+            if (Host.Content is Page previous && previous != cached)
+            {
+                await AuroraMotion.ExitAsync(previous);
+                if (request != _navigation || !IsLoaded) return;
+            }
+            if (Host.Content == cached) AuroraMotion.Enter(cached);
+            else Host.Navigate(cached);
             AppServices.Settings.Settings.LastPage = typeof(T).Name;
             if (item == LoaderNav) KernelUpdateBar.Visibility = Visibility.Collapsed;
             else if (_kernelRecommendation != null) _ = RefreshKernelUpdateBarAsync();
@@ -367,35 +382,10 @@ public partial class MainWindow : FluentWindow
         };
     }
 
-    private bool _hasPage;
-    private readonly TranslateTransform _slide = new();
-
-    private async void Host_Navigated(object sender, System.Windows.Navigation.NavigationEventArgs e)
+    private void Host_Navigated(object sender, System.Windows.Navigation.NavigationEventArgs e)
     {
         while (Host.CanGoBack) Host.RemoveBackEntry();
-        if (!_hasPage)
-        {
-            _hasPage = true;
-            Host.RenderTransform = _slide;
-            return;
-        }
-
-        Host.BeginAnimation(OpacityProperty, null);
-        _slide.BeginAnimation(TranslateTransform.YProperty, null);
-        Host.Opacity = 1;
-        if (!SystemParameters.ClientAreaAnimation) return;
-        Host.Opacity = 0;
-        await Dispatcher.Yield(DispatcherPriority.Loaded);
-        if (Host.Content != e.Content) return;
-        Host.Opacity = 1;
-        Host.BeginAnimation(OpacityProperty, new DoubleAnimation(0.12, 1, TimeSpan.FromMilliseconds(200))
-        {
-            FillBehavior = FillBehavior.Stop,
-        });
-        _slide.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(19, 0, TimeSpan.FromMilliseconds(265))
-        {
-            EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut }, FillBehavior = FillBehavior.Stop,
-        });
+        if (e.Content is Page page) AuroraMotion.Enter(page);
     }
 
     /// <summary>

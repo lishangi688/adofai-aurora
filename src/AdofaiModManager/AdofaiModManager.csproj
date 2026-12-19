@@ -17,7 +17,7 @@
   <ItemGroup>
     <Resource Include="Assets\app.ico" />
     <Resource Include="Assets\app-128.png" />
-    <Resource Include="Assets\dusk.jpg" />
+    <Resource Include="Assets\aurora.jpg" />
   </ItemGroup>
 
   <ItemGroup>

@@ -20,7 +20,7 @@
                             <Setter TargetName="Tile" Property="Background" Value="{DynamicResource HoverBrush}" />
                         </Trigger>
                         <Trigger Property="IsChecked" Value="True">
-                            <Setter TargetName="Tile" Property="Background" Value="{DynamicResource SelectionBrush}" />
+                            <Setter TargetName="Tile" Property="Background" Value="Transparent" />
                             <Setter Property="Foreground" Value="{DynamicResource SignalBrush}" />
                             <Setter Property="FontWeight" Value="SemiBold" />
                         </Trigger>

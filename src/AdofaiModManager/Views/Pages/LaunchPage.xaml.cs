@@ -2,6 +2,8 @@ using System.Diagnostics;
 using System.IO;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Media;
+using System.Windows.Media.Animation;
 using System.Windows.Threading;
 using AdofaiModManager.Services;
 
@@ -26,6 +28,23 @@ public partial class LaunchPage : Page
         InitializeComponent();
         SizeChanged += (_, _) => Hero.Height = Math.Max(288, ActualHeight - 290);
         Loaded += LoadState;
+        Loaded += (_, _) =>
+        {
+            _window = Shell;
+            _window.StateChanged += SyncOrbit;
+            _window.Activated += SyncOrbit;
+            _window.Deactivated += SyncOrbit;
+            SyncOrbit(null, EventArgs.Empty);
+        };
+        Unloaded += (_, _) =>
+        {
+            if (_window == null) return;
+            _window.StateChanged -= SyncOrbit;
+            _window.Activated -= SyncOrbit;
+            _window.Deactivated -= SyncOrbit;
+            _window = null;
+            SyncOrbit(null, EventArgs.Empty);
+        };
         Unloaded += (_, _) => { ++_generation; _timer.Stop(); };
         _timer.Tick += async (_, _) =>
         {
@@ -36,6 +55,24 @@ public partial class LaunchPage : Page
             ShowRunning(running);
             _timer.Start();
         };
+    }
+
+    private Window? _window;
+
+    private void SyncOrbit(object? sender, EventArgs e)
+    {
+        var angle = Orbit.Angle;
+        Orbit.BeginAnimation(RotateTransform.AngleProperty, null);
+        Orbit.Angle = angle % 360;
+        if (_window is not { IsActive: true } || _window.WindowState == WindowState.Minimized ||
+            !SystemParameters.ClientAreaAnimation) return;
+
+        var turn = new DoubleAnimation(Orbit.Angle, Orbit.Angle + 360, TimeSpan.FromSeconds(32))
+        {
+            RepeatBehavior = RepeatBehavior.Forever,
+        };
+        Timeline.SetDesiredFrameRate(turn, 30);
+        Orbit.BeginAnimation(RotateTransform.AngleProperty, turn);
     }
 
     private async void LoadState(object sender, RoutedEventArgs e)

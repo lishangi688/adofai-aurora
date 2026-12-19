@@ -22,19 +22,33 @@
             </DockPanel>
             <Border x:Name="Hero" Grid.Row="1" CornerRadius="18" MinHeight="288" MaxHeight="560">
                 <Border.Background>
-                    <ImageBrush ImageSource="/Aurora;component/Assets/dusk.jpg" Stretch="Fill" />
+                    <ImageBrush ImageSource="/Aurora;component/Assets/aurora.jpg" Stretch="UniformToFill" />
                 </Border.Background>
                 <Grid>
                     <Grid.ColumnDefinitions><ColumnDefinition Width="53*" /><ColumnDefinition Width="47*" /></Grid.ColumnDefinitions>
                     <Viewbox Grid.Column="1" Stretch="Uniform" Margin="0,0,0,12" IsHitTestVisible="False">
                         <!-- 以 (180,180) 为圆心，球心始终在半径 98 的同一直径两端。 -->
                         <Canvas Width="360" Height="360" RenderTransformOrigin="0.5,0.5">
-                            <Canvas.RenderTransform><RotateTransform Angle="-37" /></Canvas.RenderTransform>
-                            <Ellipse Canvas.Left="82" Canvas.Top="82" Width="196" Height="196" Stroke="#B3FFF5D9" StrokeThickness="1.6" />
-                            <Path Fill="#FFB448" Data="M180,82 A98,98 0 0 1 278,180 L259,180 A88,98 0 0 0 180,82Z" />
-                            <Path Fill="#6BE2FF" Data="M180,278 A98,98 0 0 1 82,180 L101,180 A88,98 0 0 0 180,278Z" />
-                            <Ellipse Canvas.Left="245" Canvas.Top="147" Width="66" Height="66" Fill="#FF431F" Stroke="#FFB144" StrokeThickness="3" />
-                            <Ellipse Canvas.Left="49" Canvas.Top="147" Width="66" Height="66" Fill="#168AFF" Stroke="#7DEAFF" StrokeThickness="3" />
+                            <Canvas.RenderTransform><RotateTransform x:Name="Orbit" Angle="-37" /></Canvas.RenderTransform>
+                            <Ellipse Canvas.Left="82" Canvas.Top="82" Width="196" Height="196" Stroke="#9DE2F4FF" StrokeThickness="1.4" />
+                            <Path Data="M122,101 A98,98 0 0 1 278,180 L256,180 Q251,63 122,101Z">
+                                <Path.Fill><LinearGradientBrush><GradientStop Color="#00FF9261"/><GradientStop Color="#FFFFB373" Offset="1"/></LinearGradientBrush></Path.Fill>
+                            </Path>
+                            <Path Data="M238,259 A98,98 0 0 1 82,180 L104,180 Q109,297 238,259Z">
+                                <Path.Fill><LinearGradientBrush StartPoint="1,1" EndPoint="0,0"><GradientStop Color="#0060CFFF"/><GradientStop Color="#FF8EECFF" Offset="1"/></LinearGradientBrush></Path.Fill>
+                            </Path>
+                            <Ellipse Canvas.Left="213" Canvas.Top="115" Width="130" Height="130">
+                                <Ellipse.Fill><RadialGradientBrush><GradientStop Color="#FFFFA448"/><GradientStop Color="#00FF5739" Offset="1"/></RadialGradientBrush></Ellipse.Fill>
+                            </Ellipse>
+                            <Ellipse Canvas.Left="17" Canvas.Top="115" Width="130" Height="130">
+                                <Ellipse.Fill><RadialGradientBrush><GradientStop Color="#FF6CDFFF"/><GradientStop Color="#003DBBFF" Offset="1"/></RadialGradientBrush></Ellipse.Fill>
+                            </Ellipse>
+                            <Ellipse Canvas.Left="247" Canvas.Top="149" Width="62" Height="62" Stroke="#FFAE68" StrokeThickness="2">
+                                <Ellipse.Fill><RadialGradientBrush><GradientStop Color="#FF4327"/><GradientStop Color="#FF622B" Offset="1"/></RadialGradientBrush></Ellipse.Fill>
+                            </Ellipse>
+                            <Ellipse Canvas.Left="51" Canvas.Top="149" Width="62" Height="62" Stroke="#98EFFF" StrokeThickness="2">
+                                <Ellipse.Fill><RadialGradientBrush><GradientStop Color="#1679F9"/><GradientStop Color="#29AEFF" Offset="1"/></RadialGradientBrush></Ellipse.Fill>
+                            </Ellipse>
                         </Canvas>
                     </Viewbox>
                     <StackPanel Margin="34,0,0,0" VerticalAlignment="Center" TextElement.Foreground="White">

@@ -27,6 +27,11 @@
         </Grid.RowDefinitions>
 
         <Border Grid.RowSpan="4" Background="{DynamicResource RailBrush}" BorderBrush="{DynamicResource StrokeBrush}" BorderThickness="0,0,1,0">
+            <Grid x:Name="Rail">
+            <Border x:Name="Indicator" IsHitTestVisible="False" Margin="12,0" Height="46" VerticalAlignment="Top"
+                    Background="{DynamicResource SelectionBrush}" CornerRadius="9" Visibility="Hidden">
+                <Border.RenderTransform><TranslateTransform /></Border.RenderTransform>
+            </Border>
             <DockPanel>
                 <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Margin="23,38,0,32">
                     <Image Source="Assets/app-128.png" Width="36" Height="36" RenderOptions.BitmapScalingMode="HighQuality" />
@@ -51,6 +56,7 @@
                     <RadioButton x:Name="LoaderNav" GroupName="Pages" Style="{StaticResource RailItem}" Tag="&#xE90F;" Content="UMM 环境" />
                 </StackPanel>
             </DockPanel>
+            </Grid>
         </Border>
         <ui:TitleBar Grid.ColumnSpan="2" Height="32" />
 
