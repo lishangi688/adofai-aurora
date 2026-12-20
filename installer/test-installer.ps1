@@ -30,7 +30,7 @@ Copy-Item -LiteralPath "$repo\src\AdofaiModManager\Assets" -Destination "$root\s
 Copy-Item -LiteralPath "$repo\src\AdofaiModManager\bin\Release\net10.0-windows\Aurora.exe" -Destination $payload
 
 # 仅在临时旧版安装包中还原历史卸载规则，检查升级后是否仍会误删用户文件。
-# 非静默启动时调用实际的切换回调，只给测试向导自身投递 WM_CLOSE。
+# 非静默启动时只给测试向导自身投递 WM_CLOSE，检查取消前的控件状态。
 @'
 #include "setup.iss"
 
@@ -45,30 +45,20 @@ var
 begin
   if (not WizardSilent) and (PageID = wpSelectDir) then
   begin
-    if ExpandConstant('{param:SmokeSwitch|}') = '1' then
-    begin
-      ToggleOptions(OptionsButton);
-      Log('Aurora smoke switching scope');
-      SwitchScope(ScopeButton);
-      Log('Aurora smoke switch returned');
-      // 页面回调发生在窗口显示前，此时同步 Close 会被 Inno 忽略。
-      PostMessage(WizardForm.Handle, $0010, 0, 0);
-      Exit;
-    end;
     ControlsOK := WizardForm.DirEdit.ReadOnly and not DesktopCheck.Visible and
       (Pos('MIT License', WizardForm.LicenseMemo.Lines.Text) > 0);
     ToggleOptions(OptionsButton);
     ControlsOK := ControlsOK and (not WizardForm.DirEdit.ReadOnly) and
-      WizardForm.DirBrowseButton.Visible and ScopeButton.Visible and
-      DesktopCheck.Visible and StartMenuCheck.Visible;
+      WizardForm.DirBrowseButton.Visible and DesktopCheck.Visible and StartMenuCheck.Visible and
+      (WizardForm.DirEdit.Text = ExpandConstant('{param:DIR|}')) and
+      (DesktopCheck.Checked <> StartMenuCheck.Checked);
     ToggleOptions(OptionsButton);
-    if ControlsOK and WizardForm.DirEdit.ReadOnly and not ScopeButton.Visible then
+    if ControlsOK and WizardForm.DirEdit.ReadOnly and not DesktopCheck.Visible then
     begin
-      if (DesktopCheck.Checked <> IsAdminInstallMode) and (StartMenuCheck.Checked = IsAdminInstallMode) then
+      if DesktopCheck.Checked <> IsAdminInstallMode then
         Log('Aurora smoke options passed')
-      else if (DesktopCheck.Checked = IsAdminInstallMode) and (StartMenuCheck.Checked <> IsAdminInstallMode)
-        and (InheritedFlag('NoRestart') <> '') and (InheritedFlag('NoCloseApplications') <> '') then
-        SaveStringToFile(ExpandConstant('{src}\switched.txt'), WizardForm.DirEdit.Text, False);
+      else
+        Log('Aurora smoke alternate scope passed');
     end;
     PostMessage(WizardForm.Handle, $0010, 0, 0);
   end;
@@ -92,13 +82,37 @@ foreach ($version in '0.1.0', '0.2.0') {
     if ($LASTEXITCODE -ne 0) { throw "ISCC 编译 $version 失败，退出码 $LASTEXITCODE" }
 }
 
+# 仅在一次性 runner 上给 Inno 自己的原生范围框发送 TDM_CLICK_BUTTON，
+# 不操作桌面焦点。模板默认 admin，因此 IDYES 为所有用户，IDNO 为当前用户。
+Add-Type @'
+using System;
+using System.Runtime.InteropServices;
+public static class AuroraScopeDialog {
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    public static extern IntPtr FindWindow(string className, string title);
+    [DllImport("user32.dll")]
+    public static extern bool PostMessage(IntPtr window, int message, int id, int value);
+}
+'@
+
 function Invoke-AuroraSetup([string]$file, [string]$options, [string]$stage,
-                            [int]$expectedExitCode = 0, [switch]$interactive) {
+                            [int]$expectedExitCode = 0, [switch]$interactive, [int]$scopeButton = 0) {
     Write-Host "==> $stage"
     $log = Join-Path $root "$stage.log"
     $mode = if ($interactive) { '/SP-' } else { '/VERYSILENT /SUPPRESSMSGBOXES' }
     $arguments = "$mode /NORESTART /LOG=`"$log`" $options"
     $process = Start-Process -FilePath $file -ArgumentList $arguments -Wait:(!$interactive) -PassThru -WindowStyle Hidden
+    if ($scopeButton) {
+        $title = if ($options.Contains('/LANG=chinese')) { 'Aurora 安装范围' } else { 'Aurora install scope' }
+        for ($i = 0; $i -lt 100 -and !$process.HasExited; $i++) {
+            $dialog = [AuroraScopeDialog]::FindWindow('#32770', $title)
+            if ($dialog) { break }
+            Start-Sleep -Milliseconds 100
+        }
+        if (!$dialog -or ![AuroraScopeDialog]::PostMessage($dialog, 0x466, $scopeButton, 0)) {
+            throw "$stage 未找到或未能操作安装范围选择框。"
+        }
+    }
     if ($interactive -and !$process.WaitForExit(30000)) {
         if (Test-Path -LiteralPath $log) { Get-Content -LiteralPath $log -Tail 40 }
         throw "$stage 向导未在 30 秒内退出。"
@@ -119,6 +133,7 @@ function Test-AuroraInstall([string]$scope, [string]$key, [string]$desktop, [boo
 
     $options = "/$scope /DIR=`"$target`" /TASKS=$task"
     if ($currentUser) { $options += ' /LANG=chinese /NOICONS' }
+    else { $options += ' /LANG=english' }
     $initial = "$root\dist\installer\Aurora-Setup-0.1.0.exe"
     $update = "$root\dist\installer\Aurora-Setup-0.2.0.exe"
 
@@ -131,16 +146,17 @@ function Test-AuroraInstall([string]$scope, [string]$key, [string]$desktop, [boo
         throw "$scope 首页选项或取消行为异常，或取消后仍有安装记录、目录或快捷方式。"
     }
 
-    # 切换范围后保留自定义目录、两种快捷方式及关闭和重启开关，新向导仍在首页取消。
-    $marker = "$root\dist\installer\switched.txt"
-    Invoke-AuroraSetup $initial "$options /SmokeSwitch=1 /NOCLOSEAPPLICATIONS" "$scope-switch" -expectedExitCode 2 -interactive
-    # 新范围由独立的安装进程接管，等待它读回控件状态。
-    for ($i = 0; $i -lt 100; $i++) {
-        if ((Test-Path -LiteralPath $marker) -and (Get-Content -LiteralPath $marker -Raw) -eq $target) { break }
-        Start-Sleep -Milliseconds 100
-    }
-    if ((Get-Content -LiteralPath $marker -Raw) -ne $target -or (Test-Path -LiteralPath $target)) {
-        throw "$scope 切换安装范围后未保留选项，或在取消前写入了目标目录。"
+    # 去掉预选范围，改从原生选择框选择另一范围。同样的路径和快捷方式应被保留。
+    # /NOSTYLE 让 Inno 在深色 runner 上也使用系统 TaskDialog。
+    $choose = $options.Replace("/$scope ", '') + ' /NOSTYLE /NOCLOSEAPPLICATIONS'
+    $button = if ($currentUser) { 6 } else { 7 }
+    Invoke-AuroraSetup $initial $choose "$scope-switch" -expectedExitCode 2 -interactive -scopeButton $button
+    $switchLog = Get-Content -LiteralPath "$root\$scope-switch.log" -Raw
+    if (!$switchLog.Contains('Aurora smoke alternate scope passed') -or
+        !$switchLog.Contains('Aurora smoke cancelled at wpSelectDir') -or
+        !$switchLog.Contains('/NOCLOSEAPPLICATIONS') -or !$switchLog.Contains('/NORESTART') -or
+        (Test-Path -LiteralPath $target)) {
+        throw "$scope 选择另一安装范围后未保留选项，或在取消前写入了目标目录。"
     }
 
     function Assert-AuroraInstall([string]$version) {

@@ -91,6 +91,15 @@ ShowLanguageDialog=no
 Name: "chinese"; MessagesFile: "ChineseSimplified.isl"
 Name: "english"; MessagesFile: "compiler:Default.isl"
 
+[Messages]
+; 安装范围决定 UAC、注册表和默认目录，必须在创建向导前通过 Inno 的原生选择框设置。
+chinese.PrivilegesRequiredOverrideTitle=Aurora 安装范围
+english.PrivilegesRequiredOverrideTitle=Aurora install scope
+chinese.PrivilegesRequiredOverrideInstruction=谁可以在这台电脑上使用 Aurora？
+english.PrivilegesRequiredOverrideInstruction=Who can use Aurora on this computer?
+chinese.PrivilegesRequiredOverrideText1=为所有用户安装 %1 需要管理员权限。下一步可以快速安装，或更改目录和快捷方式。
+english.PrivilegesRequiredOverrideText1=Installing %1 for all users requires administrator permission. Next, install right away or customize the folder and shortcuts.
+
 [CustomMessages]
 chinese.InstallTitle=安装 Aurora {#AppVersion}
 english.InstallTitle=Install Aurora {#AppVersion}
@@ -114,12 +123,6 @@ chinese.ScopeUser=仅当前用户
 english.ScopeUser=Current user
 chinese.ScopeAll=所有用户
 english.ScopeAll=All users
-chinese.ToUser=切换为仅当前用户(&M)
-english.ToUser=Switch to just &me
-chinese.ToAll=切换为所有用户(&A)
-english.ToAll=Switch to &all users
-chinese.SwitchError=无法切换安装范围，请重新打开安装程序。%n%1
-english.SwitchError=Could not switch install mode. Reopen Setup.%n%1
 chinese.Location=安装位置(&P)  ·  %1
 english.Location=Install &path  ·  %1
 chinese.License=查看许可证(&L)

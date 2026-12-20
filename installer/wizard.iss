@@ -4,10 +4,10 @@ const
   WriteMarker = 'Local\Aurora.B7E4C1D2-9A3F-4E58-8C11-2F6D7A9B0C34.CriticalWork';
 
 var
-  PreviousVersion, InfFile: String;
-  OptionsButton, ScopeButton: TNewButton;
+  PreviousVersion: String;
+  OptionsButton: TNewButton;
   DesktopCheck, StartMenuCheck: TNewCheckBox;
-  DesktopChanged, SwitchingScope: Boolean;
+  DesktopChanged: Boolean;
 
 procedure ShowLicense(Sender: TObject);
 begin
@@ -19,71 +19,10 @@ begin
   DesktopChanged := True;
 end;
 
-// 只继承影响关闭和重启的开关。直接转发整个命令行会让旧的范围或 INF 再次覆盖首页选择。
-function InheritedFlag(Name: String): String;
-var
-  I: Integer;
-  Enabled: Boolean;
-begin
-  Enabled := False;
-  for I := 1 to ParamCount do
-    if SameText(ParamStr(I), '/' + Name) then
-      Enabled := True;
-  if InfFile <> '' then
-    Enabled := GetIniBool('Setup', Name, Enabled, InfFile);
-  Result := '';
-  if Enabled then
-    Result := ' /' + Name;
-end;
-
-// 安装范围在创建向导和 UAC 提权前就已确定。用户主动切换时以原用户身份重开同一个安装包，
-// 让 Inno 重新选择注册表根、默认路径和提权方式，不在已提权的进程里模拟用户级安装。
-procedure SwitchScope(Sender: TObject);
-var
-  Args, Path: String;
-  Code: Integer;
-begin
-  if IsAdminInstallMode then
-    Args := '/CURRENTUSER'
-  else
-    Args := '/ALLUSERS';
-  Args := Args + ' /LANG=' + ActiveLanguage + InheritedFlag('NoRestart') +
-    InheritedFlag('CloseApplications') + InheritedFlag('NoCloseApplications') +
-    InheritedFlag('ForceCloseApplications') + InheritedFlag('NoForceCloseApplications') +
-    InheritedFlag('RestartApplications') + InheritedFlag('NoRestartApplications');
-  if DesktopCheck.Checked then
-    Args := Args + ' /TASKS=desktopicon';
-  if not StartMenuCheck.Checked then
-    Args := Args + ' /NOICONS';
-
-  Path := WizardForm.DirEdit.Text;
-  if Pos('"', Path) > 0 then
-  begin
-    MsgBox(SetupMessage(msgInvalidDirName), mbError, MB_OK);
-    Exit;
-  end;
-  if CompareText(Path, ExpandConstant('{autopf}\{#AppName}')) <> 0 then
-    Args := Args + ' /DIR="' + Path + '"';
-
-  SwitchingScope := ExecAsOriginalUser(ExpandConstant('{srcexe}'), Args, '',
-    SW_SHOWNORMAL, ewNoWait, Code);
-  if SwitchingScope then
-    WizardForm.Close
-  else
-    MsgBox(FmtMessage(CustomMessage('SwitchError'), [SysErrorMessage(Code)]), mbError, MB_OK);
-end;
-
-procedure CancelButtonClick(CurPageID: Integer; var Cancel, Confirm: Boolean);
-begin
-  if SwitchingScope then
-    Confirm := False;
-end;
-
 procedure SetOptionsVisible(Expanded: Boolean);
 begin
   WizardForm.DirEdit.ReadOnly := not Expanded;
   WizardForm.DirBrowseButton.Visible := Expanded;
-  ScopeButton.Visible := Expanded;
   DesktopCheck.Visible := Expanded;
   StartMenuCheck.Visible := Expanded;
   if Expanded then
@@ -107,7 +46,7 @@ procedure InitializeWizard;
 var
   Banner: TBitmapImage;
   LicenseButton: TNewButton;
-  Scope, Tasks: String;
+  Scope, Tasks, InfFile: String;
   W, H, Y, Gap, BannerHeight: Integer;
 begin
   // HKA 跟随本次安装范围。/DIR 和 /LOADINF 可覆盖原路径；这种情况及旧目录已丢失时允许改目录。
@@ -132,15 +71,6 @@ begin
   OptionsButton.SetBounds(0, Y, ScaleX(112), H);
   OptionsButton.OnClick := @ToggleOptions;
   OptionsButton.Visible := PreviousVersion = '';
-
-  ScopeButton := TNewButton.Create(WizardForm);
-  ScopeButton.Parent := WizardForm.SelectDirPage;
-  ScopeButton.SetBounds(ScaleX(122), Y, ScaleX(154), H);
-  if IsAdminInstallMode then
-    ScopeButton.Caption := CustomMessage('ToUser')
-  else
-    ScopeButton.Caption := CustomMessage('ToAll');
-  ScopeButton.OnClick := @SwitchScope;
 
   LicenseButton := TNewButton.Create(WizardForm);
   LicenseButton.Parent := WizardForm.SelectDirPage;
