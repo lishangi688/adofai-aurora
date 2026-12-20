@@ -42,6 +42,7 @@ Aurora 将多个来源的 Mod 集中到同一个界面，方便浏览、搜索�
 - 检查 Aurora 自身更新，并在软件内完成升级
 - 首次启动向导
 - 浅色、深色和跟随系统主题
+- 启动页可使用本地图片、动图或静音循环视频作为背景
 
 ## 系统要求
 
@@ -66,6 +67,12 @@ Aurora 将多个来源的 Mod 集中到同一个界面，方便浏览、搜索�
 ## 第一次使用
 
 首次启动向导依次设置游戏目录、UMM 加载器和 Mod 来源。默认启用 ADOFAI Tools，可在“设置 → Mod 来源”中启用其他站点。完成后在“在线 Mod”页面选择来源，即可查找和安装 Mod。
+
+## 启动页背景
+
+在「设置 → 外观与游戏 → 启动页背景」选择 PNG、JPEG、BMP、GIF、APNG、WebP 或 MP4（推荐 H.264）。保存后可以移动原文件。动图和视频可点「播放预览」，点「恢复默认」可换回静态的极光与双星。背景会居中裁切，建议用 2:1 横图，左侧留给启动按钮。
+
+离开启动页、最小化窗口、游戏启动或运行时会停止播放。Windows 关闭动画或启用高对比度时只显示静态图。文件缺失或无法解码时仍可启动游戏。详见[格式限制和兼容性说明](docs/launch-backgrounds.md)。
 
 ## 管理多份游戏
 
@@ -152,6 +159,7 @@ powershell -ExecutionPolicy Bypass `
 
 ```text
 src/AdofaiModManager/Resources/UmmLoader/
+src/AdofaiModManager/Resources/WebP/
 ```
 
 ## 免责声明

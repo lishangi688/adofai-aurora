@@ -29,6 +29,8 @@ public partial class SettingsPage : Page
             StringComparison.Ordinal);
 
     private bool _ready;
+    private readonly BackgroundPlayback _preview;
+    private int _previewGeneration;
 
     private void SyncGame()
     {
@@ -45,6 +47,11 @@ public partial class SettingsPage : Page
     public SettingsPage()
     {
         InitializeComponent();
+        _preview = new BackgroundPlayback(BackgroundPreview);
+        BackgroundPreview.IsVisibleChanged += (_, _) =>
+        {
+            if (!BackgroundPreview.IsVisible) StopPreview();
+        };
         NavigationKeys.Attach(Tabs, Orientation.Horizontal, GeneralTab, SourcesTab, UpdatesTab, DiagnosticsTab);
         var current = GeneralGroup;
         var revision = 0;
@@ -114,26 +121,75 @@ public partial class SettingsPage : Page
         _ready = true;
 
         Loaded += (_, _) => PageScrollFix.DisableOuterPageScrolling(this);
-        Loaded += async (_, _) =>
+        Loaded += (_, _) =>
         {
             SyncGame();
-            await LaunchBackground.InitializeAsync();
+            LaunchBackground.Changed += ShowBackground;
             ShowBackground();
+            _ = LaunchBackground.InitializeAsync();
+        };
+        Unloaded += (_, _) =>
+        {
+            LaunchBackground.Changed -= ShowBackground;
+            StopPreview();
         };
     }
 
     private void ShowBackground()
     {
-        BackgroundPreview.Background = LaunchBackground.Current;
+        StopPreview();
+        PreviewBackground.Visibility = LaunchBackground.Asset?.MotionPath != null && !LaunchBackground.PlaybackFailed
+            ? Visibility.Visible : Visibility.Collapsed;
         ResetBackground.IsEnabled = ChooseBackground.IsEnabled && (LaunchBackground.IsCustom || LaunchBackground.InvalidFile);
         BackgroundHint.Text = LaunchBackground.InvalidFile ? "自定义背景无法读取，已显示默认图片。"
+            : LaunchBackground.PlaybackFailed ? "动态文件缺失或无法播放，已显示静态预览。"
+            : LaunchBackground.Asset?.IsVideo == true ? "视频已保存到本地，将居中裁切、静音循环。"
+            : LaunchBackground.Asset?.MotionPath != null ? "动图已保存到本地，将居中裁切、循环播放。"
             : LaunchBackground.IsCustom ? "已保存本地副本，可移动原图。图片将居中裁切。"
-            : "默认 · 极光与双星　建议选择 2:1 横图，左侧留给启动按钮。";
+            : "默认 · 极光与双星　支持静态图片、GIF、APNG、WebP 和 MP4（推荐 H.264）。建议使用 2:1 横图。";
+    }
+
+    private void StopPreview()
+    {
+        ++_previewGeneration;
+        _preview.Enabled = false;
+        PreviewBackground.Content = "播放预览";
+        PreviewBackground.IsEnabled = ChooseBackground.IsEnabled;
+    }
+
+    private async void PreviewBackground_Click(object sender, RoutedEventArgs e)
+    {
+        if (_preview.Enabled) { StopPreview(); return; }
+        var generation = ++_previewGeneration;
+        PreviewBackground.IsEnabled = false;
+        var running = await Task.Run(SteamGameLocator.IsGameRunning);
+        if (generation != _previewGeneration) return;
+        PreviewBackground.IsEnabled = true;
+        if (!BackgroundPreview.IsVisible || !ChooseBackground.IsEnabled) return;
+        if (running || GameLaunch.IsPending(running) || !Aurora.Motion.SpringMotion.Enabled)
+        {
+            BackgroundHint.Text = "游戏启动或运行期间、系统关闭动画或启用高对比度时，仅显示静态预览。";
+            return;
+        }
+        PreviewBackground.Content = "停止预览";
+        _preview.Enabled = true;
+        while (generation == _previewGeneration)
+        {
+            await Task.Delay(TimeSpan.FromSeconds(3));
+            if (generation != _previewGeneration) return;
+            running = await Task.Run(SteamGameLocator.IsGameRunning);
+            if (generation == _previewGeneration && (running || GameLaunch.IsPending(running))) StopPreview();
+        }
     }
 
     private async void ChooseBackground_Click(object sender, RoutedEventArgs e)
     {
-        var dialog = new OpenFileDialog { Title = "选择启动页背景", Filter = "图片文件|*.png;*.jpg;*.jpeg;*.bmp" };
+        const string images = "*.png;*.apng;*.jpg;*.jpeg;*.bmp;*.gif;*.webp";
+        var dialog = new OpenFileDialog
+        {
+            Title = "选择启动页背景",
+            Filter = $"图片或视频|{images};*.mp4|图片|{images}|MP4 视频（推荐 H.264）|*.mp4"
+        };
         if (dialog.ShowDialog(Window.GetWindow(this)) == true) await ChangeBackgroundAsync(dialog.FileName);
     }
 
@@ -141,19 +197,17 @@ public partial class SettingsPage : Page
 
     private async Task ChangeBackgroundAsync(string? source)
     {
-        ChooseBackground.IsEnabled = ResetBackground.IsEnabled = false;
+        StopPreview();
+        ChooseBackground.IsEnabled = PreviewBackground.IsEnabled = ResetBackground.IsEnabled = false;
         BackgroundHint.Text = "正在处理背景…";
-        try
+        string? error = null;
+        try { await LaunchBackground.SetAsync(source); }
+        catch (Exception ex) { error = $"背景未更改：{ex.Message}"; }
+        finally
         {
-            await LaunchBackground.SetAsync(source);
-            ChooseBackground.IsEnabled = true;
+            ChooseBackground.IsEnabled = PreviewBackground.IsEnabled = true;
             ShowBackground();
-        }
-        catch (Exception ex)
-        {
-            ChooseBackground.IsEnabled = true;
-            ShowBackground();
-            BackgroundHint.Text = $"背景未更改：{ex.Message}";
+            if (error != null) BackgroundHint.Text = error;
         }
     }
 

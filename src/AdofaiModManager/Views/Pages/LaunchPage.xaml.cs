@@ -10,6 +10,7 @@ namespace AdofaiModManager.Views.Pages;
 public partial class LaunchPage : Page
 {
     private readonly DispatcherTimer _timer = new() { Interval = TimeSpan.FromSeconds(3) };
+    private readonly BackgroundPlayback _background;
     private MainWindow Shell => (MainWindow)Window.GetWindow(this);
     private LoaderService? _loader;
     private int _generation;
@@ -37,38 +38,47 @@ public partial class LaunchPage : Page
     public LaunchPage()
     {
         InitializeComponent();
+        _background = new BackgroundPlayback(Hero);
         SizeChanged += (_, _) => Hero.Height = Math.Max(288, ActualHeight - 290);
-        Loaded += LoadState;
-        RefreshBackground();
-        Loaded += async (_, _) =>
+        Loaded += (sender, e) =>
         {
             LaunchBackground.Changed += RefreshBackground;
-            await LaunchBackground.InitializeAsync();
-            RefreshBackground();
+            Shade.Visibility = LaunchBackground.IsCustom ? Visibility.Visible : Visibility.Collapsed;
+            _ = LaunchBackground.InitializeAsync();
+            LoadState(sender, e);
         };
-        Unloaded += (_, _) => LaunchBackground.Changed -= RefreshBackground;
-        Unloaded += (_, _) => { ++_generation; _timer.Stop(); };
-        _timer.Tick += async (_, _) =>
+        Unloaded += (_, _) =>
         {
-            var generation = _generation;
+            LaunchBackground.Changed -= RefreshBackground;
+            ++_generation;
             _timer.Stop();
-            var running = await Task.Run(SteamGameLocator.IsGameRunning);
-            if (generation != _generation) return;
-            ShowRunning(running);
-            _timer.Start();
         };
+        _timer.Tick += (_, _) => PollRunning();
     }
 
     private void RefreshBackground()
     {
-        Hero.Background = LaunchBackground.Current;
         Shade.Visibility = LaunchBackground.IsCustom ? Visibility.Visible : Visibility.Collapsed;
+        // 未配置目录时只为动态背景检查外部启动的游戏。背景可能在切回首页后才完成导入。
+        if (IsLoaded && _loader == null && Launch.IsEnabled) PollRunning();
+    }
+
+    private async void PollRunning()
+    {
+        var generation = _generation;
+        _timer.Stop();
+        if (_loader == null && (LaunchBackground.Asset?.MotionPath == null || LaunchBackground.PlaybackFailed)) return;
+        var running = await Task.Run(SteamGameLocator.IsGameRunning);
+        if (generation != _generation) return;
+        ShowRunning(running);
+        _timer.Start();
     }
 
     private async void LoadState(object sender, RoutedEventArgs e)
     {
         var generation = ++_generation;
         _timer.Stop();
+        _background.Enabled = false;
         _syncing = true;
         Instances.ItemsSource = AppServices.Instances.Items.ToArray();
         Instances.SelectedItem = AppServices.Instances.Active;
@@ -93,6 +103,7 @@ public partial class LaunchPage : Page
                 LaunchText.Text = loader == null ? "去设置" : "重新定位";
                 if (loader != null) Feedback.Text = "请在版本管理中重新定位当前实例，原记录已保留。";
                 Launch.IsEnabled = true;
+                PollRunning();
                 return;
             }
 
@@ -132,6 +143,8 @@ public partial class LaunchPage : Page
     private void ShowRunning(bool running)
     {
         bool pending = GameLaunch.IsPending(running);
+        _background.Enabled = !running && !pending;
+        if (_loader == null) return;
         Launch.IsEnabled = !running && !pending;
         LaunchText.Text = running ? "游戏运行中" : pending ? "正在启动" : "启动游戏";
     }

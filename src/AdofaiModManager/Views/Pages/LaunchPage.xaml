@@ -24,7 +24,7 @@
             <Border x:Name="Hero" Grid.Row="1" CornerRadius="18" MinHeight="288" MaxHeight="560">
                 <Grid>
                     <Grid.ColumnDefinitions><ColumnDefinition Width="53*" /><ColumnDefinition Width="47*" /></Grid.ColumnDefinitions>
-                    <Border x:Name="Shade" Grid.ColumnSpan="2" CornerRadius="18" IsHitTestVisible="False">
+                    <Border x:Name="Shade" Grid.ColumnSpan="2" CornerRadius="18" IsHitTestVisible="False" Visibility="Collapsed">
                         <Border.Background>
                             <LinearGradientBrush StartPoint="0,0.5" EndPoint="1,0.5">
                                 <GradientStop Color="#D0081026" />
