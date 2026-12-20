@@ -144,7 +144,7 @@ public partial class SettingsPage : Page
         BackgroundHint.Text = LaunchBackground.InvalidFile ? "自定义背景无法读取，已显示默认图片。"
             : LaunchBackground.PlaybackFailed ? "动态文件缺失或无法播放，已显示静态预览。"
             : LaunchBackground.Asset?.IsVideo == true ? "视频已保存到本地，将居中裁切、静音循环。"
-            : LaunchBackground.Asset?.MotionPath != null ? "动图已保存到本地，将居中裁切、循环播放。"
+            : LaunchBackground.Asset?.MotionPath != null ? "动图已保存。点击「播放预览」查看动画，启动页会自动循环播放。"
             : LaunchBackground.IsCustom ? "已保存本地副本，可移动原图。图片将居中裁切。"
             : "默认 · 极光与双星　支持静态图片、GIF、APNG、WebP 和 MP4（推荐 H.264）。建议使用 2:1 横图。";
     }
@@ -199,7 +199,7 @@ public partial class SettingsPage : Page
     {
         StopPreview();
         ChooseBackground.IsEnabled = PreviewBackground.IsEnabled = ResetBackground.IsEnabled = false;
-        BackgroundHint.Text = "正在处理背景…";
+        BackgroundHint.Text = source == null ? "正在恢复默认背景…" : $"正在导入 {System.IO.Path.GetFileName(source)}…";
         string? error = null;
         try { await LaunchBackground.SetAsync(source); }
         catch (Exception ex) { error = $"背景未更改：{ex.Message}"; }
@@ -208,6 +208,7 @@ public partial class SettingsPage : Page
             ChooseBackground.IsEnabled = PreviewBackground.IsEnabled = true;
             ShowBackground();
             if (error != null) BackgroundHint.Text = error;
+            else if (source != null) BackgroundHint.Text = $"已导入 {System.IO.Path.GetFileName(source)}。{BackgroundHint.Text}";
         }
     }
 

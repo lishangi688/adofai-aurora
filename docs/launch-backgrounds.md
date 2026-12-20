@@ -5,7 +5,7 @@ Choose a local file under **设置 → 外观与游戏 → 启动页背景**. Se
 | Format | Handling | Import limits |
 | --- | --- | --- |
 | PNG, JPEG, BMP | WPF still image, scaled to a maximum long edge of 2560 px | 48 MiB, 64 million pixels |
-| GIF, APNG, static and animated WebP | First frame as the poster. Multi-frame files loop. The PNG animation control chunk identifies APNG even with a `.png` extension. | 48 MiB, 8,847,360 canvas pixels, 10,000 frames |
+| GIF, APNG, static and animated WebP | First frame as the poster. Multi-frame files loop. The PNG animation control chunk identifies APNG even with a `.png` extension. | 48 MiB for WebP only; 8,847,360 canvas pixels, 10,000 frames |
 | MP4 | Windows playback, muted and looping. H.264 is recommended. | 256 MiB, long edge up to 4096 px, short edge up to 2160 px |
 
 ## Compatibility and packaging
@@ -21,7 +21,9 @@ Aurora keeps the legacy `%APPDATA%\AdofaiModManager\launch-background.png` as a 
 
 The launch page releases its player when it leaves the window, the window minimizes, or the game starts. Playback restarts from the beginning when the page becomes eligible again. Windows reduced motion and high contrast keep the poster visible. The existing game status poll detects externally launched games at three-second intervals.
 
-Animated images reuse a canvas and a fixed number of pixel buffers. Compressed input and frame metadata stay in memory during playback. Aurora composites partial updates in order, limits image presentation to 60 Hz and uses 100 ms for zero-duration frames. Video timing stays with the system player.
+Animated images reuse a canvas and a fixed number of pixel buffers. GIF and APNG read from disk; APNG validates chunks and indexes frame offsets before playback. WebP keeps compressed input in memory. Aurora composites partial updates in order, limits image presentation to 60 Hz and uses 100 ms for zero-duration frames. Video timing stays with the system player.
+
+For smoother motion use 854 × 480 at 60 fps. For more detail use 1280 × 720 at 30 fps. Higher settings are not recommended: decoding may fall behind real time. These recommendations do not gate import or trigger automatic conversion. The format limits above still apply.
 
 The banner keeps the existing center crop and left gradient. The crop fills the resizable banner without stretching. The gradient keeps the title and launch controls legible on bright frames.
 

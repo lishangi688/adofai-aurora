@@ -121,9 +121,9 @@ internal sealed class BackgroundPlayback
 
     private void PlayFrames(string path, CancellationToken token)
     {
-        var bytes = BackgroundStore.ReadImage(path);
+        using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
         token.ThrowIfCancellationRequested();
-        var frames = BackgroundFrames.Open(bytes)
+        var frames = BackgroundFrames.Open(stream, token)
             ?? throw new InvalidDataException("无法读取动态背景。");
         WriteableBitmap? surface = null;
         var clock = new Stopwatch();

@@ -66,6 +66,18 @@ public class BackgroundStoreTests : IDisposable
     }
 
     [Fact]
+    public async Task GifAboveOldSizeLimitCanBeImportedAndReopened()
+    {
+        var store = new BackgroundStore(_directory);
+        var path = Path.Combine(_directory, "large.gif");
+        File.WriteAllBytes(path, Convert.FromBase64String(BackgroundFrameTests.Gif));
+        using (var file = File.OpenWrite(path)) file.SetLength(48 * 1024 * 1024 + 1);
+        await store.ImportAsync(path);
+        using var saved = File.OpenRead(store.Load()!.MotionPath!);
+        Assert.True(BackgroundFrames.Open(saved, TestContext.Current.CancellationToken)!.First().Animated);
+    }
+
+    [Fact]
     public async Task FailedImportLeavesPriorBackgroundIntact()
     {
         var store = new BackgroundStore(_directory);

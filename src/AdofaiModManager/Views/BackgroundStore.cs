@@ -62,8 +62,7 @@ internal sealed class BackgroundStore(string directory)
         stream.Position = 0;
         if (header.StartsWith("BM"u8) || (header[0] == 0xff && header[1] == 0xd8))
             return new(DecodeStill(stream, out _), null);
-        var bytes = ReadImage(stream);
-        var frames = BackgroundFrames.Open(bytes);
+        var frames = BackgroundFrames.Open(stream);
         if (frames == null)
         {
             // BitmapImage 会保留 StreamSource，避免让静态背景长期引用压缩文件的整个字节数组。
@@ -71,7 +70,12 @@ internal sealed class BackgroundStore(string directory)
             return new(DecodeStill(stream, out _), null);
         }
         var first = frames.First();
-        if (first.Animated) File.WriteAllBytes(path, bytes);
+        if (first.Animated)
+        {
+            stream.Position = 0;
+            using var output = File.Create(path);
+            stream.CopyTo(output);
+        }
         return new(first.Snapshot(), first.Animated ? path : null);
     }
 
@@ -130,13 +134,7 @@ internal sealed class BackgroundStore(string directory)
         if (stream.Length > 48 * 1024 * 1024) throw new InvalidDataException("请选择不超过 48 MB 的图片。");
     }
 
-    internal static byte[] ReadImage(string path)
-    {
-        using var stream = File.OpenRead(path);
-        return ReadImage(stream);
-    }
-
-    private static byte[] ReadImage(Stream stream)
+    internal static byte[] ReadImage(Stream stream)
     {
         CheckImageSize(stream);
         var bytes = new byte[stream.Length];

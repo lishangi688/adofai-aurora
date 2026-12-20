@@ -11,20 +11,25 @@ internal sealed class ApngFrames
     private sealed record Frame(int Width, int Height, int X, int Y, TimeSpan Delay,
         bool Blend, FrameDisposal Disposal, bool UsesIdat)
     {
-        internal List<ReadOnlyMemory<byte>> Data { get; } = [];
+        internal List<(long Offset, int Length)> Data { get; } = [];
+        internal uint? IdatCrc { get; set; }
     }
 
     private readonly List<Frame> _frames = [];
-    private readonly byte[] _file;
+    private readonly Stream _file;
+    private readonly byte[] _header;
+    private readonly byte[] _end = new byte[12];
+    private byte[] _scratch = [];
     private ReadOnlyMemory<byte> _palette, _transparency;
 
     internal int Width { get; }
     internal int Height { get; }
     internal int Count => _frames.Count;
 
-    private ApngFrames(byte[] bytes)
+    private ApngFrames(Stream file, byte[] bytes)
     {
-        _file = bytes;
+        _file = file;
+        _header = bytes;
         Width = ReadInt32BigEndian(bytes.AsSpan(16));
         Height = ReadInt32BigEndian(bytes.AsSpan(20));
         if (Width <= 0 || Height <= 0) throw Invalid();
@@ -32,27 +37,53 @@ internal sealed class ApngFrames
 
     private static InvalidDataException Invalid() => new("APNG 数据损坏或帧信息无效。");
 
-    internal static ApngFrames? TryRead(byte[] bytes)
+    internal static ApngFrames? TryRead(byte[] bytes) => TryRead(new MemoryStream(bytes, false));
+
+    internal static ApngFrames? TryRead(Stream file, CancellationToken token = default)
     {
+        file.Position = 0;
+        var bytes = new byte[Math.Min(33, file.Length)];
+        file.ReadExactly(bytes);
         ReadOnlySpan<byte> signature = [137, 80, 78, 71, 13, 10, 26, 10];
         if (!bytes.AsSpan().StartsWith(signature)) return null;
         if (bytes.Length < 33 || ReadInt32BigEndian(bytes.AsSpan(8)) != 13 ||
             !bytes.AsSpan(12, 4).SequenceEqual("IHDR"u8)) throw Invalid();
 
-        var animation = new ApngFrames(bytes);
+        var animation = new ApngFrames(file, bytes);
         Frame? frame = null;
         int expected = 0, sequence = 0;
         bool hasIdat = false, lastWasIdat = false;
         Span<char> type = stackalloc char[4];
-        for (int offset = 8; offset <= bytes.Length - 12;)
+        file.Position = 8;
+        var buffer = new byte[65536];
+        Span<byte> prefix = stackalloc byte[8];
+        Span<byte> checksum = stackalloc byte[4];
+        while (file.Position <= file.Length - 12)
         {
-            int length = ReadInt32BigEndian(bytes.AsSpan(offset));
-            if (length < 0 || length > bytes.Length - offset - 12) throw Invalid();
-            Encoding.ASCII.GetChars(bytes.AsSpan(offset + 4, 4), type);
+            long offset = file.Position;
+            file.ReadExactly(prefix);
+            int length = ReadInt32BigEndian(prefix);
+            if (length < 0 || length > file.Length - offset - 12) throw Invalid();
+            Encoding.ASCII.GetChars(prefix[4..], type);
             if (type is "IDAT" && expected == 0) return null;
-            var chunk = bytes.AsMemory(offset, length + 12);
-            var data = chunk.Span.Slice(8, length);
-            if (Crc32(chunk.Span[4..^4]) != ReadUInt32BigEndian(chunk.Span[^4..])) throw Invalid();
+            // 仅保留控制信息和偏移量，分块校验压缩数据。
+            int keep = type is "PLTE" or "tRNS" ? Math.Min(768, length) : Math.Min(26, length);
+            var chunk = new byte[keep + 12];
+            prefix.CopyTo(chunk);
+            var data = chunk.AsSpan(8, keep);
+            uint crc = UpdateCrc(uint.MaxValue, prefix[4..]);
+            for (int remaining = length; remaining > 0;)
+            {
+                token.ThrowIfCancellationRequested();
+                var block = buffer.AsSpan(0, Math.Min(remaining, buffer.Length));
+                file.ReadExactly(block);
+                if (remaining == length) block[..keep].CopyTo(data);
+                crc = UpdateCrc(crc, block);
+                remaining -= block.Length;
+            }
+            file.ReadExactly(checksum);
+            if (~crc != ReadUInt32BigEndian(checksum)) throw Invalid();
+            checksum.CopyTo(chunk.AsSpan(8 + keep));
 
             switch (type)
             {
@@ -79,16 +110,17 @@ internal sealed class ApngFrames
                     // 若首个 fcTL 出现在 IDAT 之后，默认图仅供静态查看，不能混入动画。
                     if (hasIdat && !lastWasIdat) throw Invalid();
                     hasIdat = true;
-                    if (length > 0) frame?.Data.Add(chunk.Slice(8, length));
+                    if (length > 0) frame?.Data.Add((offset + 8, length));
                     break;
                 case "fdAT":
                     if (!hasIdat || frame == null || frame.UsesIdat || length < 4 ||
                         ReadInt32BigEndian(data) != sequence++) throw Invalid();
-                    if (length > 4) frame.Data.Add(chunk.Slice(12, length - 4));
+                    if (length > 4) frame.Data.Add((offset + 12, length - 4));
                     break;
                 case "IEND":
                     if (length != 0 || frame == null || frame.Data.Count == 0 ||
-                        animation.Count != expected || offset != bytes.Length - 12) throw Invalid();
+                        animation.Count != expected || offset != file.Length - 12) throw Invalid();
+                    chunk.CopyTo(animation._end, 0);
                     return animation;
                 default:
                     // 忽略与像素无关的辅助块；未知或顺序错误的关键块不能跳过。
@@ -96,7 +128,6 @@ internal sealed class ApngFrames
                     break;
             }
             lastWasIdat = type is "IDAT";
-            offset += chunk.Length;
         }
         throw Invalid();
     }
@@ -126,15 +157,19 @@ internal sealed class ApngFrames
         // 多个 fdAT 去掉序号后恰好拼成一条 zlib 流。尺寸和块类型变化后必须重算 CRC。
         int size = frame.Data.Sum(block => block.Length);
         int start = 33 + _palette.Length + _transparency.Length;
-        var bytes = new byte[start + size + 12 + 12]; // 签名和 IHDR、调色板和透明度、IDAT、IEND
+        int length = checked(start + size + 24);
+        // OnLoad 在返回前已读完本帧。按 64 KiB 取整，复用大对象堆上的压缩缓冲区。
+        if (_scratch.Length < length)
+            _scratch = GC.AllocateUninitializedArray<byte>(checked((length + 65535) & ~65535));
+        var bytes = _scratch;
         var header = bytes.AsSpan(0, 33);
-        _file.AsSpan(0, 33).CopyTo(header);
+        _header.AsSpan().CopyTo(header);
         WriteInt32BigEndian(header[16..], frame.Width);
         WriteInt32BigEndian(header[20..], frame.Height);
         WriteUInt32BigEndian(header[29..], Crc32(header[12..29]));
         _palette.Span.CopyTo(bytes.AsSpan(33));
         _transparency.Span.CopyTo(bytes.AsSpan(33 + _palette.Length));
-        _file.AsSpan(^12).CopyTo(bytes.AsSpan(^12));
+        _end.AsSpan().CopyTo(bytes.AsSpan(length - 12, 12));
 
         var idat = bytes.AsSpan(start, size + 12);
         WriteInt32BigEndian(idat, size);
@@ -142,14 +177,16 @@ internal sealed class ApngFrames
         int offset = 8;
         foreach (var block in frame.Data)
         {
-            block.Span.CopyTo(idat[offset..]);
+            _file.Position = block.Offset;
+            _file.ReadExactly(idat.Slice(offset, block.Length));
             offset += block.Length;
         }
         // WIC 可能把损坏的 zlib 头静默解码为全透明图。
         if (size < 8 || (idat[8] & 15) != 8 || ReadUInt16BigEndian(idat[8..]) % 31 != 0) throw Invalid();
-        WriteUInt32BigEndian(idat[^4..], Crc32(idat[4..^4]));
+        // 播放期间文件只读，第二轮起复用合并 IDAT 后的校验值。
+        WriteUInt32BigEndian(idat[^4..], frame.IdatCrc ??= Crc32(idat[4..^4]));
 
-        using var png = new MemoryStream(bytes, writable: false);
+        using var png = new MemoryStream(bytes, 0, length, writable: false);
         var decoder = new PngBitmapDecoder(png, BitmapCreateOptions.IgnoreColorProfile, BitmapCacheOption.OnLoad);
         var image = decoder.Frames[0];
         image.Freeze();
@@ -171,10 +208,11 @@ internal sealed class ApngFrames
         return table;
     }
 
-    private static uint Crc32(ReadOnlySpan<byte> data)
+    private static uint Crc32(ReadOnlySpan<byte> data) => ~UpdateCrc(uint.MaxValue, data);
+
+    private static uint UpdateCrc(uint crc, ReadOnlySpan<byte> data)
     {
-        uint crc = uint.MaxValue;
         foreach (byte b in data) crc = (crc >> 8) ^ CrcTable[(byte)(crc ^ b)];
-        return ~crc;
+        return crc;
     }
 }
