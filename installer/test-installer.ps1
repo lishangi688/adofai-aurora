@@ -91,6 +91,8 @@ public static class AuroraScopeDialog {
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
     public static extern IntPtr FindWindow(string className, string title);
     [DllImport("user32.dll")]
+    public static extern bool IsWindowVisible(IntPtr window);
+    [DllImport("user32.dll")]
     public static extern bool PostMessage(IntPtr window, int message, int id, int value);
 }
 '@
@@ -104,12 +106,15 @@ function Invoke-AuroraSetup([string]$file, [string]$options, [string]$stage,
     $process = Start-Process -FilePath $file -ArgumentList $arguments -Wait:(!$interactive) -PassThru -WindowStyle Hidden
     if ($scopeButton) {
         $title = if ($options.Contains('/LANG=chinese')) { 'Aurora 安装范围' } else { 'Aurora install scope' }
+        # PowerShell 会把 IntPtr.Zero 转换为真，必须显式判断窗口句柄并等到对话框可见。
+        $dialog = [IntPtr]::Zero
         for ($i = 0; $i -lt 100 -and !$process.HasExited; $i++) {
             $dialog = [AuroraScopeDialog]::FindWindow('#32770', $title)
-            if ($dialog) { break }
+            if ($dialog -ne [IntPtr]::Zero -and [AuroraScopeDialog]::IsWindowVisible($dialog)) { break }
             Start-Sleep -Milliseconds 100
         }
-        if (!$dialog -or ![AuroraScopeDialog]::PostMessage($dialog, 0x466, $scopeButton, 0)) {
+        if ($dialog -eq [IntPtr]::Zero -or ![AuroraScopeDialog]::IsWindowVisible($dialog) -or
+            ![AuroraScopeDialog]::PostMessage($dialog, 0x466, $scopeButton, 0)) {
             throw "$stage 未找到或未能操作安装范围选择框。"
         }
     }
