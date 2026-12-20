@@ -4,7 +4,7 @@ const
   WriteMarker = 'Local\Aurora.B7E4C1D2-9A3F-4E58-8C11-2F6D7A9B0C34.CriticalWork';
 
 var
-  PreviousVersion: String;
+  PreviousVersion, InfFile: String;
   OptionsButton, ScopeButton: TNewButton;
   DesktopCheck, StartMenuCheck: TNewCheckBox;
   DesktopChanged, SwitchingScope: Boolean;
@@ -19,6 +19,23 @@ begin
   DesktopChanged := True;
 end;
 
+// 只继承影响关闭和重启的开关。直接转发整个命令行会让旧的范围或 INF 再次覆盖首页选择。
+function InheritedFlag(Name: String): String;
+var
+  I: Integer;
+  Enabled: Boolean;
+begin
+  Enabled := False;
+  for I := 1 to ParamCount do
+    if SameText(ParamStr(I), '/' + Name) then
+      Enabled := True;
+  if InfFile <> '' then
+    Enabled := GetIniBool('Setup', Name, Enabled, InfFile);
+  Result := '';
+  if Enabled then
+    Result := ' /' + Name;
+end;
+
 // 安装范围在创建向导和 UAC 提权前就已确定。用户主动切换时以原用户身份重开同一个安装包，
 // 让 Inno 重新选择注册表根、默认路径和提权方式，不在已提权的进程里模拟用户级安装。
 procedure SwitchScope(Sender: TObject);
@@ -30,7 +47,10 @@ begin
     Args := '/CURRENTUSER'
   else
     Args := '/ALLUSERS';
-  Args := Args + ' /LANG=' + ActiveLanguage;
+  Args := Args + ' /LANG=' + ActiveLanguage + InheritedFlag('NoRestart') +
+    InheritedFlag('CloseApplications') + InheritedFlag('NoCloseApplications') +
+    InheritedFlag('ForceCloseApplications') + InheritedFlag('NoForceCloseApplications') +
+    InheritedFlag('RestartApplications') + InheritedFlag('NoRestartApplications');
   if DesktopCheck.Checked then
     Args := Args + ' /TASKS=desktopicon';
   if not StartMenuCheck.Checked then
@@ -90,8 +110,9 @@ var
   Scope, Tasks: String;
   W, H, Y, Gap, BannerHeight: Integer;
 begin
-  // HKA 跟随本次安装范围，与 Inno 自动恢复的目录、任务和开始菜单设置使用同一份记录。
-  if WizardForm.PrevAppDir <> '' then
+  // HKA 跟随本次安装范围。/DIR 和 /LOADINF 可覆盖原路径；这种情况及旧目录已丢失时允许改目录。
+  if (WizardForm.PrevAppDir <> '') and DirExists(WizardForm.PrevAppDir) and
+     SameText(WizardForm.DirEdit.Text, RemoveBackslashUnlessRoot(WizardForm.PrevAppDir)) then
     if not RegQueryStringValue(HKA, UninstallKey, 'DisplayVersion', PreviousVersion) then
       GetVersionNumbersString(AddBackslash(WizardForm.PrevAppDir) + '{#AppExeName}', PreviousVersion);
 
@@ -132,9 +153,13 @@ begin
   DesktopCheck.Parent := WizardForm.SelectDirPage;
   DesktopCheck.SetBounds(0, Y, W div 2, H);
   DesktopCheck.Caption := CustomMessage('CreateDesktopIcon');
-  Tasks := Lowercase(ExpandConstant('{param:TASKS|}'));
+  InfFile := ExpandConstant('{param:LOADINF|}');
+  Tasks := ExpandConstant('{param:TASKS|}');
   if Tasks = '' then
-    Tasks := Lowercase(ExpandConstant('{param:MERGETASKS|}'));
+    Tasks := ExpandConstant('{param:MERGETASKS|}');
+  if InfFile <> '' then
+    Tasks := GetIniString('Setup', 'Tasks', Tasks, InfFile);
+  Tasks := Lowercase(Tasks);
   DesktopCheck.Checked := (Pos(',desktopicon,', ',' + Tasks + ',') > 0) or
                           (Pos(',*desktopicon,', ',' + Tasks + ',') > 0);
   DesktopCheck.OnClick := @ChangeDesktop;

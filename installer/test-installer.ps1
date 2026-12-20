@@ -30,7 +30,7 @@ Copy-Item -LiteralPath "$repo\src\AdofaiModManager\Assets" -Destination "$root\s
 Copy-Item -LiteralPath "$repo\src\AdofaiModManager\bin\Release\net10.0-windows\Aurora.exe" -Destination $payload
 
 # 仅在临时旧版安装包中还原历史卸载规则，检查升级后是否仍会误删用户文件。
-# 非静默启动时给向导自己的窗口投递 WM_CLOSE，等窗口显示后走正常的取消流程。
+# 非静默启动时只向测试向导本身投递 BM_CLICK / WM_CLOSE，走原生按钮与取消流程。
 @'
 #include "setup.iss"
 
@@ -45,16 +45,27 @@ var
 begin
   if (not WizardSilent) and (PageID = wpSelectDir) then
   begin
+    if ExpandConstant('{param:SmokeSwitch|}') = '1' then
+    begin
+      ToggleOptions(OptionsButton);
+      PostMessage(ScopeButton.Handle, $00F5, 0, 0);
+      Exit;
+    end;
     ControlsOK := WizardForm.DirEdit.ReadOnly and not DesktopCheck.Visible and
       (Pos('MIT License', WizardForm.LicenseMemo.Lines.Text) > 0);
     ToggleOptions(OptionsButton);
     ControlsOK := ControlsOK and (not WizardForm.DirEdit.ReadOnly) and
       WizardForm.DirBrowseButton.Visible and ScopeButton.Visible and
-      DesktopCheck.Visible and StartMenuCheck.Visible and
-      (DesktopCheck.Checked = (not IsAdminInstallMode));
+      DesktopCheck.Visible and StartMenuCheck.Visible;
     ToggleOptions(OptionsButton);
     if ControlsOK and WizardForm.DirEdit.ReadOnly and not ScopeButton.Visible then
-      Log('Aurora smoke options passed');
+    begin
+      if (DesktopCheck.Checked <> IsAdminInstallMode) and (StartMenuCheck.Checked = IsAdminInstallMode) then
+        Log('Aurora smoke options passed')
+      else if (DesktopCheck.Checked = IsAdminInstallMode) and (StartMenuCheck.Checked <> IsAdminInstallMode)
+        and (InheritedFlag('NoRestart') <> '') and (InheritedFlag('NoCloseApplications') <> '') then
+        SaveStringToFile(ExpandConstant('{src}\switched.txt'), WizardForm.DirEdit.Text, False);
+    end;
     PostMessage(WizardForm.Handle, $0010, 0, 0);
   end;
 end;
@@ -110,6 +121,13 @@ function Test-AuroraInstall([string]$scope, [string]$key, [string]$desktop, [boo
         (Test-Path -LiteralPath $target) -or (Test-Path -LiteralPath $key) -or
         (Test-Path -LiteralPath $menu) -or (Test-Path -LiteralPath $desktop)) {
         throw "$scope 首页选项或取消行为异常，或取消后仍有安装记录、目录或快捷方式。"
+    }
+
+    # 切换范围后保留自定义目录、两种快捷方式及关闭和重启开关，新向导仍在首页取消。
+    $marker = "$root\dist\installer\switched.txt"
+    Invoke-AuroraSetup $initial "$options /SmokeSwitch=1 /NOCLOSEAPPLICATIONS" "$scope-switch" -expectedExitCode 2 -interactive
+    if ((Get-Content -LiteralPath $marker -Raw) -ne $target -or (Test-Path -LiteralPath $target)) {
+        throw "$scope 切换安装范围后未保留选项，或在取消前写入了目标目录。"
     }
 
     function Assert-AuroraInstall([string]$version) {

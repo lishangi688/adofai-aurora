@@ -63,6 +63,9 @@ Compression=lzma2/max
 SolidCompression=yes
 #if Ver >= EncodeVer(6, 6, 0)
 WizardStyle=modern dynamic
+; 动态主题会单独加载暗色资源，省略时会回退到 Inno 自带的插画。
+WizardImageFileDynamicDark=..\dist\aurora-finish.bmp
+WizardSmallImageFileDynamicDark=..\src\AdofaiModManager\Assets\app-128.png
 #else
 WizardStyle=modern
 #endif
