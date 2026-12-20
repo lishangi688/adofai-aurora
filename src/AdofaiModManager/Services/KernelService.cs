@@ -232,6 +232,8 @@ public sealed class KernelService
             return (null, "该版本没有提供下载地址。");
         }
 
+        // 本地导入也可能需要复制、校验和解压大文件，统一在后台准备内核。
+        await Task.CompletedTask.ConfigureAwait(ConfigureAwaitOptions.ForceYielding);
         string? tempZip = null;
         string? staging = null;
         try
@@ -248,10 +250,12 @@ public sealed class KernelService
 
             if (isHttp)
             {
-                using var response = await Http.GetAsync(release.DownloadUrl, HttpCompletionOption.ResponseHeadersRead, ct);
+                using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                timeout.CancelAfter(Http.Timeout);
+                using var response = await Http.GetAsync(release.DownloadUrl, HttpCompletionOption.ResponseHeadersRead, timeout.Token);
                 response.EnsureSuccessStatusCode();
                 await using var file = File.Create(tempZip);
-                await response.Content.CopyToAsync(file, ct);
+                await response.Content.CopyToAsync(file, timeout.Token);
             }
             else if (allowLocalFile && File.Exists(release.DownloadUrl))
             {
@@ -320,6 +324,10 @@ public sealed class KernelService
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
             return (null, "已取消导入内核。");
+        }
+        catch (OperationCanceledException)
+        {
+            return (null, "下载内核超时，请稍后重试。");
         }
         catch (Exception ex)
         {

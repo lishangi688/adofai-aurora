@@ -858,26 +858,33 @@ public sealed class ModService
     {
         using var criticalWork = CriticalWork.Begin("下载并安装 Mod");
 
+        // 在拿到互斥锁且登记关键操作后离开 UI 线程。后续哈希、解压和旧目录合并
+        // 都可能涉及大文件，即使响应命中本地缓存也不能在界面线程同步执行。
+        await Task.CompletedTask.ConfigureAwait(ConfigureAwaitOptions.ForceYielding);
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        timeout.CancelAfter(Http.Timeout);
+        var token = timeout.Token;
         string? temp = null;
         try
         {
             temp = Path.Combine(Path.GetTempPath(), $"amm-mod-{Guid.NewGuid():N}.zip");
 
-            using (var response = await Http.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, ct))
+            // ResponseHeadersRead 模式下 HttpClient.Timeout 只管响应头，读取正文也必须有超时。
+            using (var response = await Http.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, token))
             {
                 response.EnsureSuccessStatusCode();
                 if (validateResponse?.Invoke(response) is { } error) return new InstallResult(false, error);
                 var total = response.Content.Headers.ContentLength ?? -1L;
-                await using var source = await response.Content.ReadAsStreamAsync(ct);
+                await using var source = await response.Content.ReadAsStreamAsync(token);
                 await using var target = File.Create(temp);
 
                 var buffer = new byte[81920];
                 long read = 0;
                 int count;
                 var lastPercent = -1;
-                while ((count = await source.ReadAsync(buffer, ct)) > 0)
+                while ((count = await source.ReadAsync(buffer, token)) > 0)
                 {
-                    await target.WriteAsync(buffer.AsMemory(0, count), ct);
+                    await target.WriteAsync(buffer.AsMemory(0, count), token);
                     read += count;
                     if (total > 0)
                     {
@@ -892,6 +899,8 @@ public sealed class ModService
                 }
             }
 
+            timeout.CancelAfter(Timeout.InfiniteTimeSpan);
+            token.ThrowIfCancellationRequested();
             if (!string.IsNullOrWhiteSpace(expectedSha256))
             {
                 var actual = ComputeSha256(temp);
@@ -903,6 +912,8 @@ public sealed class ModService
                 }
             }
 
+            // 切换目录之前响应取消。一旦开始替换文件，交由安装事务完成或回滚。
+            token.ThrowIfCancellationRequested();
             var result = InstallFromZipCore(temp, expectedId);
 
             if (result.Success && !string.IsNullOrWhiteSpace(cacheName))
@@ -911,6 +922,10 @@ public sealed class ModService
             }
 
             return result;
+        }
+        catch (OperationCanceledException)
+        {
+            return new InstallResult(false, ct.IsCancellationRequested ? "已取消下载。" : "下载超时，请稍后重试。");
         }
         catch (Exception ex)
         {

@@ -2,6 +2,7 @@ using System.IO;
 using System.Net;
 using System.Net.Sockets;
 using System.Net.Http;
+using AdofaiModManager.Services;
 using AdofaiModManager.Services.Sources;
 using Xunit;
 
@@ -10,6 +11,39 @@ namespace AdofaiModManager.Tests;
 /// <summary>F13：同一时间只允许一个修改 Mods 目录的操作。</summary>
 public sealed class ConcurrencyTests
 {
+    [Fact]
+    public async Task CancellationAfterResponseHeaders_LeavesModIntactAndReleasesGate()
+    {
+        using var game = new TestGame();
+        game.AddMod("Demo", "Demo", "1.0");
+        var zip = game.MakeZip("Demo", "2.0");
+        using var server = new SlowServer(File.ReadAllBytes(zip));
+        server.Release();
+        using var cancel = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        var service = game.Mods();
+        var result = await service.InstallFromUrlAsync(server.Url, ct: cancel.Token, validateResponse: _ =>
+        {
+            cancel.Cancel();
+            return null;
+        });
+
+        Assert.False(result.Success);
+        Assert.Contains("已取消", result.Message);
+        Assert.Equal("1.0", Assert.Single(service.Scan()).Version);
+        Assert.False(CriticalWork.IsActive);
+        Assert.True(service.InstallFromZip(zip).Success);
+    }
+
+    [Fact]
+    public void SamePackageOnDifferentSites_HasSeparateCacheEntries()
+    {
+        const string package = "Demo-2.0-1";
+        var first = SiteInstaller.CacheKey("https://one.example/api", package);
+        Assert.NotEqual(first, SiteInstaller.CacheKey("https://two.example/api", package));
+        Assert.NotEqual(first, SiteInstaller.CacheKey("https://one.example/api", "Demo-2.0-2"));
+        Assert.Equal(ApiCache.Key("site", "https://one.example/api", package), first);
+    }
+
     [Theory]
     [InlineData("Demo.zip", "Demo_ML.zip", true)]
     [InlineData("watermelon.zip", "watermelon-1.zip", true)]
