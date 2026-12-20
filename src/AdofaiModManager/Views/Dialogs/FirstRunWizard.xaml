@@ -60,7 +60,7 @@
                 <TextBlock Margin="0,8,0,0"
                            Opacity="0.75"
                            TextWrapping="Wrap"
-                           Text="确认下方路径。若未自动找到游戏，请选择包含 A Dance of Fire and Ice.exe 的文件夹。" />
+                           Text="请选择包含 A Dance of Fire and Ice.exe 的文件夹。点击下一步会切换到该目录，尚未登记的目录将添加为新实例。" />
 
                 <ui:TextBox x:Name="GamePathBox"
                             Margin="0,16,0,0"

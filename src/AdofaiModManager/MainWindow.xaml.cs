@@ -415,7 +415,6 @@ public partial class MainWindow : FluentWindow
             }
             if (Host.Content == cached) AuroraMotion.Enter(cached, resume: true);
             else Host.Navigate(cached);
-            AppServices.Settings.Settings.LastPage = typeof(T).Name;
             if (item == LoaderNav) KernelUpdateBar.Visibility = Visibility.Collapsed;
             else if (_kernelRecommendation != null) _ = RefreshKernelUpdateBarAsync();
             await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);

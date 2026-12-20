@@ -108,11 +108,6 @@ public partial class FirstRunWizard : FluentWindow
 
     private void GamePathBox_TextChanged(object sender, TextChangedEventArgs e)
     {
-        if (!AppServices.SelectDirectory(GamePathBox.Text, out var error))
-        {
-            GameStatusText.Text = error;
-            return;
-        }
         UpdateGameStatus();
     }
 
@@ -140,7 +135,7 @@ public partial class FirstRunWizard : FluentWindow
 
     private void UpdateGameStatus()
     {
-        var path = AppServices.Settings.Settings.GamePath;
+        var path = SteamGameLocator.NormalizePath(GamePathBox.Text);
         if (string.IsNullOrWhiteSpace(path))
         {
             GameStatusText.Text = "尚未设置游戏目录。";
@@ -559,7 +554,15 @@ public partial class FirstRunWizard : FluentWindow
 
     private void Back_Click(object sender, RoutedEventArgs e) => SetStep(Math.Max(1, _step - 1));
 
-    private void Next_Click(object sender, RoutedEventArgs e) => SetStep(Math.Min(3, _step + 1));
+    private void Next_Click(object sender, RoutedEventArgs e)
+    {
+        if (_step == 1 && !AppServices.SelectDirectory(GamePathBox.Text, out var error))
+        {
+            GameStatusText.Text = error + " 也可以跳过此步。";
+            return;
+        }
+        SetStep(Math.Min(3, _step + 1));
+    }
 
     private void SkipStep_Click(object sender, RoutedEventArgs e)
     {

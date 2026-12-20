@@ -9,6 +9,22 @@ namespace AdofaiModManager.Tests;
 public class InstanceTests
 {
     [Fact]
+    public void MissingLegacyDirectoryRetainsIdentityAndVersionUntilRelocated()
+    {
+        using var game = new TestGame();
+        var missing = Path.Combine(game.Root, "moved");
+        var settings = new AppSettings { GamePath = missing, GameVersionOverride = "3.3" };
+        var catalog = new InstanceCatalog(settings);
+        catalog.Initialize(false);
+        var original = Assert.Single(catalog.Items);
+        Assert.Equal(missing, original.Path);
+        catalog.Register(game.Root, original);
+        Assert.Same(original, catalog.Active);
+        Assert.Equal(game.Root, settings.GamePath);
+        Assert.Equal("3.3", settings.GameVersionOverride);
+    }
+
+    [Fact]
     public void MigrationAndSwitchRoundTrip()
     {
         using var a = new TestGame();

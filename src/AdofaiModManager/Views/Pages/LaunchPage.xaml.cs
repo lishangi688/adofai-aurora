@@ -1,4 +1,4 @@
-using System.Diagnostics;
+using AdofaiModManager.Models;
 using System.IO;
 using System.Windows;
 using System.Windows.Controls;
@@ -15,20 +15,18 @@ public partial class LaunchPage : Page
     private int _generation;
     private bool _steam;
     private UpdateCenter? _checking;
-    private bool _starting;
-    private long _pendingUntil;
 
     private bool _syncing;
 
     private void InstanceChanged(object sender, SelectionChangedEventArgs e)
     {
         if (_syncing || Instances.SelectedItem is not Models.GameInstance item || item == AppServices.Instances.Active) return;
-        if (AppServices.InstanceBusy || _starting || !InstanceCatalog.Valid(item.Path))
+        if (AppServices.InstanceBusy || !InstanceCatalog.Valid(item.Path))
         {
             _syncing = true;
             Instances.SelectedItem = AppServices.Instances.Active;
             _syncing = false;
-            Feedback.Text = AppServices.InstanceBusy || _starting ? "请等待当前操作完成" : "路径无效，请到版本管理重新定位";
+            Feedback.Text = AppServices.InstanceBusy ? "请等待当前操作完成" : "路径无效，请到版本管理重新定位";
             return;
         }
         AppServices.Instances.Activate(item);
@@ -92,12 +90,13 @@ public partial class LaunchPage : Page
             {
                 if (generation != _generation) return;
                 GameVersion.Text = loader == null ? "尚未设置游戏目录" : "找不到游戏主程序";
-                LaunchText.Text = "去设置";
+                LaunchText.Text = loader == null ? "去设置" : "重新定位";
+                if (loader != null) Feedback.Text = "请在版本管理中重新定位当前实例，原记录已保留。";
                 Launch.IsEnabled = true;
                 return;
             }
 
-            var state = await Task.Run(() => (SteamGameLocator.IsGameRunning(), IsSteamInstall(loader.GamePath)));
+            var state = await Task.Run(() => (SteamGameLocator.IsGameRunning(), GameLaunch.IsSteamInstall(loader.GamePath)));
             if (generation != _generation) return;
             _loader = loader;
             Instance.Text = AppServices.Instances.Active?.Name ?? Path.GetFileName(loader.GamePath);
@@ -127,25 +126,12 @@ public partial class LaunchPage : Page
         }
     }
 
-    internal static bool IsSteamInstall(string path)
-    {
-        try
-        {
-            var candidates = AppServices.GameLocator.FindCandidates().Where(p =>
-                File.Exists(Path.Combine(p, "..", "..", $"appmanifest_{SteamGameLocator.AppId}.acf"))).ToList();
-            return candidates.Count == 1 && string.Equals(Path.TrimEndingDirectorySeparator(Path.GetFullPath(path)),
-                Path.GetFullPath(candidates[0]), StringComparison.OrdinalIgnoreCase);
-        }
-        catch { return false; }
-    }
-
     internal void RefreshUpdates() => Updates.Text = _loader == null ? "—" : AppServices.Updates.HasChecked
         ? AppServices.Updates.UpdatableCount.ToString() : "尚未检查";
 
     private void ShowRunning(bool running)
     {
-        if (running) _pendingUntil = 0;
-        bool pending = _starting || Environment.TickCount64 < _pendingUntil;
+        bool pending = GameLaunch.IsPending(running);
         Launch.IsEnabled = !running && !pending;
         LaunchText.Text = running ? "游戏运行中" : pending ? "正在启动" : "启动游戏";
     }
@@ -181,29 +167,25 @@ public partial class LaunchPage : Page
 
     private async void Launch_Click(object sender, RoutedEventArgs e)
     {
-        if (_loader is not { } loader) { Shell.Navigate(nameof(SettingsPage)); return; }
-        var steam = _steam;
-        using var lease = AppServices.HoldInstance();
-        _starting = true;
-        ShowRunning(false);
+        if (_loader is not { } loader)
+        {
+            Shell.Navigate(AppServices.Instances.Active == null ? nameof(SettingsPage) : nameof(InstancesPage));
+            return;
+        }
+        var running = false;
         try
         {
-            await Task.Run(() =>
-            {
-                if (SteamGameLocator.IsGameRunning()) return;
-                if (!File.Exists(loader.ExecutablePath)) throw new FileNotFoundException("找不到游戏主程序");
-                if (steam && !IsSteamInstall(loader.GamePath)) throw new IOException("Steam 安装位置已变化，请重新选择游戏目录");
-                if (steam) loader.LaunchGame(); else loader.LaunchGameDirectly();
-            });
-            _pendingUntil = Environment.TickCount64 + 12000;
+            var start = GameLaunch.StartAsync(loader, _steam);
+            ShowRunning(false);
+            running = !await start;
         }
         catch (Exception ex) { Feedback.Text = $"启动失败：{ex.Message}"; }
-        finally { _starting = false; if (_loader == loader) ShowRunning(false); }
+        finally { if (_loader == loader) ShowRunning(running); }
     }
 
     private void Folder_Click(object sender, RoutedEventArgs e)
     {
-        try { if (_loader != null) Process.Start(new ProcessStartInfo(_loader.GamePath) { UseShellExecute = true }); }
+        try { if (_loader != null) PathToExplorer.Open(_loader.GamePath); }
         catch (Exception ex) { Feedback.Text = ex.Message; }
     }
 

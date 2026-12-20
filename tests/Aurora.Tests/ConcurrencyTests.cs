@@ -1,6 +1,7 @@
 using System.IO;
 using System.Net;
 using System.Net.Sockets;
+using System.Net.Http;
 using AdofaiModManager.Services.Sources;
 using Xunit;
 
@@ -9,6 +10,19 @@ namespace AdofaiModManager.Tests;
 /// <summary>F13：同一时间只允许一个修改 Mods 目录的操作。</summary>
 public sealed class ConcurrencyTests
 {
+    [Theory]
+    [InlineData("Demo.zip", "Demo_ML.zip", true)]
+    [InlineData("watermelon.zip", "watermelon-1.zip", true)]
+    [InlineData("download", "Demo_ML.zip", false)]
+    [InlineData("Demo_melon.zip", "Demo.zip", false)]
+    public void PreferActualArchiveName(string name, string fallback, bool accepted)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Get, "https://example.org/" + name);
+        using var response = new HttpResponseMessage { RequestMessage = request };
+        response.Content.Headers.ContentType = new("application/zip");
+        Assert.Equal(accepted, RemoteInstaller.Validate(response, fallback, "测试") == null);
+    }
+
     /// <summary>本地起一个"很慢"的下载服务器：收到请求后等一会儿才返回 zip，用来让第一个安装一直占着锁。</summary>
     private sealed class SlowServer : IDisposable
     {

@@ -39,7 +39,9 @@ public sealed record RemoteVersion(
     bool IsBeta,
     IReadOnlyList<string> Platforms,
     /// <summary>源直接给了链接时用它（TUF）；为 null 表示要再调接口拿（modlist）。</summary>
-    string? DirectUrl);
+    string? DirectUrl,
+    DateTime? PublishedAt = null,
+    DateTime? CreatedAt = null);
 
 /// <summary>归一化后的 mod（列表用）。</summary>
 public sealed record RemoteMod(
@@ -144,14 +146,14 @@ public static class ModLoaderHeuristics
 
         var name = fileName.ToLowerInvariant();
 
-        if (name.Contains("melonloader") || name.Contains("melon"))
+        if (name.Contains("melonloader"))
         {
             return true;
         }
 
         foreach (var token in name.Split(['_', '-', '.', ' ', '(', ')'], StringSplitOptions.RemoveEmptyEntries))
         {
-            if (token == "ml")
+            if (token is "ml" or "melon")
             {
                 return true;
             }

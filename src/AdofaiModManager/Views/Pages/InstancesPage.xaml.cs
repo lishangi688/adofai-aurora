@@ -55,7 +55,7 @@ public partial class InstancesPage : Page
             var state = loader.Detect();
             var kernel = state.IsInstalled ? new KernelService(loader).GetDeployedVersion() ?? "已安装" : state.IsPartial ? "待修复" : "未安装";
             var count = new ModService(path).Scan(recover: false).Count;
-            var mode = LaunchPage.IsSteamInstall(path) ? "Steam" : "本地";
+            var mode = GameLaunch.IsSteamInstall(path) ? "Steam" : "本地";
             return $"{mode}  ·  游戏版本 {version}  ·  {count} 个 Mod  ·  UMM {kernel}";
         }
         catch (Exception ex) { return $"读取失败：{ex.Message}"; }

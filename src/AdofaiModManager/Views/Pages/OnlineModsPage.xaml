@@ -6,6 +6,19 @@
       xmlns:controls="clr-namespace:AdofaiModManager.Controls"
       Foreground="{DynamicResource TextFillColorPrimaryBrush}"
       Title="在线 Mod">
+    <Page.Resources>
+        <Style x:Key="ModDateText" TargetType="TextBlock">
+            <Setter Property="FontSize" Value="11" />
+            <Setter Property="Foreground" Value="{DynamicResource MutedBrush}" />
+            <Setter Property="Text" Value="{Binding Label}" />
+            <Setter Property="ToolTip" Value="{Binding Tooltip}" />
+            <Style.Triggers>
+                <DataTrigger Binding="{Binding}" Value="{x:Null}">
+                    <Setter Property="Visibility" Value="Collapsed" />
+                </DataTrigger>
+            </Style.Triggers>
+        </Style>
+    </Page.Resources>
     <Grid Margin="32,16,32,22" MaxWidth="1320">
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto" />
@@ -189,13 +202,15 @@
                                            TextTrimming="CharacterEllipsis" />
                             </StackPanel>
 
-                            <StackPanel Grid.Column="2" MaxWidth="78"
+                            <StackPanel Grid.Column="2" MaxWidth="104"
                                         VerticalAlignment="Center"
                                         HorizontalAlignment="Right">
                                 <TextBlock HorizontalAlignment="Right"
                                            FontSize="12"
                                            Foreground="{DynamicResource MutedBrush}" TextTrimming="CharacterEllipsis"
                                            Text="{Binding VersionLabel}" />
+                                <TextBlock HorizontalAlignment="Right" Style="{StaticResource ModDateText}"
+                                           DataContext="{Binding ListDate}" />
                                 <TextBlock HorizontalAlignment="Right"
                                            FontSize="11"
                                            Foreground="{DynamicResource SignalBrush}" FontWeight="SemiBold"
@@ -271,6 +286,8 @@
                                       SelectionChanged="VersionCombo_SelectionChanged" />
                         </Grid>
 
+                        <TextBlock x:Name="SelectedVersionDate" Style="{StaticResource ModDateText}" Margin="0,4,0,0"
+                                   DataContext="{Binding SelectedItem.VersionDate, ElementName=VersionCombo, FallbackValue={x:Null}}" />
                         <Grid x:Name="FileRow" Margin="0,8,0,0" Visibility="Collapsed">
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="Auto" />
@@ -345,7 +362,11 @@
                                             BorderThickness="1"
                                             CornerRadius="8">
                                         <StackPanel>
-                                            <TextBlock FontWeight="SemiBold" Text="{Binding VersionId}" />
+                                            <DockPanel>
+                                                <TextBlock DockPanel.Dock="Right" VerticalAlignment="Center" Margin="8,0,0,0"
+                                                           Style="{StaticResource ModDateText}" DataContext="{Binding VersionDate}" />
+                                                <TextBlock FontWeight="SemiBold" TextTrimming="CharacterEllipsis" Text="{Binding VersionId}" />
+                                            </DockPanel>
                                             <controls:MarkdownViewer Margin="0,4,0,0"
                                                                      DocumentFontSize="12.5"
                                                                      Markdown="{Binding Changelog}"

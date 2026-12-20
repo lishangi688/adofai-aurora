@@ -141,6 +141,8 @@ public static class RemoteCatalog
         IconUrl = mod.IconUrl,
         DownloadCount = Clamp(mod.Downloads),
         FavoriteCount = Clamp(mod.Likes),
+        UpdatedAt = mod.UpdatedAt,
+        IsUploadDate = mod.SourceId == "tuf",
         LatestVersion = new ModLatestVersion { VersionId = mod.LatestVersion },
     };
 
@@ -163,6 +165,8 @@ public static class RemoteCatalog
             Id = v.VersionId,
             VersionId = v.VersionId,
             Changelog = BuildChangelog(v),
+            PublishedAt = v.PublishedAt,
+            CreatedAt = v.CreatedAt,
             // 远端源的下载地址要现场解析（而且要先校验），所以这里不填 Files，
             // 页面也不会去用 detail.PreferredFile —— 安装走 RemoteInstaller。
         }).ToList(),
@@ -277,8 +281,9 @@ public sealed class RemoteInstaller(IRemoteSource source, ModService modService)
         var attachment = (headers.ContentDisposition?.FileNameStar ?? headers.ContentDisposition?.FileName)?.Trim('"') ?? "";
         if (!SourceHttp.LooksLikeArchive(headers.ContentType?.MediaType, attachment.Length > 0 ? attachment : name))
             return $"{sourceName} 给出的不是压缩包（可能是项目主页），无法自动安装。";
+        var needsFallback = attachment.Length == 0 && !name.EndsWith(".zip", StringComparison.OrdinalIgnoreCase);
         if (ModLoaderHeuristics.LooksLikeMelonLoader(name) || ModLoaderHeuristics.LooksLikeMelonLoader(attachment) ||
-            ModLoaderHeuristics.LooksLikeMelonLoader(fallback) || url.Contains("melonloader", StringComparison.OrdinalIgnoreCase))
+            (needsFallback && ModLoaderHeuristics.LooksLikeMelonLoader(fallback)) || url.Contains("melonloader", StringComparison.OrdinalIgnoreCase))
             return "这个版本需要 MelonLoader，Aurora 目前只支持 UMM。请到发布页确认加载器和版本。";
         return null;
     }

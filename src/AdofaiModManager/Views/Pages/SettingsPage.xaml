@@ -120,6 +120,8 @@
                            Content="浏览…"
                            Icon="{ui:SymbolIcon Symbol=FolderOpen24}" />
             </Grid>
+            <ui:Button x:Name="ApplyDirectory" Margin="0,8,0,0" Visibility="Collapsed"
+                       Click="ApplyDirectory_Click" Content="添加并切换实例" />
             <TextBlock x:Name="GameStatusText"
                        Margin="0,8,0,0"
                        Opacity="0.7"

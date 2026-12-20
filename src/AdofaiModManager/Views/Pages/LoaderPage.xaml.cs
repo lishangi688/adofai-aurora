@@ -12,6 +12,9 @@ namespace AdofaiModManager.Views.Pages;
 public partial class LoaderPage : Page
 {
     private bool _busy;
+    private readonly System.Windows.Threading.DispatcherTimer _launchTimer = new() { Interval = TimeSpan.FromSeconds(3) };
+    private int _launchGeneration;
+    private bool _steamAvailable;
 
     /// <summary>上次联网查内核更新的时间（节流，避免每次刷新页面都打接口）。</summary>
     private DateTime _kernelOnlineCheckedAt = DateTime.MinValue;
@@ -26,7 +29,10 @@ public partial class LoaderPage : Page
         {
             PageScrollFix.DisableOuterPageScrolling(this);
             Refresh();
+            RefreshLaunch(true);
         };
+        Unloaded += (_, _) => { ++_launchGeneration; _launchTimer.Stop(); };
+        _launchTimer.Tick += (_, _) => RefreshLaunch(false);
     }
 
     private LoaderService? CreateLoader()
@@ -193,6 +199,7 @@ public partial class LoaderPage : Page
         RollbackButton.IsEnabled = !busy;
         CheckUpdateButton.IsEnabled = !busy;
         UpdateKernelButton.IsEnabled = !busy;
+        if (IsLoaded) RefreshLaunch(true);
     }
 
     private void Report(InstallResult result)
@@ -483,44 +490,49 @@ public partial class LoaderPage : Page
         }
     }
 
-    private void Launch_Click(object sender, RoutedEventArgs e)
+    private async void RefreshLaunch(bool checkDirectory)
     {
+        _launchTimer.Stop();
+        var generation = ++_launchGeneration;
+        if (checkDirectory) LaunchSteamButton.IsEnabled = LaunchDirectButton.IsEnabled = false;
+        if (_busy) return;
         var loader = CreateLoader();
-        if (loader is null)
+        if (loader == null || !File.Exists(loader.ExecutablePath))
         {
-            Report(new InstallResult(false, "请先在「设置」里指定游戏目录。"));
+            LaunchSteamButton.IsEnabled = LaunchDirectButton.IsEnabled = false;
+            LaunchHint.Text = "请先在版本管理中确认游戏目录。";
             return;
         }
-
-        try
-        {
-            loader.LaunchGame();
-            Report(new InstallResult(true, "已请求通过 Steam 启动《冰与火之舞》，请稍候。"));
-        }
-        catch (Exception ex)
-        {
-            Report(new InstallResult(false, $"启动失败：{ex.Message}"));
-        }
+        var state = await Task.Run(() => (Running: SteamGameLocator.IsGameRunning(),
+            Steam: checkDirectory && GameLaunch.IsSteamInstall(loader.GamePath)));
+        if (generation != _launchGeneration || !IsLoaded) return;
+        if (checkDirectory) _steamAvailable = state.Steam;
+        var pending = GameLaunch.IsPending(state.Running);
+        LaunchDirectButton.IsEnabled = !pending && !state.Running;
+        LaunchSteamButton.IsEnabled = _steamAvailable && LaunchDirectButton.IsEnabled;
+        LaunchHint.Text = state.Running ? "游戏运行中" : pending ? "正在启动…" : _steamAvailable
+            ? "Steam 只会启动游戏库中安装的版本。" : "未确认当前目录为 Steam 安装位置，请选择“直接启动”。";
+        _launchTimer.Start();
     }
 
-    /// <summary>直接运行游戏 exe（不经 Steam）：更快，但成就/云存档可能不同步。</summary>
-    private void LaunchDirect_Click(object sender, RoutedEventArgs e)
+    private void Launch_Click(object sender, RoutedEventArgs e) => Launch(true);
+    private void LaunchDirect_Click(object sender, RoutedEventArgs e) => Launch(false);
+
+    private async void Launch(bool steam)
     {
         var loader = CreateLoader();
-        if (loader is null)
-        {
-            Report(new InstallResult(false, "请先在「设置」里指定游戏目录。"));
-            return;
-        }
-
+        if (loader == null || _busy) return;
+        LaunchSteamButton.IsEnabled = LaunchDirectButton.IsEnabled = false;
+        LaunchHint.Text = "正在启动…";
         try
         {
-            loader.LaunchGameDirectly();
-            Report(new InstallResult(true, "已直接启动游戏（未经 Steam）。成就 / 云存档可能不同步。"));
+            if (await GameLaunch.StartAsync(loader, steam))
+                Report(new InstallResult(true, steam ? "已请求通过 Steam 启动游戏。" : "已直接启动游戏。成就 / 云存档可能不同步。"));
         }
         catch (Exception ex)
         {
             Report(new InstallResult(false, $"启动失败：{ex.Message}"));
         }
+        finally { if (IsLoaded) RefreshLaunch(true); }
     }
 }

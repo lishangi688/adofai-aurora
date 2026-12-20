@@ -1608,7 +1608,7 @@ public partial class OnlineModsPage : Page
         {
             var old = _history[i];
             var next = detail.Versions[i];
-            if (old.VersionId != next.VersionId || old.Changelog != next.Changelog ||
+            if (old.VersionId != next.VersionId || old.VersionDate != next.VersionDate || old.Changelog != next.Changelog ||
                 !old.Files.Select(f => (f.Name, f.Size)).SequenceEqual(next.Files.Select(f => (f.Name, f.Size))))
                 _history[i] = next;
         }

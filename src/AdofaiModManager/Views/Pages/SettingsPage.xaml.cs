@@ -34,6 +34,7 @@ public partial class SettingsPage : Page
     {
         _ready = false;
         GamePathBox.Text = AppServices.Settings.Settings.GamePath ?? "";
+        ApplyDirectory.Visibility = Visibility.Collapsed;
         GameVersionBox.Text = AppServices.Settings.Settings.GameVersionOverride ?? "";
         GameVersionBox.IsEnabled = AppServices.Instances.Active != null;
         _ready = true;
@@ -283,18 +284,35 @@ public partial class SettingsPage : Page
             return;
         }
 
+        var path = SteamGameLocator.NormalizePath(GamePathBox.Text);
+        ApplyDirectory.Visibility = Visibility.Collapsed;
+        GameVersionBox.IsEnabled = false;
+        if (!InstanceCatalog.Valid(path))
+        {
+            GameStatusText.Text = "未找到游戏主程序，当前实例保持不变。";
+            return;
+        }
+        var existing = AppServices.Instances.Find(path);
+        if (existing == AppServices.Instances.Active && existing != null)
+        {
+            GameVersionBox.IsEnabled = true;
+            UpdateGameStatus();
+            return;
+        }
+        ApplyDirectory.Content = existing == null ? "添加并切换实例" : "切换到已有实例";
+        ApplyDirectory.Visibility = Visibility.Visible;
+        GameStatusText.Text = "确认后才会切换。要修改已有实例的路径，请到「版本管理」重新定位。";
+    }
+
+    private void ApplyDirectory_Click(object sender, RoutedEventArgs e)
+    {
         if (!AppServices.SelectDirectory(GamePathBox.Text, out var error))
         {
             GameStatusText.Text = error;
             GameVersionBox.IsEnabled = false;
             return;
         }
-        _ready = false;
-        GameVersionBox.IsEnabled = true;
-        GameVersionBox.Text = AppServices.Settings.Settings.GameVersionOverride ?? "";
-        _ready = true;
-        UpdateGameStatus();
-        UpdateGameVersionStatus();
+        SyncGame();
     }
 
     private void GameVersionBox_TextChanged(object sender, TextChangedEventArgs e)

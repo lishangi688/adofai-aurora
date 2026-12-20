@@ -111,14 +111,14 @@
                         <ui:SymbolIcon Symbol="XboxController24" />
                     </ui:Button.Icon>
                 </ui:Button>
-                <ui:Button Margin="0,0,8,8"
+                <ui:Button x:Name="LaunchDirectButton" Margin="0,0,8,8"
                            Click="LaunchDirect_Click"
                            Content="直接启动"
                            Icon="{ui:SymbolIcon Symbol=Flash24}"
                            ToolTip="直接运行游戏 exe：启动更快、不必等 Steam；但成就 / 云存档可能不同步" />
             </WrapPanel>
 
-            <TextBlock Style="{StaticResource Caption}" TextWrapping="Wrap"
+            <TextBlock x:Name="LaunchHint" Style="{StaticResource Caption}" TextWrapping="Wrap"
                        Text="Steam 只会启动游戏库中安装的版本。要使用当前自定义目录，请选择“直接启动”。" />
             <TextBlock Margin="0,16,0,0"
                        FontSize="12"
