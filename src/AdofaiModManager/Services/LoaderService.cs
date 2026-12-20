@@ -124,7 +124,8 @@ public sealed class LoaderService
             LoaderVersion = ReadLoaderVersion(loaderDll),
             WinhttpExists = !IsNativeLinux && File.Exists(WinhttpPath),
             NativeLibraryExists = IsNativeLinux && File.Exists(NativeLibraryPath),
-            DoorstopConfigExists = IsNativeLinux ? HasNativeScript() : File.Exists(DoorstopConfigPath),
+            DoorstopConfigExists = IsNativeLinux ? HasNativeScript() :
+                File.Exists(DoorstopConfigPath) && DoorstopConfigLooksLikeOurs(),
             Is64BitGame = Is64BitExecutable(ExecutablePath),
             LegacyBackups = legacy,
         };
@@ -201,9 +202,7 @@ public sealed class LoaderService
             var backedUp = new List<string>();
             var configIsOurs = File.Exists(DoorstopConfigPath) && DoorstopConfigLooksLikeOurs();
 
-            // doorstop_config 指向 UnityModManager 时，旁边的 winhttp 也属于 UMM 这一套
-            //（旧版本 Aurora 部署资源站内核时没留哈希记录，不能因此把它当成别人的）
-            if (File.Exists(WinhttpPath) && !configIsOurs && !WinhttpLooksLikeOurs())
+            if (File.Exists(WinhttpPath) && !WinhttpLooksLikeOurs(configIsOurs))
             {
                 backedUp.Add(BackupForeignFile(WinhttpPath));
             }
@@ -422,7 +421,7 @@ public sealed class LoaderService
             // 一律删掉会把别人的加载器搞坏。
             // 归属要在删任何东西之前一起判断（winhttp 的判断要参考 doorstop_config，也要读 UnityModManager 目录里的哈希记录）。
             var configIsOurs = File.Exists(DoorstopConfigPath) && DoorstopConfigLooksLikeOurs();
-            var winhttpIsOurs = File.Exists(WinhttpPath) && (configIsOurs || WinhttpLooksLikeOurs());
+            var winhttpIsOurs = File.Exists(WinhttpPath) && WinhttpLooksLikeOurs(configIsOurs);
 
             if (File.Exists(DoorstopConfigPath))
             {
@@ -517,8 +516,17 @@ public sealed class LoaderService
     {
         try
         {
-            return File.ReadAllText(DoorstopConfigPath)
-                .Contains("UnityModManager", StringComparison.OrdinalIgnoreCase);
+            // 注释、目录名和其它配置项中也可能出现 UnityModManager，只认实际的加载目标。
+            foreach (var line in File.ReadLines(DoorstopConfigPath))
+            {
+                var separator = line.IndexOf('=');
+                if (separator < 0 || !line[..separator].Trim().Equals("target_assembly", StringComparison.OrdinalIgnoreCase))
+                    continue;
+
+                var target = line[(separator + 1)..].Trim().Trim('"').Replace('\\', '/');
+                return Path.GetFileName(target).Equals("UnityModManager.dll", StringComparison.OrdinalIgnoreCase);
+            }
+            return false;
         }
         catch
         {
@@ -531,12 +539,17 @@ public sealed class LoaderService
     /// winhttp.dll 是不是 Aurora 部署的那份：
     /// 和内置的逐字节比较，或者和部署时记下的哈希一致（资源站 / 本地导入的内核）。
     /// </summary>
-    private bool WinhttpLooksLikeOurs()
+    private bool WinhttpLooksLikeOurs(bool configIsOurs)
     {
         try
         {
-            if (File.Exists(DeployMarkerPath) &&
-                string.Equals(File.ReadAllText(DeployMarkerPath).Trim(), Sha256Of(WinhttpPath), StringComparison.OrdinalIgnoreCase))
+            // 部署后其它加载器可能只换掉代理。只要有部署记录，就以实际内容为准。
+            if (File.Exists(DeployMarkerPath))
+            {
+                return string.Equals(File.ReadAllText(DeployMarkerPath).Trim(), Sha256Of(WinhttpPath), StringComparison.OrdinalIgnoreCase);
+            }
+            // 早期 Aurora 没有记录哈希，仍需兼容当时安装的资源站内核。
+            if (configIsOurs)
             {
                 return true;
             }
@@ -560,9 +573,7 @@ public sealed class LoaderService
 
     private static bool FilesEqual(string a, string b)
     {
-        var left = File.ReadAllBytes(a);
-        var right = File.ReadAllBytes(b);
-        return left.Length == right.Length && left.AsSpan().SequenceEqual(right);
+        return new FileInfo(a).Length == new FileInfo(b).Length && Sha256Of(a) == Sha256Of(b);
     }
 
     public void LaunchGame()

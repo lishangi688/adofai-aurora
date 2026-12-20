@@ -24,6 +24,24 @@ public sealed class LoaderTests : IDisposable
     private KernelService Kernels(LoaderService loader) => new(loader, Path.Combine(_root.FullName, "kernels"));
 
     [Fact]
+    public void ProtonRepair_PreservesReplacementProxyAndRecognizesForeignTarget()
+    {
+        var loader = CreateGame(proton: true);
+        var kernels = Kernels(loader);
+        Assert.True(kernels.Deploy(kernels.GetBundled()!).Success);
+        File.WriteAllText(loader.WinhttpPath, "other-proxy");
+        Assert.True(kernels.Deploy(kernels.GetBundled()!).Success);
+        Assert.Equal("other-proxy", File.ReadAllText(loader.WinhttpPath + ".amm-backup"));
+        const string custom = "; UnityModManager disabled\ntarget_assembly = BepInEx/core/BepInEx.Preloader.dll";
+        File.WriteAllText(loader.DoorstopConfigPath, custom);
+
+        Assert.False(loader.Detect().IsInstalled);
+        Assert.True(loader.Uninstall().Success);
+        Assert.Equal("other-proxy", File.ReadAllText(loader.WinhttpPath));
+        Assert.Equal(custom, File.ReadAllText(loader.DoorstopConfigPath));
+    }
+
+    [Fact]
     public void NativeDeployRepairAndRemovalLeaveOtherLoadersAlone()
     {
         var loader = CreateGame();
