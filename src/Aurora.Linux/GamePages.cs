@@ -110,6 +110,7 @@ internal sealed partial class MainWindow
             RefreshLaunchState();
         }, true);
         _launch.FontSize = 17;
+        _launch.IsEnabled = false;
         _launch.MinWidth = 148;
         _launch.Height = 48;
         var buttons = Row(_launch);
@@ -129,22 +130,38 @@ internal sealed partial class MainWindow
         RefreshLaunchState();
 
         var state = loader.Detect();
-        var mods = new ModService(game.Path).Scan(false);
+        // 首页计数和启动时检查更新共用同一次只读扫描，避免在 UI 线程重复解析所有清单。
+        var scan = _homeScan = Task.Run(() => new ModService(game.Path).Scan(false));
         var updates = AppServices.Updates;
         var cards = new UniformGrid { Columns = 3 };
-        void Metric(string label, string value, Tab destination)
+        TextBlock Metric(string label, string value, Tab destination)
         {
             var button = ActionButton("", () => Navigate(destination));
             button.Classes.Add("metric");
-            button.Content = Column(Muted(label), TitleText(value));
+            var text = TitleText(value);
+            button.Content = Column(Muted(label), text);
             button.HorizontalAlignment = HorizontalAlignment.Stretch;
             button.HorizontalContentAlignment = HorizontalAlignment.Left;
             button.Margin = new Thickness(4, 0);
             button.Padding = new Thickness(16);
             cards.Children.Add(button);
+            return text;
         }
-        Metric("已安装 Mod", $"{mods.Count} 个", Tab.Installed);
-        Metric("可更新 Mod", updates.HasChecked ? $"{updates.UpdatableCount} 个" : "尚未检查", Tab.Installed);
+        var count = _installedCount = Metric("已安装 Mod", "正在读取…", Tab.Installed);
+        _ = GuardAsync(async () =>
+        {
+            try
+            {
+                var mods = await scan;
+                if (scan == _homeScan) count.Text = $"{mods.Count} 个";
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                AppPaths.AppendDebugLog($"[scan] {ex.Message}");
+                if (scan == _homeScan) count.Text = "读取失败";
+            }
+        });
+        _updateCount = Metric("可更新 Mod", updates.HasChecked ? $"{updates.UpdatableCount} 个" : "尚未检查", Tab.Installed);
         Metric("UMM 内核", LoaderLabel(state), Tab.Loader);
         Body.Children.Add(Pair(TitleText("游戏环境"), AsyncButton("检查更新", () => CheckModsAsync(true))));
         Body.Children.Add(cards);
@@ -159,13 +176,21 @@ internal sealed partial class MainWindow
 
     private void RefreshLaunchState()
     {
-        if (_tab is not (Tab.Home or Tab.Settings)) return;
-        var running = SteamGameLocator.IsGameRunning();
-        var pending = GameLaunch.IsPending(running);
-        _art?.SetPlaying((_tab == Tab.Home || _previewRequested) && !running && !pending && WindowState != WindowState.Minimized);
-        if (_launch == null) return;
-        _launch.IsEnabled = _canLaunch && !running && !pending;
-        _launch.Content = running ? "游戏运行中" : pending ? "正在启动…" : "启动游戏";
+        if (_polling || _art == null) return;
+        _ = GuardAsync(async () =>
+        {
+            // /proc 下可能有数千个进程。一次只跑一个检查，完成后只更新当前页面。
+            _polling = true;
+            bool running;
+            try { running = await Task.Run(SteamGameLocator.IsGameRunning); }
+            finally { _polling = false; }
+            if (_lifetime.IsCancellationRequested || _art == null) return;
+            var pending = GameLaunch.IsPending(running);
+            _art.SetPlaying((_tab == Tab.Home || _previewRequested) && !running && !pending && WindowState != WindowState.Minimized);
+            if (_launch == null) return;
+            _launch.IsEnabled = _canLaunch && !running && !pending;
+            _launch.Content = running ? "游戏运行中" : pending ? "正在启动…" : "启动游戏";
+        });
     }
 
     private void SelectGame(GameInstance item)

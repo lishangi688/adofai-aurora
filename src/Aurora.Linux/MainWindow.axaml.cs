@@ -26,7 +26,10 @@ internal sealed partial class MainWindow : Window
     private bool _canLaunch;
     private Tab _tab;
     private bool _writing;
-    private bool _checking;
+    private bool _polling;
+    private Task<IReadOnlyList<InstalledMod>>? _homeScan;
+    private TextBlock? _installedCount;
+    private TextBlock? _updateCount;
     private AppUpdateInfo? _release;
     private string? _recommendedKernel;
     private static AppSettings Config => AppServices.Settings.Settings;
@@ -52,7 +55,7 @@ internal sealed partial class MainWindow : Window
             Navigate(Tab.Home);
             _poll.Start();
             if (Config.CheckUpdatesOnStartup && Config.HasCompletedSetup)
-                await Task.WhenAll(CheckStartupVersionsAsync(), CheckModsAsync(false));
+                await Task.WhenAll(CheckStartupVersionsAsync(), CheckModsAsync(false, initialScan: _homeScan));
         });
         Closing += (_, e) =>
         {
@@ -123,6 +126,8 @@ internal sealed partial class MainWindow : Window
         _art = null;
         _previewRequested = false;
         _launch = null;
+        _homeScan = null;
+        _installedCount = _updateCount = null;
         _tab = tab;
         foreach (var (key, button) in _tabs) button.Classes.Set("current", key == tab);
 
@@ -180,6 +185,13 @@ internal sealed partial class MainWindow : Window
             if (_request == source) Report("已取消。");
             return false;
         }
+        catch (Exception ex) when (source.IsCancellationRequested)
+        {
+            // 某些来源在请求取消后仍会报告网络错误，不能覆盖新页面或写入操作的状态。
+            AppPaths.AppendDebugLog($"[request] 已取消的请求返回错误：{ex.Message}");
+            if (_request == source) Report("已取消。");
+            return false;
+        }
         finally
         {
             if (_request == source)
@@ -195,7 +207,10 @@ internal sealed partial class MainWindow : Window
         if (_writing || GameLaunch.IsPending(false)) throw new InvalidOperationException("请等待当前操作完成。");
         if (Game == null) throw new InvalidOperationException("请先添加有效的游戏目录。");
         if (SteamGameLocator.IsGameRunning()) throw new InvalidOperationException(SteamGameLocator.GameRunningMessage);
-        _request?.Cancel();
+        var oldRequest = _request;
+        _request = null;
+        Cancel.IsVisible = false;
+        oldRequest?.Cancel();
         _writing = true;
         Page.IsEnabled = Navigation.IsEnabled = Preferences.IsEnabled = false;
         Report(description + "…");

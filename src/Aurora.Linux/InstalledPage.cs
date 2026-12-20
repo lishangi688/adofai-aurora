@@ -11,7 +11,7 @@ internal sealed partial class MainWindow
     {
         if (NeedsGame()) return;
         var service = new ModService(Game!.Path);
-        var installed = service.Scan(recover: !SteamGameLocator.IsGameRunning());
+        var installed = service.Scan(recover: !GameLaunch.IsPending(false));
         var updates = AppServices.Updates;
         var version = AppServices.GameVersion;
         Actions.Children.Add(ActionButton("刷新", () => Navigate(Tab.Installed)));
@@ -106,29 +106,40 @@ internal sealed partial class MainWindow
         Navigate(Tab.Installed);
     }
 
-    private async Task CheckModsAsync(bool force, InstalledMod? single = null)
+    private async Task CheckModsAsync(bool force, InstalledMod? single = null,
+        Task<IReadOnlyList<InstalledMod>>? initialScan = null)
     {
-        if (_checking || Game == null) return;
+        if (Game is not { } game) return;
         var updates = AppServices.Updates;
-        var mods = new ModService(Game.Path).Scan(false);
-        if (mods.Count == 0) { Report("当前实例没有需要检查的 Mod。"); return; }
-        _checking = true;
-        try
+        var count = 0;
+        var loaded = await FetchAsync("正在检查更新…", async token =>
         {
-            await FetchAsync("正在检查更新…", async token =>
+            if (single != null)
             {
-                if (single != null) await updates.CheckOneAsync(single, token, force);
-                else await updates.CheckAllAsync(mods, new Progress<string>(name =>
-                {
-                    if (!token.IsCancellationRequested) Report($"正在检查 {name}…");
-                }), token, force);
-                token.ThrowIfCancellationRequested();
-                if (updates != AppServices.Updates) return;
-                if (_tab is Tab.Installed or Tab.Home) Navigate(_tab);
-                Report(single == null ? $"检查完成，{updates.UpdatableCount} 个 Mod 可更新。" : updates.Get(single)?.Message ?? "检查完成。");
-            });
-        }
-        finally { _checking = false; }
+                await updates.CheckOneAsync(single, token, force);
+                return;
+            }
+
+            var scan = initialScan ?? Task.Run(() => new ModService(game.Path).Scan(false), token);
+            if (_tab == Tab.Home) _homeScan = scan;
+            var mods = await scan;
+            token.ThrowIfCancellationRequested();
+            count = mods.Count;
+            if (_installedCount != null) _installedCount.Text = $"{count} 个";
+            await updates.CheckAllAsync(mods, new Progress<string>(name =>
+            {
+                // 最后一条进度消息可能在完成提示之后才到达。
+                if (_request?.Token == token && !token.IsCancellationRequested) Report($"正在检查 {name}…");
+            }), token, force);
+        });
+
+        if (!loaded || updates != AppServices.Updates) return;
+        // 首页只更新计数，不重建背景解码器或再次扫描游戏目录。
+        if (_tab == Tab.Installed) Navigate(_tab);
+        if (_updateCount != null) _updateCount.Text = $"{updates.UpdatableCount} 个";
+        Report(single == null && count == 0 ? "当前实例没有需要检查的 Mod。" : single == null
+            ? $"检查完成，{updates.UpdatableCount} 个 Mod 可更新。"
+            : updates.Get(single)?.Message ?? "检查完成。");
     }
 
     private async Task UpdateModAsync(InstalledMod mod, UpdateCheckResult result)
