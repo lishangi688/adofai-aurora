@@ -21,6 +21,9 @@ public sealed class UpdateCenter
     /// <summary>更新检查现在会并发写 _results，读写都要拿这把锁。</summary>
     private readonly object _resultsLock = new();
 
+    // 清除结果或开始新一轮检查后，先前的网络请求不能再写回旧状态。
+    private long _revision;
+
     private readonly Dictionary<string, SiteModMatch> _siteMap = new(StringComparer.OrdinalIgnoreCase);
 
     private DateTime _siteMapTime = DateTime.MinValue;
@@ -121,6 +124,7 @@ public sealed class UpdateCenter
     {
         lock (_resultsLock)
         {
+            _revision++;
             _results[modId] = result;
         }
 
@@ -133,6 +137,7 @@ public sealed class UpdateCenter
         bool removed;
         lock (_resultsLock)
         {
+            _revision++;
             removed = _results.Remove(modId);
         }
 
@@ -149,7 +154,9 @@ public sealed class UpdateCenter
     {
         lock (_resultsLock)
         {
+            _revision++;
             _results.Clear();
+            HasChecked = false;
         }
 
         Recount();
@@ -209,6 +216,7 @@ public sealed class UpdateCenter
         }
 
         var map = await TryFetchSiteVersionsAsync(client, ct);
+        ct.ThrowIfCancellationRequested();
         if (map is null || map.Count == 0)
         {
             _siteMapFailedTime = DateTime.UtcNow;
@@ -237,6 +245,15 @@ public sealed class UpdateCenter
         CancellationToken ct = default,
         bool forceRefresh = false)
     {
+        ct.ThrowIfCancellationRequested();
+        long revision;
+        lock (_resultsLock) revision = ++_revision;
+        if (mods.Count == 0)
+        {
+            PublishResults(revision, []);
+            return;
+        }
+
         var github = new GitHubUpdateService(AppServices.UpdateSources);
         var stopwatch = System.Diagnostics.Stopwatch.StartNew();
 
@@ -263,7 +280,7 @@ public sealed class UpdateCenter
         const int maxParallel = 6;
         using var gate = new SemaphoreSlim(maxParallel, maxParallel);
 
-        await Task.WhenAll(mods.Select(async mod =>
+        var results = await Task.WhenAll(mods.Select(async mod =>
         {
             await gate.WaitAsync(ct);
             try
@@ -274,15 +291,11 @@ public sealed class UpdateCenter
                 var before = stopwatch.ElapsedMilliseconds;
                 var result = await CheckOneCoreAsync(mod, github, gitHubState, ct);
 
-                lock (_resultsLock)
-                {
-                    _results[mod.UpdateKey] = result;
-                }
-
                 var detail = result.Success
                     ? (result.UpdateAvailable ? $"有更新 {result.RemoteVersion}" : "已是最新")
                     : $"失败：{result.Message}";
                 AppPaths.AppendDebugLog($"[check] {mod.Id} 用时 {stopwatch.ElapsedMilliseconds - before}ms · {detail}");
+                return (mod.UpdateKey, result);
             }
             finally
             {
@@ -290,17 +303,31 @@ public sealed class UpdateCenter
             }
         }));
 
-        HasChecked = true;
-        Recount();
-        AppPaths.AppendDebugLog($"[check] 循环结束，开始通知界面（{stopwatch.ElapsedMilliseconds}ms）");
-
-        Changed?.Invoke();
+        ct.ThrowIfCancellationRequested();
+        PublishResults(revision, results);
         AppPaths.AppendDebugLog($"[check] 完成（{stopwatch.ElapsedMilliseconds}ms）");
+    }
+
+    private void PublishResults(long revision, (string Key, UpdateCheckResult Result)[] results)
+    {
+        // 整批提交，取消时保留上次完整结果，同时剔除已被外部工具移除的目录。
+        lock (_resultsLock)
+        {
+            if (revision != _revision) return;
+            _results.Clear();
+            foreach (var (key, result) in results) _results[key] = result;
+            HasChecked = true;
+            Recount();
+        }
+        Changed?.Invoke();
     }
 
     /// <summary>只检查一个 mod（「已安装」页的单条「检查更新」按钮用）。</summary>
     public async Task<UpdateCheckResult> CheckOneAsync(InstalledMod mod, CancellationToken ct = default, bool forceRefresh = false)
     {
+        ct.ThrowIfCancellationRequested();
+        long revision;
+        lock (_resultsLock) revision = _revision;
         if (forceRefresh)
         {
             InvalidateCaches();
@@ -313,8 +340,10 @@ public sealed class UpdateCenter
 
         var result = await CheckOneCoreAsync(mod, github, gitHubState, ct);
 
+        ct.ThrowIfCancellationRequested();
         lock (_resultsLock)
         {
+            if (revision != _revision) return result;
             _results[mod.UpdateKey] = result;
         }
 
@@ -435,24 +464,28 @@ public sealed class UpdateCenter
                 using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
                 timeout.CancelAfter(TimeSpan.FromSeconds(30));
 
-                var page = await source.GetModsAsync(new RemoteModQuery(Page: 1, PageSize: 500), timeout.Token);
-                var items = page.Items.ToList();
+                var items = await ReadCatalogAsync(source.GetModsAsync, timeout.Token);
                 AppPaths.AppendDebugLog($"[check] 源 {source.Id} 取到 {items.Count} 条（{watch.ElapsedMilliseconds}ms）");
                 return (Source: source, Mods: items);
             }
             catch (Exception ex)
             {
+                ct.ThrowIfCancellationRequested();
                 // 这个源不可用：跳过
                 AppPaths.AppendDebugLog($"[check] 源 {source.Id} 不可用（{watch.ElapsedMilliseconds}ms）：{ex.Message}");
                 return (Source: source, Mods: new List<RemoteMod>());
             }
         }));
 
+        ct.ThrowIfCancellationRequested();
         foreach (var (source, mods) in fetched)
         {
             foreach (var mod in mods)
             {
-                foreach (var key in RemoteCatalog.Keys(mod))
+                if (!mod.ResourceType.Equals("mod", StringComparison.OrdinalIgnoreCase) ||
+                    mod.Loader == ModLoader.MelonLoader) continue;
+
+                foreach (var key in RemoteCatalog.Keys(mod).Distinct(StringComparer.OrdinalIgnoreCase))
                 {
                     if (!map.TryGetValue(key, out var list))
                     {
@@ -476,6 +509,31 @@ public sealed class UpdateCenter
         // 失败时保留上一次成功的映射（如果有），只是推迟下一次重试
         _remoteMapTime = DateTime.UtcNow;
         return _remoteMap;
+    }
+
+    internal static async Task<List<RemoteMod>> ReadCatalogAsync(
+        Func<RemoteModQuery, CancellationToken, Task<RemoteModPage>> fetch, CancellationToken ct)
+    {
+        // 各站限制每页 100 或 200 条，按实际页大小翻页。忽略页码的站点会重复返回首页，
+        // 因此以新增条目判断是否继续，并与默认资源站一样设置请求上限。
+        var items = new List<RemoteMod>();
+        var seen = new HashSet<(string Id, string Slug)>();
+        for (var page = 1; page <= 50; page++)
+        {
+            ct.ThrowIfCancellationRequested();
+            var query = new RemoteModQuery(Page: page, PageSize: 200);
+            var result = await fetch(query, ct);
+            ct.ThrowIfCancellationRequested();
+            var before = items.Count;
+            foreach (var item in result.Items)
+            {
+                if (seen.Add((item.Id, item.Slug))) items.Add(item);
+            }
+
+            var size = result.PageSize > 0 ? result.PageSize : query.PageSize;
+            if (before == items.Count || (long)page * size >= result.Total) break;
+        }
+        return items;
     }
 
     /// <summary>第三方源里这个 mod 的最高版本结果（没有就返回 null）。</summary>
