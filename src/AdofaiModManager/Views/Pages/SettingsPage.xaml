@@ -88,7 +88,9 @@
                     <TextBlock Text="启动页背景" FontWeight="SemiBold" FontSize="15" />
                     <TextBlock x:Name="BackgroundHint" Margin="0,5,0,10" Style="{StaticResource Caption}" TextWrapping="Wrap" />
                     <WrapPanel>
-                        <ui:Button x:Name="ChooseBackground" Content="选择图片" Click="ChooseBackground_Click" />
+                        <ui:Button x:Name="ChooseBackground" Content="选择图片或视频" Click="ChooseBackground_Click" />
+                        <ui:Button x:Name="PreviewBackground" Margin="8,0,0,0" Visibility="Collapsed"
+                                   Content="播放预览" Click="PreviewBackground_Click" />
                         <ui:Button x:Name="ResetBackground" Margin="8,0,0,0" Content="恢复默认" Click="ResetBackground_Click" />
                     </WrapPanel>
                 </StackPanel>
