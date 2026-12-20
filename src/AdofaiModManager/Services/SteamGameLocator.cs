@@ -80,7 +80,7 @@ public sealed class SteamGameLocator
                 var name = File.ReadAllText(Path.Combine(directory, "comm")).TrimEnd('\n');
                 if (name == WindowsExeName[..15] || name == WindowsExeName) return true;
 
-                // 部分 Wine 版本保留了 wine64 进程名。只匹配首个参数，不把打开游戏文件的工具当成游戏。
+                // 部分 Wine 版本保留了 wine64 进程名，需要从命令行确认实际执行的程序。
                 if (IsWineGameCommand(File.ReadAllText(Path.Combine(directory, "cmdline")))) return true;
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
@@ -97,31 +97,40 @@ public sealed class SteamGameLocator
         var end = command.IndexOf('\0');
         var first = end < 0 ? command : command[..end];
         var name = first[(first.LastIndexOfAny('/', '\\') + 1)..];
+        // 只允许明确的 Wine 启动器占据首项。编辑器打开游戏文件或命令行提到游戏名都不算运行中。
+        if (end >= 0 && name is "wine" or "wine64" or "wine-preloader" or "wine64-preloader")
+        {
+            var rest = command[(end + 1)..];
+            var next = rest.IndexOf('\0');
+            var program = next < 0 ? rest : rest[..next];
+            name = program[(program.LastIndexOfAny('/', '\\') + 1)..];
+        }
         return name.Equals(WindowsExeName, StringComparison.OrdinalIgnoreCase);
     }
 
     /// <summary>返回所有可能的游戏目录（去重）。</summary>
-    public IReadOnlyList<string> FindCandidates()
-    {
-        var result = new List<string>();
+    public IReadOnlyList<string> FindCandidates() =>
+        EnumerateCandidates().DistinctBy(DirectoryIdentity, PathComparer).ToList();
 
+    private IEnumerable<string> EnumerateCandidates()
+    {
         foreach (var libraryRoot in FindSteamLibraries())
         {
             var candidate = Path.Combine(libraryRoot, "steamapps", "common", GameFolderName);
             if (Directory.Exists(candidate) && (!OperatingSystem.IsLinux() || File.Exists(ExecutablePath(candidate))))
             {
-                result.Add(candidate);
+                yield return candidate;
             }
         }
-
-        return result;
     }
 
     internal bool IsSteamInstall(string path)
     {
-        var candidates = FindCandidates().Where(p =>
-            File.Exists(Path.Combine(p, "..", "..", $"appmanifest_{AppId}.acf"))).ToList();
-        return candidates.Count == 1 && PathComparer.Equals(DirectoryIdentity(path), DirectoryIdentity(candidates[0]));
+        // 多个 Steam 根目录可能只共享 steamapps 或 common。先检查各自的清单，再按游戏实际路径去重。
+        var candidates = EnumerateCandidates()
+            .Where(p => File.Exists(Path.Combine(p, "..", "..", $"appmanifest_{AppId}.acf")))
+            .Select(DirectoryIdentity).Distinct(PathComparer).Take(2).ToList();
+        return candidates.Count == 1 && PathComparer.Equals(DirectoryIdentity(path), candidates[0]);
     }
 
     /// <summary>

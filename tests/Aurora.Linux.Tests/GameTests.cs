@@ -102,6 +102,48 @@ public sealed class GameTests : IDisposable
     }
 
     [Fact]
+    public void SharedSteamappsDirectoryCountsAsOneGame()
+    {
+        var steam = _root.CreateSubdirectory("Steam");
+        var other = _root.CreateSubdirectory("SteamAlias");
+        var apps = steam.CreateSubdirectory("steamapps");
+        var game = MakeGame(Path.Combine(apps.FullName, "common", SteamGameLocator.GameFolderName));
+        Directory.CreateSymbolicLink(Path.Combine(other.FullName, "steamapps"), apps.FullName);
+        File.WriteAllText(Path.Combine(apps.FullName, "appmanifest_977950.acf"), "");
+        var locator = new SteamGameLocator([steam.FullName, other.FullName]);
+
+        Assert.Equal(game, Assert.Single(locator.FindCandidates()));
+        Assert.True(locator.IsSteamInstall(game));
+    }
+
+    [Fact]
+    public void WineProcessProtectsGameUntilExit()
+    {
+        // 用临时 shell 模拟保留 wine64 进程名的启动器，标准输入控制存活时间。
+        var wine = Path.Combine(_root.FullName, "wine64");
+        var script = Path.Combine(_root.FullName, Windows);
+        File.Copy("/bin/sh", wine);
+        File.WriteAllText(script, "read answer\n");
+        using var process = Process.Start(new ProcessStartInfo(wine)
+        {
+            ArgumentList = { script }, RedirectStandardInput = true,
+        })!;
+        try
+        {
+            Assert.True(SteamGameLocator.IsGameRunning());
+            using var game = new TestGame();
+            var attempt = game.Mods().InstallFromZip(game.MakeZip("Demo", "1.0"));
+            Assert.False(attempt.Success);
+            Assert.Equal(SteamGameLocator.GameRunningMessage, attempt.Message);
+        }
+        finally
+        {
+            process.StandardInput.Close();
+            if (!process.WaitForExit(5000)) process.Kill();
+        }
+    }
+
+    [Fact]
     public void NativeProcessDetectedDespiteTruncatedLinuxProcessName()
     {
         // 使用临时副本，确保 /proc/<pid>/exe 指向游戏同名文件，不启动用户的游戏。
@@ -126,6 +168,10 @@ public sealed class GameTests : IDisposable
     [Theory]
     [InlineData("Z:\\Steam\\A Dance of Fire and Ice.exe\0-windowed\0", true)]
     [InlineData("/home/user/My Library/A Dance of Fire and Ice.exe\0", true)]
+    [InlineData("/opt/Proton/bin/wine64\0Z:\\Steam\\A Dance of Fire and Ice.exe\0-windowed", true)]
+    [InlineData("wine\0/home/user/My Library/A Dance of Fire and Ice.exe\0", true)]
+    [InlineData("wine64\0editor.exe\0A Dance of Fire and Ice.exe\0", false)]
+    [InlineData("wineserver\0A Dance of Fire and Ice.exe\0", false)]
     [InlineData("editor.exe\0A Dance of Fire and Ice.exe\0", false)]
     [InlineData("A Dance of Fire and Ice.exe.old", false)]
     public void WineMatchesTheExecutableOnly(string command, bool expected) =>
