@@ -15,10 +15,7 @@ public sealed class InstallMapService
 
     public InstallMapService()
     {
-        var dir = Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
-            "AdofaiModManager");
-        _path = Path.Combine(dir, "install-map.json");
+        _path = Path.Combine(AppPaths.DataDirectory, "install-map.json");
         Load();
     }
 

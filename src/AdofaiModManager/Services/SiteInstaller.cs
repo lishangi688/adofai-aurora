@@ -8,7 +8,7 @@ namespace AdofaiModManager.Services;
 ///
 /// 会优先用本地缓存的安装包（离线可重装），否则下载并顺手缓存。
 /// </summary>
-public sealed class SiteInstaller(AdofaiToolsClient client, ModService modService)
+public sealed class SiteInstaller(AdofaiToolsClient client, ModService modService, string? mapKey = null)
 {
     public Task<InstallResult> InstallAsync(
         ModDetail detail,
@@ -36,6 +36,9 @@ public sealed class SiteInstaller(AdofaiToolsClient client, ModService modServic
         var cacheName = string.IsNullOrWhiteSpace(versionId)
             ? null
             : $"{detail.Slug}-{versionId}-{file.Id}";
+        // 不同的兼容站点可能发放相同的文件 ID。隔离下载缓存，避免切换站点后复用错误的包。
+        if (cacheName != null && OperatingSystem.IsLinux())
+            cacheName = ApiCache.Key("site", client.ApiRoot, cacheName);
 
         // 1) 本地已有这一版的包 → 先核对站点哈希（旧缓存可能来自别的文件），再直接装
         if (cacheName is not null && ModService.GetCachedZip(cacheName) is { } cachedZip)
@@ -78,14 +81,14 @@ public sealed class SiteInstaller(AdofaiToolsClient client, ModService modServic
     }
 
     /// <summary>记录"资源站 mod ↔ UMM Id"的对应，以及可从 GitHub 更新的线索。</summary>
-    private static void RememberSource(ModDetail detail, InstallResult result)
+    private void RememberSource(ModDetail detail, InstallResult result)
     {
         if (!result.Success || result.ModId is null)
         {
             return;
         }
 
-        AppServices.InstallMap.Set(detail.Id, result.ModId);
+        AppServices.InstallMap.Set(mapKey ?? detail.Id, result.ModId);
 
         var gitHub = detail.HomepageUrl ?? detail.SourceUrl;
 

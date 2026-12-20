@@ -411,6 +411,8 @@ public static class AppUpdateService
     /// </summary>
     private static AppDistribution DetectDistribution()
     {
+        if (!OperatingSystem.IsWindows()) return AppDistribution.Portable;
+
         try
         {
             var exeDir = AppContext.BaseDirectory.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);

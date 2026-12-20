@@ -1,7 +1,11 @@
 using System.Buffers.Binary;
 using System.IO;
+#if WINDOWS
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
+#else
+using BitmapSource = AdofaiModManager.Views.PngPatch;
+#endif
 
 namespace AdofaiModManager.Views;
 
@@ -12,12 +16,14 @@ internal readonly record struct ImagePatch(BitmapSource Image, int X, int Y, Tim
 // Pixels 由解码器复用，下一次 MoveNext 前必须完成显示或复制。
 internal readonly record struct BackgroundFrame(int Width, int Height, byte[] Pixels, TimeSpan Delay, bool Animated)
 {
+#if WINDOWS
     internal BitmapSource Snapshot()
     {
         var bitmap = BitmapSource.Create(Width, Height, 96, 96, PixelFormats.Pbgra32, null, Pixels, Width * 4);
         bitmap.Freeze();
         return bitmap;
     }
+#endif
 }
 
 internal static class BackgroundFrames
@@ -37,12 +43,19 @@ internal static class BackgroundFrames
         stream.Position = 0;
         stream.ReadExactly(bytes);
         stream.Position = 0;
-        if (bytes.AsSpan().StartsWith("GIF8"u8)) return Gif(stream, bytes);
-        if (bytes.AsSpan().StartsWith("RIFF"u8) && bytes.AsSpan(8).StartsWith("WEBP"u8)) return WebpFrames.Read(BackgroundStore.ReadImage(stream));
+        bool gif = bytes.AsSpan().StartsWith("GIF8"u8);
+        bool webp = bytes.AsSpan().StartsWith("RIFF"u8) && bytes.AsSpan(8).StartsWith("WEBP"u8);
+#if WINDOWS
+        if (gif) return Gif(stream, bytes);
+        if (webp) return WebpFrames.Read(BackgroundStore.ReadImage(stream));
+#else
+        if (gif || webp) return SkiaFrames.Read(stream, webp);
+#endif
         var png = ApngFrames.TryRead(stream, token);
         return png == null ? null : Compose(png.Width, png.Height, png.Count, png.Decode);
     }
 
+#if WINDOWS
     private static IEnumerable<BackgroundFrame> Gif(Stream stream, byte[] bytes)
     {
         // 局部帧可能比画布小，必须读逻辑屏幕大小。WIC 只按需取像素，不缓存解码后的所有帧。
@@ -68,6 +81,7 @@ internal static class BackgroundFrames
         foreach (var frame in Compose(width, height, decoder.Frames.Count, Decode))
             yield return frame;
     }
+#endif
 
     private static IEnumerable<BackgroundFrame> Compose(int width, int height, int count, Func<int, ImagePatch> decode)
     {
@@ -86,8 +100,10 @@ internal static class BackgroundFrames
                 int w = image.PixelWidth, h = image.PixelHeight;
                 if (w <= 0 || h <= 0 || frame.X < 0 || frame.Y < 0 || frame.X > width - w || frame.Y > height - h)
                     throw new InvalidDataException("动图帧超出画布范围。");
+#if WINDOWS
                 if (image.Format != PixelFormats.Pbgra32)
                     image = new FormatConvertedBitmap(image, PixelFormats.Pbgra32, null, 0);
+#endif
                 if (frame.Disposal == FrameDisposal.Previous)
                     canvas.CopyTo(previous ??= new byte[canvas.Length], 0);
 

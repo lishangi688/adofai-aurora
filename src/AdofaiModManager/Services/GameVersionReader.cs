@@ -23,8 +23,7 @@ public static class GameVersionReader
     {
         try
         {
-            var dataFolder = Path.GetFileNameWithoutExtension(SteamGameLocator.GameExeName) + "_Data";
-            var file = Path.Combine(gamePath, dataFolder, "globalgamemanagers");
+            var file = Path.Combine(SteamGameLocator.DataPath(gamePath), "globalgamemanagers");
             var info = new FileInfo(file);
             if (!info.Exists)
             {
@@ -34,7 +33,7 @@ public static class GameVersionReader
             lock (CacheLock)
             {
                 if (_cache is { } hit &&
-                    string.Equals(hit.File, file, StringComparison.OrdinalIgnoreCase) &&
+                    string.Equals(hit.File, file, SteamGameLocator.PathComparison) &&
                     hit.WriteTime == info.LastWriteTimeUtc &&
                     hit.Length == info.Length)
                 {

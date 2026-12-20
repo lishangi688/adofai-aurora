@@ -1,0 +1,20 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <OutputType>Exe</OutputType>
+    <IsPackable>false</IsPackable>
+    <IsTestProject>true</IsTestProject>
+    <RootNamespace>AdofaiModManager.Tests</RootNamespace>
+  </PropertyGroup>
+  <ItemGroup>
+    <Content Include="../Aurora.Tests/xunit.runner.json" Link="xunit.runner.json" CopyToOutputDirectory="PreserveNewest" />
+    <Compile Include="../Aurora.Tests/BackgroundFrameTests.cs" />
+    <Compile Include="../Aurora.Tests/TestGame.cs;../Aurora.Tests/InterruptedInstallTests.cs;../Aurora.Tests/ModInstallTests.cs;../Aurora.Tests/ConcurrencyTests.cs;../Aurora.Tests/FavoriteInstallTests.cs;../Aurora.Tests/SourceDownloadTests.cs;../Aurora.Tests/InstanceTests.cs;../Aurora.Tests/OnlineDateTests.cs" />
+    <ProjectReference Include="../../src/Aurora.Linux/Aurora.Linux.csproj" />
+    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="18.11.0" />
+    <PackageReference Include="xunit.runner.visualstudio" Version="4.0.1" PrivateAssets="all" />
+    <PackageReference Include="xunit.v3" Version="4.0.2" />
+  </ItemGroup>
+</Project>

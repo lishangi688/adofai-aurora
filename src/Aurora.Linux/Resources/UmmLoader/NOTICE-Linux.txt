@@ -1,0 +1,14 @@
+UnityDoorstop for Linux x86-64
+
+Aurora ships the unmodified x64/libdoorstop.so from NeighTools' UnityDoorstop
+4.5.0 Linux release, renamed to libdoorstop_x64.so. The launcher copies it as
+an independent, replaceable shared library for ADOFAI. No parts of the library
+are statically linked into Aurora.
+
+License: GNU LGPL v2.1, see LICENSE-UnityDoorstop-LGPL-2.1.txt
+Release: https://github.com/NeighTools/UnityDoorstop/releases/tag/v4.5.0
+Archive: doorstop_linux_release_4.5.0.zip
+Archive SHA-256: 732dd123f0b7e1165329633b9b998fa91c14046dd37af6f63a318937ebad47d4
+Binary SHA-256: 07ec6ee28c7d200c000ba9db6dfecec466a6ed449194a37decb719bf5321aee0
+Corresponding source: UnityDoorstop-v4.5.0-source.tar.gz in this directory
+Source revision: https://github.com/NeighTools/UnityDoorstop/tree/33dab9a6733862eb81869ff08431d9478b28784b

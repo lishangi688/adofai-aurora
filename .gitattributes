@@ -7,3 +7,6 @@
 *.ico binary
 *.png binary
 *.zip binary
+*.so binary
+*.tar.gz binary
+*.sh text eol=lf

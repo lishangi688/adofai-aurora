@@ -12,10 +12,7 @@ internal static class GameLaunch
     {
         try
         {
-            var candidates = AppServices.GameLocator.FindCandidates().Where(p =>
-                File.Exists(Path.Combine(p, "..", "..", $"appmanifest_{SteamGameLocator.AppId}.acf"))).ToList();
-            return candidates.Count == 1 && string.Equals(Path.TrimEndingDirectorySeparator(Path.GetFullPath(path)),
-                Path.GetFullPath(candidates[0]), StringComparison.OrdinalIgnoreCase);
+            return AppServices.GameLocator.IsSteamInstall(path);
         }
         catch { return false; }
     }
@@ -38,7 +35,10 @@ internal static class GameLaunch
             {
                 if (SteamGameLocator.IsGameRunning()) return false;
                 if (!File.Exists(loader.ExecutablePath)) throw new FileNotFoundException("找不到游戏主程序");
-                if (steam && !IsSteamInstall(loader.GamePath)) throw new IOException("未确认此目录为 Steam 安装位置，请使用直接启动。");
+                if (steam && !IsSteamInstall(loader.GamePath))
+                    throw new IOException(SteamGameLocator.IsProton(loader.GamePath)
+                        ? "使用 Proton 需要在 Steam 游戏库中定位 Windows 版游戏。"
+                        : "未确认此目录为 Steam 安装位置，请使用直接启动。");
                 if (steam) loader.LaunchGame(); else loader.LaunchGameDirectly();
                 return true;
             });

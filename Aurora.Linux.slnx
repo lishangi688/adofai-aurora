@@ -1,0 +1,8 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/Aurora.Linux/Aurora.Linux.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/Aurora.Linux.Tests/Aurora.Linux.Tests.csproj" />
+  </Folder>
+</Solution>

@@ -15,10 +15,7 @@ public sealed class FavoritesStore
 
     public FavoritesStore()
     {
-        var dir = Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
-            "AdofaiModManager");
-        _path = Path.Combine(dir, "favorites.json");
+        _path = Path.Combine(AppPaths.DataDirectory, "favorites.json");
         Load();
     }
 

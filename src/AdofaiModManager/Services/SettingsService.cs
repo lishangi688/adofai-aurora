@@ -22,9 +22,7 @@ public sealed class SettingsService
 
     public SettingsService()
     {
-        ConfigDirectory = Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
-            "AdofaiModManager");
+        ConfigDirectory = AppPaths.DataDirectory;
         ConfigFilePath = Path.Combine(ConfigDirectory, "settings.json");
     }
 
@@ -64,9 +62,10 @@ public sealed class SettingsService
         {
             AppPaths.WriteAllTextAtomic(ConfigFilePath, JsonSerializer.Serialize(Settings, JsonWriteOptions));
         }
-        catch
+        catch (Exception ex) when (!OperatingSystem.IsLinux())
         {
-            // 配置保存失败不应导致程序崩溃
+            // WPF 沿用原本的非阻塞逻辑。Linux 窗口有统一的错误提示，交给调用方说明保存失败。
+            AppPaths.AppendDebugLog($"[settings] 保存失败：{ex.Message}");
         }
     }
 }

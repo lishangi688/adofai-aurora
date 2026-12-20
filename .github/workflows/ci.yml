@@ -1,4 +1,4 @@
-# 构建 + 测试（Windows：程序是 WPF，测试也会用到 Windows 路径与文件锁行为）
+# 保留 WPF 与 Windows 安装器回归测试，单独在 Ubuntu 上构建、测试和运行 Linux 包。
 name: CI
 
 on:
@@ -10,6 +10,32 @@ permissions:
   contents: read
 
 jobs:
+  linux:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      - name: 构建 Linux 桌面程序
+        run: dotnet build Aurora.Linux.slnx -c Release
+      - name: Linux 单元与集成测试
+        run: dotnet test --project tests/Aurora.Linux.Tests -c Release --no-build
+      - name: 打包 Linux x64 自包含版本
+        run: bash installer/build-linux.sh
+      - name: 在独立 X11 桌面中验证发布包
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y xvfb xauth x11-utils
+          xvfb-run -a bash installer/test-linux.sh dist/linux/Aurora-*-linux-x64.tar.gz
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Aurora-linux-x64
+          path: |
+            dist/linux/Aurora-*-linux-x64.tar.gz
+            dist/linux/SHA256SUMS.txt
+            dist/linux/Start-AuroraWSL.ps1
+
   build-and-test:
     runs-on: windows-latest
 

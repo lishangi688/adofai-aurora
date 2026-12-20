@@ -1,0 +1,84 @@
+<Application xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             x:Class="AdofaiModManager.Linux.AuroraApp">
+  <Application.Resources>
+    <ResourceDictionary>
+      <ResourceDictionary.ThemeDictionaries>
+        <ResourceDictionary x:Key="Light">
+          <SolidColorBrush x:Key="CanvasBrush">#F3F6FA</SolidColorBrush>
+          <SolidColorBrush x:Key="PanelBrush">#FFFFFF</SolidColorBrush>
+          <SolidColorBrush x:Key="LineBrush">#DEE5EE</SolidColorBrush>
+          <SolidColorBrush x:Key="MutedBrush">#526279</SolidColorBrush>
+          <SolidColorBrush x:Key="SelectedBrush">#D9F4ED</SolidColorBrush>
+          <SolidColorBrush x:Key="SignalBrush">#006354</SolidColorBrush>
+        </ResourceDictionary>
+        <ResourceDictionary x:Key="Dark">
+          <SolidColorBrush x:Key="CanvasBrush">#111826</SolidColorBrush>
+          <SolidColorBrush x:Key="PanelBrush">#1B2435</SolidColorBrush>
+          <SolidColorBrush x:Key="LineBrush">#303D52</SolidColorBrush>
+          <SolidColorBrush x:Key="MutedBrush">#B1C1D8</SolidColorBrush>
+          <SolidColorBrush x:Key="SelectedBrush">#214641</SolidColorBrush>
+          <SolidColorBrush x:Key="SignalBrush">#9CF1D7</SolidColorBrush>
+        </ResourceDictionary>
+      </ResourceDictionary.ThemeDictionaries>
+    </ResourceDictionary>
+  </Application.Resources>
+  <Application.Styles>
+    <FluentTheme />
+    <Style Selector="Window">
+      <Setter Property="Background" Value="{DynamicResource CanvasBrush}" />
+      <Setter Property="FontSize" Value="15" />
+    </Style>
+    <Style Selector="Button">
+      <Setter Property="CornerRadius" Value="8"/>
+      <Setter Property="Padding" Value="14,8"/>
+      <Setter Property="HorizontalContentAlignment" Value="Center"/>
+      <Setter Property="VerticalContentAlignment" Value="Center"/>
+    </Style>
+    <Style Selector="Button.metric">
+      <Setter Property="Background" Value="{DynamicResource PanelBrush}"/>
+      <Setter Property="BorderBrush" Value="{DynamicResource LineBrush}"/>
+      <Setter Property="CornerRadius" Value="13"/>
+    </Style>
+    <Style Selector="Button.primary">
+      <Setter Property="Background" Value="#A5EEDB"/>
+      <Setter Property="Foreground" Value="#07382E"/>
+      <Setter Property="FontWeight" Value="SemiBold"/>
+    </Style>
+    <Style Selector="Button.primary:pointerover /template/ ContentPresenter">
+      <Setter Property="Background" Value="#79E1C8"/>
+      <Setter Property="Foreground" Value="#062923"/>
+    </Style>
+    <Style Selector="Button.nav">
+      <Setter Property="HorizontalAlignment" Value="Stretch"/>
+      <Setter Property="HorizontalContentAlignment" Value="Left"/>
+      <Setter Property="Background" Value="Transparent"/>
+      <Setter Property="BorderThickness" Value="0"/>
+      <Setter Property="Height" Value="44"/>
+    </Style>
+    <Style Selector="Button.nav.current">
+      <Setter Property="Background" Value="{DynamicResource SelectedBrush}"/>
+      <Setter Property="Foreground" Value="{DynamicResource SignalBrush}"/>
+      <Setter Property="FontWeight" Value="SemiBold"/>
+    </Style>
+    <Style Selector="TextBlock.muted">
+      <Setter Property="Foreground" Value="{DynamicResource MutedBrush}"/>
+      <Setter Property="FontSize" Value="13"/>
+    </Style>
+    <Style Selector="TextBlock.signal">
+      <Setter Property="Foreground" Value="{DynamicResource SignalBrush}"/>
+      <Setter Property="FontWeight" Value="SemiBold"/>
+    </Style>
+    <Style Selector="Border.card">
+      <Setter Property="Background" Value="{DynamicResource PanelBrush}"/>
+      <Setter Property="BorderBrush" Value="{DynamicResource LineBrush}"/>
+      <Setter Property="BorderThickness" Value="1"/>
+      <Setter Property="CornerRadius" Value="13"/>
+      <Setter Property="Padding" Value="18,15"/>
+    </Style>
+    <Style Selector="TextBox, ComboBox">
+      <Setter Property="CornerRadius" Value="7"/>
+      <Setter Property="MinHeight" Value="36"/>
+    </Style>
+  </Application.Styles>
+</Application>

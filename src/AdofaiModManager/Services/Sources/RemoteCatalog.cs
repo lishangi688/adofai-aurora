@@ -249,10 +249,17 @@ public sealed class RemoteInstaller(IRemoteSource source, ModService modService)
             return new InstallResult(false, "这个 mod 需要 MelonLoader 加载器，Aurora 目前只支持 UMM，无法自动安装。可到该 mod 的发布页（简介里有链接）手动下载。");
         }
 
+        var platform = Platform(modService.GamePath);
+        if (OperatingSystem.IsLinux() && version.Platforms.Count > 0 &&
+            !version.Platforms.Contains(platform, StringComparer.OrdinalIgnoreCase))
+        {
+            return new InstallResult(false, $"所选版本没有提供 {platform} 文件。");
+        }
+
         RemoteDownload? download;
         try
         {
-            download = await source.ResolveDownloadAsync(mod.Slug, version, "windows", ct);
+            download = await source.ResolveDownloadAsync(mod.Slug, version, platform, ct);
         }
         catch (Exception ex)
         {
@@ -266,12 +273,17 @@ public sealed class RemoteInstaller(IRemoteSource source, ModService modService)
 
         // 只请求一次原站下载端点，跟随重定向后、读取响应体前校验，避免额外探测计数。
         var cacheName = $"{source.Id}-{mod.Slug}-{version.VersionId}";
+        if (OperatingSystem.IsLinux()) cacheName += "-" + platform;
         var result = await modService.InstallFromUrlAsync(download.Url, progress, ct, cacheName, expectedId,
             validateResponse: response => Validate(response, download.FileName, source.DisplayName));
         if (result.Success && result.ModId is { } id && !string.IsNullOrWhiteSpace(mod.Slug))
             AppServices.InstallMap.Set($"{source.Id}:{mod.Slug}", id);
         return result;
     }
+
+    // 同一个 Linux 用户可以同时管理原生游戏和 Proton 实例，下载平台跟游戏走。
+    internal static string Platform(string gamePath) =>
+        OperatingSystem.IsLinux() && !SteamGameLocator.IsProton(gamePath) ? "linux" : "windows";
 
     internal static string? Validate(System.Net.Http.HttpResponseMessage response, string fallback, string sourceName)
     {

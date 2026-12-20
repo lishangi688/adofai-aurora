@@ -44,9 +44,7 @@ public sealed class KernelService
     public KernelService(LoaderService loader, string? kernelsRoot = null)
     {
         _loader = loader;
-        KernelsRoot = kernelsRoot ?? Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
-            "AdofaiModManager", "kernels");
+        KernelsRoot = kernelsRoot ?? Path.Combine(AppPaths.DataDirectory, "kernels");
     }
 
     public KernelInfo? GetBundled() => ReadKernel(BundledPath, "bundled");
@@ -130,7 +128,7 @@ public sealed class KernelService
 
         if (result.Success)
         {
-            return new InstallResult(true, $"内核 {kernel.Version} 已部署。");
+            return new InstallResult(true, $"内核 {kernel.Version} 已部署。{_loader.SteamHint}");
         }
 
         return result;
@@ -155,7 +153,7 @@ public sealed class KernelService
             .First();
 
         var result = Deploy(chosen);
-        return result.Success ? new InstallResult(true, $"已回滚到内核 {chosen.Version}。") : result;
+        return result.Success ? new InstallResult(true, $"已回滚到内核 {chosen.Version}。{_loader.SteamHint}") : result;
     }
 
     /// <summary>部署前把当前已有内核备份到本地，便于回滚。</summary>
@@ -186,7 +184,8 @@ public sealed class KernelService
                 }
             }
 
-            if (File.Exists(_loader.WinhttpPath))
+            // 原生 Linux 的启动脚本和共享库由 Aurora 一起提供，不混入其他加载器或 Proton 留下的 winhttp。
+            if (!_loader.IsNativeLinux && File.Exists(_loader.WinhttpPath))
             {
                 // 部署时按游戏位数挑 winhttp_x64 / winhttp_x86，备份也得按位数命名，
                 // 否则 32 位游戏回滚到这份备份会报"内核缺少注入组件"
@@ -576,6 +575,12 @@ public sealed class KernelService
 
     private static string Sanitize(string version)
     {
+        // 内核版本来自资源站或 ZIP，不能让“.”、“..”把目标目录指向内核根目录或其父目录。
+        if (version.Trim() is "." or "..")
+        {
+            throw new InvalidDataException("内核版本不能是相对目录。");
+        }
+
         var invalid = Path.GetInvalidFileNameChars();
         return new string(version.Select(c => invalid.Contains(c) ? '_' : c).ToArray());
     }

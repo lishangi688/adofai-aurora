@@ -1,8 +1,14 @@
 using System.Collections.Concurrent;
 using System.IO;
 using System.Net.Http;
+#if WINDOWS
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
+#else
+using SkiaSharp;
+using ImageSource = Avalonia.Media.IImage;
+using BitmapSource = Avalonia.Media.Imaging.Bitmap;
+#endif
 
 namespace AdofaiModManager.Services;
 
@@ -78,7 +84,11 @@ public static class ImageLoader
 
     private static BitmapSource Remember(Key key, BitmapSource image, DateTime expires)
     {
+#if WINDOWS
         var cost = (long)image.PixelWidth * image.PixelHeight * Math.Max(4, (image.Format.BitsPerPixel + 7) / 8);
+#else
+        var cost = (long)image.PixelSize.Width * image.PixelSize.Height * 4;
+#endif
         lock (Memory)
         {
             if (Memory.Remove(key, out var previous)) _bytes -= previous.Cost;
@@ -191,7 +201,8 @@ public static class ImageLoader
     {
         try
         {
-            using var stream = new MemoryStream(bytes);
+            using var stream = new MemoryStream(bytes, writable: false);
+#if WINDOWS
             var frame = BitmapDecoder.Create(stream, BitmapCreateOptions.DelayCreation | BitmapCreateOptions.IgnoreColorProfile,
                 BitmapCacheOption.None).Frames[0];
             var width = frame.PixelWidth;
@@ -211,6 +222,20 @@ public static class ImageLoader
             var pixels = new WriteableBitmap(bitmap);
             pixels.Freeze();
             return pixels;
+#else
+            // 先读文件头，避免让不可信的网络图标直接分配超大画布。Skia 接管输入流，
+            // Avalonia 用另一条只读流解码，两条流共享同一份压缩数据。
+            using var header = new MemoryStream(bytes, writable: false);
+            using var codec = SKCodec.Create(header);
+            if (codec == null || edge <= 0) return null;
+            var width = codec.Info.Width;
+            var height = codec.Info.Height;
+            if (width <= 0 || height <= 0 || (long)width * height > 64_000_000) return null;
+            if (Math.Max(width, height) <= edge) return new BitmapSource(stream);
+            return width >= height
+                ? BitmapSource.DecodeToWidth(stream, edge)
+                : BitmapSource.DecodeToHeight(stream, edge);
+#endif
         }
         catch
         {

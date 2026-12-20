@@ -1,6 +1,6 @@
 # Aurora
 
-《冰与火之舞》（A Dance of Fire and Ice）的 Windows 启动器和 Mod 管理器。
+《冰与火之舞》（A Dance of Fire and Ice）的 Windows 和 Linux 启动器与 Mod 管理器。
 
 Aurora 将多个来源的 Mod 集中到同一个界面，方便浏览、搜索、安装和检查更新，同时提供本地 Mod 管理和 UnityModManager 加载器维护功能。界面以中文为主，默认连接 ADOFAI Tools，也支持 modrift、TUF、modlist 和兼容接口的自定义站点。
 
@@ -39,14 +39,14 @@ Aurora 将多个来源的 Mod 集中到同一个界面，方便浏览、搜索�
 
 - 收藏不同来源的 Mod，并使用对应来源安装
 - 启动时检查已安装 Mod 的更新
-- 检查 Aurora 自身更新，并在软件内完成升级
-- 首次启动向导
+- 检查 Aurora 自身更新。Windows 支持应用内升级，Linux 支持下载并校验新版压缩包
+- 首次启动引导
 - 浅色、深色和跟随系统主题
 - 启动页可使用本地静态图片或动图作为背景
 
 ## 系统要求
 
-- Windows 10 / 11（x64）
+- Windows 10 / 11（x64），或 Linux x86-64 图形桌面（已在 Ubuntu 24.04 的 WSLg 环境验证）
 - Steam 版《冰与火之舞》
 
 发布包已包含 .NET 运行时，无需另行安装。
@@ -59,6 +59,7 @@ Aurora 将多个来源的 Mod 集中到同一个界面，方便浏览、搜索�
 | --- | --- |
 | 安装包 | 可选择安装范围和目录，并创建快捷方式 |
 | 绿色版 ZIP | 解压后运行 `Aurora.exe`，不写入注册表 |
+| Linux x64 压缩包 | 将 `Aurora-<版本号>-linux-x64.tar.gz` 解压至可执行的 Linux 文件系统，运行 `./Aurora/Aurora` |
 
 配置、日志和缓存保存在用户目录中，不写入程序安装目录，安装到 `Program Files` 也可以正常使用。
 
@@ -66,7 +67,28 @@ Aurora 将多个来源的 Mod 集中到同一个界面，方便浏览、搜索�
 
 ## 第一次使用
 
-首次启动向导依次设置游戏目录、UMM 加载器和 Mod 来源。默认启用 ADOFAI Tools，可在“设置 → Mod 来源”中启用其他站点。完成后在“在线 Mod”页面选择来源，即可查找和安装 Mod。
+首次启动时设置游戏目录、UMM 加载器和 Mod 来源。默认启用 ADOFAI Tools，可在“设置 → Mod 来源”中选择其他站点。完成后在“在线 Mod”页面选择来源，即可查找和安装 Mod。
+
+### Linux
+
+在存放发布包的目录中运行以下命令。升级时请先切换到空目录，将新版本解压到独立目录中。程序会沿用当前用户的配置与收藏。
+
+```bash
+sha256sum -c SHA256SUMS.txt --ignore-missing
+tar -xzf Aurora-0.2.1-linux-x64.tar.gz
+./Aurora/Aurora
+```
+
+在 Windows 上可将 `Start-AuroraWSL.ps1`、一个 Linux 发布包和 `SHA256SUMS.txt` 放在同一目录，从 PowerShell 执行 `.\Start-AuroraWSL.ps1`。默认使用 WSL2 Ubuntu-24.04 和 WSLg，无需将 Windows 盘挂载到 Ubuntu。此脚本只负责临时解压和启动 Linux 程序。
+
+在「版本管理」中添加原生版或 Steam 使用 Proton 的 Windows 版游戏目录。在「UMM 环境」中安装内核。原生版通过 Aurora 直接启动时会自动加载 UMM。使用 Steam 启动时，在游戏「属性 → 通用 → 启动选项」填入对应内容，卸载 UMM 后移除这段设置。
+
+| 游戏版本 | 游戏目录中的主程序 | 通过 Steam 加载 UMM 的启动选项 |
+| --- | --- | --- |
+| Linux 原生版 | `ADanceOfFireAndIce` | `sh ./aurora-umm.sh %command%` |
+| Windows 版（Proton） | `A Dance of Fire and Ice.exe` | `WINEDLLOVERRIDES="winhttp=n,b" %command%` |
+
+Proton 实例需要由 Linux Steam 管理。WSLg 可用于运行 Aurora 界面，无法代替 Linux Steam 或 Proton。只支持使用 Mono 的游戏版本，含 Windows 原生组件的 Mod 可能无法在 Linux 原生版使用。详见 [Linux 构建、路径与兼容性说明](docs/linux.md)。
 
 ## 启动页背景
 
@@ -78,7 +100,7 @@ Aurora 将多个来源的 Mod 集中到同一个界面，方便浏览、搜索�
 
 ## 管理多份游戏
 
-在“版本管理 → 添加实例”中选择已有的游戏目录，目录中需包含 `A Dance of Fire and Ice.exe`。Aurora 不下载或复制游戏。登记多个目录后，可以在启动页切换当前实例。
+在“版本管理 → 添加实例”中选择包含对应平台主程序的已有游戏目录。Aurora 不下载或复制游戏。登记多个目录后，可以在启动页切换当前实例。
 
 - 每个实例单独记忆启动方式和手动填写的游戏版本。启动页仅在确认目录为 Steam 安装位置时提供 Steam 启动。Steam 始终运行其游戏库中安装的版本；要运行自定义目录中的游戏，请选择“直接启动”。
 - Mod 和 UMM 操作针对当前目录。收藏列表共享，安装状态按当前目录重新识别。游戏本身在目录外保存的存档和设置仍可能共用。
@@ -113,15 +135,24 @@ Aurora 内置了一个 Aurora 专用的公共 API key，默认站点开箱即用
 
 ## 诊断与反馈
 
-在「设置 → 诊断与反馈」中查看日志开关或打开日志文件夹。默认开启诊断日志，当前日志位于 `%LocalAppData%\AdofaiModManager\logs\debug.log`。
+在「设置 → 诊断与反馈」中查看日志开关或打开日志文件夹。默认开启诊断日志，Windows 日志位于 `%LocalAppData%\AdofaiModManager\logs\debug.log`，Linux 默认使用 `~/.local/state/AdofaiModManager/logs/debug.log`。
 
-选择「导出诊断包」会在桌面生成 ZIP。包内可能包含游戏和 UMM 日志，分享前请检查是否有个人信息。
+选择「导出诊断包」会在桌面（Windows）或指定目录（Linux）生成 ZIP。包内可能包含游戏和 UMM 日志，分享前请检查是否有个人信息。
 
 ## 开发
 
 需要 .NET 10 SDK。
 
-调试运行：
+开发 Linux 版时使用独立的 Avalonia 解决方案：
+
+```bash
+dotnet build Aurora.Linux.slnx -c Release
+dotnet test --project tests/Aurora.Linux.Tests -c Release --no-build
+dotnet run --project src/Aurora.Linux
+bash installer/build-linux.sh
+```
+
+Windows 调试运行：
 
 ```powershell
 dotnet run --project src/AdofaiModManager

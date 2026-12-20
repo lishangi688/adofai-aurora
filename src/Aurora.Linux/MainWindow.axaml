@@ -1,0 +1,39 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        x:Class="AdofaiModManager.Linux.MainWindow"
+        Title="Aurora  ·  冰与火之舞" Icon="/Assets/app-128.png" Width="1120" Height="750"
+        MinWidth="840" MinHeight="540" WindowStartupLocation="CenterScreen">
+  <Grid ColumnDefinitions="194,*" RowDefinitions="*,Auto">
+    <Border Grid.RowSpan="2" Background="{DynamicResource PanelBrush}" Padding="14,28,14,18"
+            BorderBrush="{DynamicResource LineBrush}" BorderThickness="0,0,1,0">
+      <Grid RowDefinitions="Auto,*,Auto">
+        <StackPanel Orientation="Horizontal" Spacing="11" Margin="9,0,0,30">
+          <Image Source="/Assets/app-128.png" Width="42" Height="42" />
+          <StackPanel VerticalAlignment="Center">
+            <TextBlock Text="Aurora" FontSize="23" FontWeight="Bold"/>
+            <TextBlock x:Name="Version" Classes="muted" FontSize="12"/>
+          </StackPanel>
+        </StackPanel>
+        <StackPanel x:Name="Navigation" Spacing="5" Grid.Row="1" />
+        <StackPanel Grid.Row="2" Spacing="5">
+          <TextBlock Text="当前实例" Classes="muted" Margin="10,0"/>
+          <TextBlock x:Name="ActiveName" Margin="10,0,10,12" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
+          <StackPanel x:Name="Preferences"/>
+        </StackPanel>
+      </Grid>
+    </Border>
+    <Grid Grid.Column="1" RowDefinitions="Auto,*" x:Name="Page">
+      <Grid ColumnDefinitions="*,Auto" Margin="30,24,30,18">
+        <TextBlock x:Name="Heading" FontWeight="SemiBold" FontSize="26" VerticalAlignment="Center"/>
+        <StackPanel x:Name="Actions" Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center"/>
+      </Grid>
+      <ScrollViewer Grid.Row="1" x:Name="Viewport" HorizontalScrollBarVisibility="Disabled">
+        <StackPanel x:Name="Body" Margin="30,0,30,26" Spacing="13" MaxWidth="1320"/>
+      </ScrollViewer>
+    </Grid>
+    <Grid Grid.Row="1" Grid.Column="1" ColumnDefinitions="*,Auto" Margin="30,8,30,14">
+      <TextBlock x:Name="Status" TextWrapping="Wrap" MaxLines="3" Classes="muted" VerticalAlignment="Center" />
+      <Button x:Name="Cancel" Grid.Column="1" Content="取消" IsVisible="False"/>
+    </Grid>
+  </Grid>
+</Window>

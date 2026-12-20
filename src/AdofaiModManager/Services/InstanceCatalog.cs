@@ -21,35 +21,20 @@ internal sealed class InstanceCatalog(AppSettings settings)
     }
 
     internal static bool Valid(string path) => Path.IsPathFullyQualified(path) &&
-        File.Exists(Path.Combine(path, SteamGameLocator.GameExeName));
-
-    private static string Identity(string path)
-    {
-        // 也处理上级目录为联接的情况，不修改用户保存的路径。
-        try
-        {
-            var full = Path.GetFullPath(path);
-            var current = Path.GetPathRoot(full)!;
-            foreach (var segment in full[current.Length..].Split('\\', StringSplitOptions.RemoveEmptyEntries))
-            {
-                current = Path.Combine(current, segment);
-                current = Directory.ResolveLinkTarget(current, true)?.FullName ?? current;
-            }
-            return current;
-        }
-        catch { return SteamGameLocator.NormalizePath(path); }
-    }
+        File.Exists(SteamGameLocator.ExecutablePath(path));
 
     internal GameInstance? Find(string path)
     {
-        var key = Identity(path);
-        return Items.FirstOrDefault(i => string.Equals(Identity(i.Path), key, StringComparison.OrdinalIgnoreCase));
+        var key = SteamGameLocator.DirectoryIdentity(path);
+        return Items.FirstOrDefault(i => SteamGameLocator.PathComparer.Equals(SteamGameLocator.DirectoryIdentity(i.Path), key));
     }
 
     internal GameInstance Register(string path, GameInstance? relocate = null)
     {
         path = SteamGameLocator.NormalizePath(path);
-        if (!Valid(path)) throw new InvalidOperationException("请选中包含 A Dance of Fire and Ice.exe 的游戏目录。");
+        if (!Valid(path)) throw new InvalidOperationException(OperatingSystem.IsLinux()
+            ? "请选择包含 ADanceOfFireAndIce（原生）或 A Dance of Fire and Ice.exe（Proton）的游戏目录。"
+            : "请选中包含 A Dance of Fire and Ice.exe 的游戏目录。");
         if (Find(path) is { } duplicate && duplicate != relocate)
             throw new InvalidOperationException($"该目录已登记为「{duplicate.Name}」。");
         var item = relocate ?? new GameInstance { Name = Path.GetFileName(path) };

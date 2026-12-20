@@ -1,11 +1,11 @@
 namespace AdofaiModManager.Models;
 
 /// <summary>
-/// 用户配置，保存在 %AppData%\AdofaiModManager\settings.json
+/// 用户配置，保存在 AppPaths.DataDirectory 下的 settings.json。
 /// </summary>
 public sealed class AppSettings
 {
-    /// <summary>游戏安装目录（含 A Dance of Fire and Ice.exe）</summary>
+    /// <summary>游戏安装目录（含 Windows 或原生 Linux 主程序）。</summary>
     public string? GamePath { get; set; }
     public List<GameInstance> GameInstances { get; set; } = [];
     public string? ActiveInstanceId { get; set; }

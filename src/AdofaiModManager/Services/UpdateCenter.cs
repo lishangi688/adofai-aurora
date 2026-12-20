@@ -16,7 +16,7 @@ public sealed class UpdateCenter
 {
     private static readonly TimeSpan SiteMapTtl = TimeSpan.FromMinutes(10);
 
-    private readonly Dictionary<string, UpdateCheckResult> _results = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, UpdateCheckResult> _results = new(SteamGameLocator.PathComparer);
 
     /// <summary>更新检查现在会并发写 _results，读写都要拿这把锁。</summary>
     private readonly object _resultsLock = new();
@@ -34,7 +34,7 @@ public sealed class UpdateCenter
         {
             lock (_resultsLock)
             {
-                return new Dictionary<string, UpdateCheckResult>(_results, StringComparer.OrdinalIgnoreCase);
+                return new Dictionary<string, UpdateCheckResult>(_results, SteamGameLocator.PathComparer);
             }
         }
     }

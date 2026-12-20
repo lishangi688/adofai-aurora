@@ -50,18 +50,40 @@ public static class AppPaths
     /// </summary>
     public static bool DiagnosticLogEnabled { get; set; } = true;
 
-    /// <summary>漫游数据目录（配置、收藏、更新源、内核缓存）</summary>
-    public static string DataDirectory { get; } = Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), FolderName);
+    /// <summary>配置、收藏、更新源和内核文件。Linux 首次启动时配置目录可能还不存在。</summary>
+    public static string DataDirectory { get; } = OperatingSystem.IsLinux()
+        ? XdgDirectory(Environment.GetEnvironmentVariable("XDG_CONFIG_HOME"), ".config")
+        : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), FolderName);
 
     /// <summary>本机数据目录（日志）</summary>
-    public static string LocalDirectory { get; } = Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), FolderName);
+    public static string LocalDirectory { get; } = OperatingSystem.IsLinux()
+        ? XdgDirectory(Environment.GetEnvironmentVariable("XDG_STATE_HOME"), ".local/state")
+        : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), FolderName);
 
     public static string LogDirectory { get; } = Path.Combine(LocalDirectory, "logs");
 
     /// <summary>缓存根目录（图标 / 接口响应 / 已下载的 mod 包）</summary>
-    public static string CacheDirectory { get; } = Path.Combine(LocalDirectory, "cache");
+    public static string CacheDirectory { get; } = OperatingSystem.IsLinux()
+        ? XdgDirectory(Environment.GetEnvironmentVariable("XDG_CACHE_HOME"), ".cache")
+        : Path.Combine(LocalDirectory, "cache");
+
+    // XDG 环境变量只有绝对路径才有效。不能因目录尚未创建就把配置写到当前工作目录。
+    internal static string XdgDirectory(string? root, string defaultFolder)
+    {
+        if (string.IsNullOrEmpty(root) || !Path.IsPathFullyQualified(root))
+        {
+            var home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile,
+                Environment.SpecialFolderOption.DoNotVerify);
+            if (!Path.IsPathFullyQualified(home))
+            {
+                throw new InvalidOperationException("找不到用户主目录，请检查 HOME 环境变量。");
+            }
+
+            root = Path.Combine(home, defaultFolder);
+        }
+
+        return Path.Combine(root, FolderName);
+    }
 
     public static string IconCacheDirectory { get; } = Path.Combine(CacheDirectory, "icons");
 
@@ -189,8 +211,26 @@ public static class AppPaths
 
         // 临时文件名带 GUID：两个写者并发时不会互相踩
         var temp = $"{path}.{Guid.NewGuid():N}.tmp";
-        File.WriteAllText(temp, contents);
-        File.Move(temp, path, true);
+        var options = new FileStreamOptions { Mode = FileMode.CreateNew, Access = FileAccess.Write };
+        if (OperatingSystem.IsLinux())
+        {
+            // 设置里可能有用户自己的 API key，临时文件从创建起就只允许当前用户读写。
+            options.UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite;
+        }
+
+        try
+        {
+            using (var writer = new StreamWriter(temp, options))
+            {
+                writer.Write(contents);
+            }
+
+            File.Move(temp, path, true);
+        }
+        finally
+        {
+            File.Delete(temp);
+        }
     }
 
     /// <summary>

@@ -1,6 +1,8 @@
 using System.IO;
 using System.Text;
+#if WINDOWS
 using System.Windows.Media.Imaging;
+#endif
 using static System.Buffers.Binary.BinaryPrimitives;
 
 namespace AdofaiModManager.Views;
@@ -186,10 +188,15 @@ internal sealed class ApngFrames
         // 播放期间文件只读，第二轮起复用合并 IDAT 后的校验值。
         WriteUInt32BigEndian(idat[^4..], frame.IdatCrc ??= Crc32(idat[4..^4]));
 
+#if WINDOWS
         using var png = new MemoryStream(bytes, 0, length, writable: false);
         var decoder = new PngBitmapDecoder(png, BitmapCreateOptions.IgnoreColorProfile, BitmapCacheOption.OnLoad);
         var image = decoder.Frames[0];
         image.Freeze();
+#else
+        // 合成器在下一次 Decode 前就会复制像素，可直接借用压缩缓冲区。
+        var image = new PngPatch(bytes, length, frame.Width, frame.Height);
+#endif
         return new ImagePatch(image, frame.X, frame.Y, frame.Delay, frame.Blend, frame.Disposal);
     }
 

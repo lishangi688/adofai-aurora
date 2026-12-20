@@ -1,0 +1,44 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AssemblyName>Aurora</AssemblyName>
+    <RootNamespace>AdofaiModManager.Linux</RootNamespace>
+    <Version>0.2.1</Version>
+    <Shared>../AdofaiModManager</Shared>
+    <AvaloniaUseCompiledBindingsByDefault>true</AvaloniaUseCompiledBindingsByDefault>
+  </PropertyGroup>
+
+  <!-- 共用模型和业务服务，Windows 专用的窗口、滚动、更新安装程序等留在 WPF 工程。 -->
+  <ItemGroup>
+    <Compile Include="$(Shared)/Models/*.cs" Exclude="$(Shared)/Models/PathToExplorer.cs" />
+    <Compile Include="$(Shared)/Views/ApngFrames.cs;$(Shared)/Views/BackgroundFrames.cs;$(Shared)/Views/FrameTiming.cs" />
+    <Compile Include="$(Shared)/Services/**/*.cs"
+             Exclude="$(Shared)/Services/AppSelfUpdater.cs;$(Shared)/Services/InlineProgress.cs;$(Shared)/Services/NavigationViewPageProvider.cs;$(Shared)/Services/PageScrollFix.cs;$(Shared)/Services/SingleInstance.cs;$(Shared)/Services/SmoothScroll.cs;$(Shared)/Services/ThemeService.cs" />
+    <Content Include="$(Shared)/Resources/UmmLoader/**/*" Link="Resources/UmmLoader/%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="Resources/UmmLoader/**/*" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="Resources/Licenses/*.txt" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="../../LICENSE" Link="LICENSE" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="../../docs/linux.md" Link="README-linux.md" CopyToOutputDirectory="PreserveNewest" />
+    <AvaloniaResource Include="$(Shared)/Assets/app-128.png;$(Shared)/Assets/aurora.jpg" Link="Assets/%(Filename)%(Extension)" />
+    <InternalsVisibleTo Include="Aurora.Linux.Tests" />
+  </ItemGroup>
+  <ItemGroup>
+    <PackageReference Include="Avalonia.Desktop" Version="11.3.24" />
+    <PackageReference Include="Avalonia.Themes.Fluent" Version="11.3.24" />
+    <PackageReference Include="Markdig" Version="1.4.1" />
+  </ItemGroup>
+  <!-- 从实际解析的运行时和原生库包中取许可，避免把开发机路径或运行时补丁版本写死。 -->
+  <Target Name="CopyLinuxNotices" AfterTargets="Publish" Condition="'$(RuntimeIdentifier)' == 'linux-x64'">
+    <ItemGroup>
+      <RuntimeLicense Include="%(ResolvedRuntimePack.PackageDirectory)/LICENSE.TXT;%(ResolvedRuntimePack.PackageDirectory)/THIRD-PARTY-NOTICES.TXT"
+                      Condition="'%(ResolvedRuntimePack.FrameworkName)' == 'Microsoft.NETCore.App'" />
+      <GraphicsPackage Include="@(NativeCopyLocalItems)" Condition="'%(NativeCopyLocalItems.Filename)' == 'libSkiaSharp' or '%(NativeCopyLocalItems.Filename)' == 'libHarfBuzzSharp'" />
+    </ItemGroup>
+    <Copy SourceFiles="@(RuntimeLicense)" DestinationFolder="$(PublishDir)Resources/Licenses/dotnet" />
+    <Copy SourceFiles="%(GraphicsPackage.RelativeDir)../../../LICENSE.txt;%(GraphicsPackage.RelativeDir)../../../THIRD-PARTY-NOTICES.txt"
+          DestinationFolder="$(PublishDir)Resources/Licenses/%(GraphicsPackage.NuGetPackageId)" />
+  </Target>
+</Project>

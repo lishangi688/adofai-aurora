@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.IO;
 using System.Reflection;
 using System.Text;
+using System.Xml.Linq;
 
 namespace AdofaiModManager.Services;
 
@@ -14,9 +15,13 @@ public sealed class LoaderStatus
 
     public bool LoaderDllExists { get; init; }
 
+    public bool DependenciesExist { get; init; } = true;
+
     public string? LoaderVersion { get; init; }
 
     public bool WinhttpExists { get; init; }
+
+    public bool NativeLibraryExists { get; init; }
 
     public bool DoorstopConfigExists { get; init; }
 
@@ -25,11 +30,13 @@ public sealed class LoaderStatus
     public string[] LegacyBackups { get; init; } = [];
 
     /// <summary>DoorstopProxy 方式是否已完整安装。</summary>
-    public bool IsInstalled => GameExists && LoaderDllExists && WinhttpExists && DoorstopConfigExists;
+    public bool IsInstalled => GameExists && LoaderDllExists && DependenciesExist &&
+                               (WinhttpExists || NativeLibraryExists) && DoorstopConfigExists;
 
-    /// <summary>有部分文件但不算完整安装。</summary>
+    /// <summary>Linux 卸载时保留用户的 Params.xml，只有空目录或设置文件不算安装残留。</summary>
     public bool IsPartial =>
-        GameExists && !IsInstalled && (LoaderDllExists || WinhttpExists || DoorstopConfigExists || LoaderFolderExists);
+        GameExists && !IsInstalled && (LoaderDllExists || WinhttpExists || NativeLibraryExists || DoorstopConfigExists ||
+                                       (LoaderFolderExists && !OperatingSystem.IsLinux()));
 }
 
 /// <summary>
@@ -37,11 +44,15 @@ public sealed class LoaderStatus
 /// </summary>
 public sealed class LoaderService
 {
+    private const string NativeScript = "aurora-umm.sh";
+    private const string NativeLibrary = "libdoorstop.so";
+    private static readonly string BundledPath = Path.Combine(AppContext.BaseDirectory, "Resources", "UmmLoader");
+
+    private static readonly string[] ManagedDependencies = ["0Harmony.dll", "dnlib.dll"];
     private static readonly string[] LoaderFiles =
     [
         "UnityModManager.dll",
-        "0Harmony.dll",
-        "dnlib.dll",
+        .. ManagedDependencies,
         "UnityModManager.xml",
     ];
 
@@ -57,17 +68,32 @@ public sealed class LoaderService
 
     public string WinhttpPath { get; }
 
+    public bool IsNativeLinux { get; }
+
+    public string NativeLibraryPath => Path.Combine(LoaderPath, NativeLibrary);
+
     public string DoorstopConfigPath { get; }
+
+    /// <summary>Steam 已经运行时不会继承 Aurora 的环境变量，需要在游戏属性里单独设置。</summary>
+    public string SteamLaunchOptions => IsNativeLinux
+        ? $"sh ./{NativeScript} %command%"
+        : OperatingSystem.IsLinux() ? "WINEDLLOVERRIDES=\"winhttp=n,b\" %command%" : "";
+
+    internal string SteamHint => OperatingSystem.IsLinux()
+        ? $"\n使用 Steam 时，请在游戏属性中设置启动选项：\n{SteamLaunchOptions}"
+        : "";
 
     public LoaderService(string gamePath)
     {
         GamePath = gamePath;
-        ExecutablePath = Path.Combine(gamePath, SteamGameLocator.GameExeName);
-        DataFolderName = Path.GetFileNameWithoutExtension(SteamGameLocator.GameExeName) + "_Data";
-        ManagedPath = Path.Combine(gamePath, DataFolderName, "Managed");
+        ExecutablePath = SteamGameLocator.ExecutablePath(gamePath);
+        IsNativeLinux = OperatingSystem.IsLinux() && !SteamGameLocator.IsProton(gamePath);
+        var dataPath = SteamGameLocator.DataPath(gamePath);
+        DataFolderName = Path.GetFileName(dataPath);
+        ManagedPath = Path.Combine(dataPath, "Managed");
         LoaderPath = Path.Combine(ManagedPath, "UnityModManager");
         WinhttpPath = Path.Combine(gamePath, "winhttp.dll");
-        DoorstopConfigPath = Path.Combine(gamePath, "doorstop_config.ini");
+        DoorstopConfigPath = Path.Combine(gamePath, IsNativeLinux ? NativeScript : "doorstop_config.ini");
     }
 
     public LoaderStatus Detect()
@@ -92,9 +118,13 @@ public sealed class LoaderService
             GameExists = File.Exists(ExecutablePath),
             LoaderFolderExists = Directory.Exists(LoaderPath),
             LoaderDllExists = File.Exists(loaderDll),
+            DependenciesExist = !OperatingSystem.IsLinux() ||
+                (File.Exists(Path.Combine(LoaderPath, "Config.xml")) &&
+                 ManagedDependencies.All(name => File.Exists(Path.Combine(LoaderPath, name)))),
             LoaderVersion = ReadLoaderVersion(loaderDll),
-            WinhttpExists = File.Exists(WinhttpPath),
-            DoorstopConfigExists = File.Exists(DoorstopConfigPath),
+            WinhttpExists = !IsNativeLinux && File.Exists(WinhttpPath),
+            NativeLibraryExists = IsNativeLinux && File.Exists(NativeLibraryPath),
+            DoorstopConfigExists = IsNativeLinux ? HasNativeScript() : File.Exists(DoorstopConfigPath),
             Is64BitGame = Is64BitExecutable(ExecutablePath),
             LegacyBackups = legacy,
         };
@@ -126,17 +156,46 @@ public sealed class LoaderService
             return new InstallResult(false, "内核缺少 UnityModManager.dll，不是有效的内核包。");
         }
 
-        var is64 = Is64BitExecutable(ExecutablePath);
-        var winhttpSource = Path.Combine(kernelDirectory, is64 ? "winhttp_x64.dll" : "winhttp_x86.dll");
-        if (!File.Exists(winhttpSource))
+        // 资源站和旧版备份常只打包 Windows 代理。原生游戏使用和启动脚本同一版的 Linux 共享库。
+        var proxyName = IsNativeLinux
+            ? "libdoorstop_x64.so"
+            : Is64BitExecutable(ExecutablePath) ? "winhttp_x64.dll" : "winhttp_x86.dll";
+        var proxySource = Path.Combine(kernelDirectory, proxyName);
+        if (IsNativeLinux || (OperatingSystem.IsLinux() && !File.Exists(proxySource)))
         {
-            return new InstallResult(false, $"内核缺少注入组件：{Path.GetFileName(winhttpSource)}");
+            // 同一份内核缓存可在原生和 Proton 实例间共用。原生快照没有 winhttp，回滚到它时使用内置代理。
+            proxySource = Path.Combine(BundledPath, proxyName);
+        }
+
+        if (!File.Exists(proxySource))
+        {
+            return new InstallResult(false, $"内核缺少注入组件：{Path.GetFileName(proxySource)}");
         }
 
         using var criticalWork = CriticalWork.Begin("安装或修复 UMM 加载器");
 
         try
         {
+            if (OperatingSystem.IsLinux())
+            {
+                CheckLinuxPaths();
+                var missing = ManagedDependencies.FirstOrDefault(name => !File.Exists(Path.Combine(kernelDirectory, name)));
+                if (missing is not null)
+                {
+                    return new InstallResult(false, $"内核缺少托管组件：{missing}");
+                }
+
+                if (!Directory.Exists(ManagedPath) || File.Exists(Path.Combine(GamePath, IsNativeLinux ? "libil2cpp.so" : "GameAssembly.dll")))
+                {
+                    return new InstallResult(false, "未检测到可用的 Unity Mono 游戏目录。请检查游戏文件，UMM 不支持 IL2CPP 版本。");
+                }
+            }
+
+            if (IsNativeLinux)
+            {
+                return DeployNative(kernelDirectory, proxySource);
+            }
+
             // 其它加载器（BepInEx 等）同样用 winhttp.dll + doorstop_config.ini：
             // 不是 Aurora 装的就先备份，卸载 UMM 加载器时再恢复。必须在任何写入之前判断。
             var backedUp = new List<string>();
@@ -154,37 +213,8 @@ public sealed class LoaderService
                 backedUp.Add(BackupForeignFile(DoorstopConfigPath));
             }
 
-            Directory.CreateDirectory(LoaderPath);
-
-            foreach (var name in LoaderFiles)
-            {
-                var source = Path.Combine(kernelDirectory, name);
-                if (File.Exists(source))
-                {
-                    File.Copy(source, Path.Combine(LoaderPath, name), true);
-                }
-            }
-
-            // 游戏配置：已存在则不覆盖；否则用内核包里的，再退回软件内置的
-            var configTarget = Path.Combine(LoaderPath, "Config.xml");
-            if (!File.Exists(configTarget))
-            {
-                var configSource = Path.Combine(kernelDirectory, "Config.xml");
-                if (File.Exists(configSource))
-                {
-                    File.Copy(configSource, configTarget, true);
-                }
-                else
-                {
-                    var bundledConfig = Path.Combine(AppContext.BaseDirectory, "Resources", "UmmLoader", "Config.xml");
-                    if (File.Exists(bundledConfig))
-                    {
-                        File.Copy(bundledConfig, configTarget, true);
-                    }
-                }
-            }
-
-            File.Copy(winhttpSource, WinhttpPath, true);
+            CopyLoaderFiles(kernelDirectory);
+            File.Copy(proxySource, WinhttpPath, true);
 
             // 记下这次部署的 winhttp 哈希：资源站 / 本地导入的内核和内置的不是同一个文件，
             // 卸载时靠它认出"这是 Aurora 装的"
@@ -195,7 +225,7 @@ public sealed class LoaderService
             var ini = $"[General]\r\nenabled = true\r\ntarget_assembly = {target}\r\n";
             File.WriteAllText(DoorstopConfigPath, ini, new UTF8Encoding(false));
 
-            var message = "UMM 加载器部署完成。现在可以启动游戏了。";
+            var message = "UMM 加载器部署完成。" + (OperatingSystem.IsLinux() ? SteamHint : "现在可以启动游戏了。");
             if (backedUp.Count > 0)
             {
                 message += $"\n检测到其它加载器（例如 BepInEx）的文件，已备份为：{string.Join("、", backedUp)}。"
@@ -208,6 +238,126 @@ public sealed class LoaderService
         {
             return new InstallResult(false, $"部署失败：{ex.Message}");
         }
+    }
+
+    // Steam 库本身可以是符号链接。进入游戏目录后不能再跟随链接写入或递归删除其他目录。
+    private void CheckLinuxPaths()
+    {
+        string[] paths =
+        [
+            Path.Combine(GamePath, DataFolderName), ManagedPath, LoaderPath, DoorstopConfigPath,
+            IsNativeLinux ? NativeLibraryPath : WinhttpPath,
+            .. LoaderFiles.Select(name => Path.Combine(LoaderPath, name)),
+            Path.Combine(LoaderPath, "Config.xml"), DeployMarkerPath,
+        ];
+        foreach (var path in paths)
+        {
+            if (new FileInfo(path).LinkTarget is not null)
+            {
+                throw new IOException($"加载器路径是符号链接，请先检查：{path}");
+            }
+        }
+    }
+
+    private void CopyLoaderFiles(string kernelDirectory)
+    {
+        // Linux 内核缓存可跨实例共用。首次写入时修正文件名，已有配置保持原样。
+        var target = Path.Combine(LoaderPath, "Config.xml");
+        var config = Path.Combine(kernelDirectory, "Config.xml");
+        if (!File.Exists(config)) config = Path.Combine(BundledPath, "Config.xml");
+        var linuxConfig = OperatingSystem.IsLinux() && !File.Exists(target) ? LinuxConfig(config) : null;
+
+        Directory.CreateDirectory(LoaderPath);
+        foreach (var name in LoaderFiles)
+        {
+            var source = Path.Combine(kernelDirectory, name);
+            if (File.Exists(source))
+            {
+                File.Copy(source, Path.Combine(LoaderPath, name), true);
+            }
+        }
+
+        if (linuxConfig is not null)
+        {
+            File.WriteAllBytes(target, linuxConfig);
+        }
+        else if (!File.Exists(target) && File.Exists(config))
+        {
+            File.Copy(config, target);
+        }
+    }
+
+    private byte[] LinuxConfig(string config)
+    {
+        var doc = XDocument.Load(config);
+        // 官方安装器有时包含面向多款游戏的配置列表，不能把这种列表直接写进游戏。
+        if (doc.Root?.Name != "Config" || (string?)doc.Root.Attribute("Name") != SteamGameLocator.GameFolderName)
+        {
+            doc = XDocument.Load(Path.Combine(BundledPath, "Config.xml"));
+        }
+
+        doc.Root!.SetElementValue("GameExe", Path.GetFileName(ExecutablePath));
+        using var stream = new MemoryStream();
+        doc.Save(stream);
+        return stream.ToArray();
+    }
+
+    // Linux 上只移除部署的组件和未经修改的默认配置。保留 Params.xml、日志及用户自备文件。
+    private void RemoveLinuxLoaderFiles()
+    {
+        if (!Directory.Exists(LoaderPath)) return;
+        var config = Path.Combine(LoaderPath, "Config.xml");
+        if (File.Exists(config))
+        {
+            var defaults = LinuxConfig(Path.Combine(BundledPath, "Config.xml"));
+            if (new FileInfo(config).Length == defaults.Length && File.ReadAllBytes(config).AsSpan().SequenceEqual(defaults))
+            {
+                File.Delete(config);
+            }
+        }
+
+        foreach (var name in LoaderFiles)
+        {
+            File.Delete(Path.Combine(LoaderPath, name));
+        }
+        File.Delete(IsNativeLinux ? NativeLibraryPath : DeployMarkerPath);
+        if (!Directory.EnumerateFileSystemEntries(LoaderPath).Any())
+        {
+            Directory.Delete(LoaderPath);
+        }
+    }
+
+    // Windows 开发机可能把脚本检出为 CRLF。部署前统一成 LF，并在直接启动时只用已知的脚本。
+    private static string NativeScriptText => File.ReadAllText(Path.Combine(BundledPath, NativeScript)).ReplaceLineEndings("\n");
+
+    private bool HasNativeScript()
+    {
+        try
+        {
+            var file = new FileInfo(DoorstopConfigPath);
+            return file.Exists && file.LinkTarget is null && file.Length < 64 * 1024 &&
+                   File.ReadAllText(DoorstopConfigPath) == NativeScriptText;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            AppPaths.AppendDebugLog($"[loader] 无法读取启动脚本：{ex.Message}");
+            return false;
+        }
+    }
+
+    private InstallResult DeployNative(string kernelDirectory, string proxySource)
+    {
+        if (Directory.Exists(DoorstopConfigPath) || (File.Exists(DoorstopConfigPath) && !HasNativeScript()))
+        {
+            return new InstallResult(false, $"{NativeScript} 已被修改或不属于 Aurora，请先备份并移开该文件。");
+        }
+
+        var script = NativeScriptText;
+        // 其他加载器也使用游戏根目录的 libdoorstop.so / run.sh。Aurora 的库放入 UMM 自己的目录。
+        CopyLoaderFiles(kernelDirectory);
+        File.Copy(proxySource, NativeLibraryPath, true);
+        AppPaths.WriteAllTextAtomic(DoorstopConfigPath, script);
+        return new InstallResult(true, $"UMM 加载器部署完成。直接启动时自动加载。{SteamHint}");
     }
 
     /// <summary>部署时记录 winhttp 哈希的文件（放在 UnityModManager 目录里，卸载时一起删掉）。</summary>
@@ -244,6 +394,26 @@ public sealed class LoaderService
 
         try
         {
+            if (OperatingSystem.IsLinux()) CheckLinuxPaths();
+            if (IsNativeLinux)
+            {
+                // 不碰根目录中 BepInEx 或其他 UMM 安装程序的代理和配置。
+                var hasScript = HasNativeScript();
+                if (File.Exists(DoorstopConfigPath) && !hasScript)
+                {
+                    return new InstallResult(false, $"{NativeScript} 已修改，未卸载。请先备份并移开该文件。");
+                }
+
+                if (!hasScript && !File.Exists(NativeLibraryPath))
+                {
+                    return new InstallResult(false, "未检测到 Aurora 为原生 Linux 版部署的加载器。");
+                }
+
+                File.Delete(DoorstopConfigPath);
+                RemoveLinuxLoaderFiles();
+                return new InstallResult(true, $"已卸载 UMM。若已设置 Steam 启动选项，请移除：\n{SteamLaunchOptions}");
+            }
+
             var removed = new List<string>();
             var kept = new List<string>();
 
@@ -301,8 +471,16 @@ public sealed class LoaderService
 
             if (Directory.Exists(LoaderPath))
             {
-                Directory.Delete(LoaderPath, true);
-                removed.Add("UnityModManager 目录");
+                if (OperatingSystem.IsLinux())
+                {
+                    RemoveLinuxLoaderFiles();
+                    removed.Add("UnityModManager 组件");
+                }
+                else
+                {
+                    Directory.Delete(LoaderPath, true);
+                    removed.Add("UnityModManager 目录");
+                }
             }
 
             var message = removed.Count == 0
@@ -319,6 +497,11 @@ public sealed class LoaderService
             {
                 message += $"\n⚠ 检测到 {status.LegacyBackups.Length} 个旧版（.original_）备份文件，"
                     + "这是 UMM 早期「Assembly 方式」留下的，需要谨慎处理，暂未自动还原。";
+            }
+
+            if (OperatingSystem.IsLinux())
+            {
+                message += $"\n若已设置 Steam 启动选项，请移除：\n{SteamLaunchOptions}";
             }
 
             return new InstallResult(true, message);
@@ -358,11 +541,9 @@ public sealed class LoaderService
                 return true;
             }
 
-            var bundled = Path.Combine(AppContext.BaseDirectory, "Resources", "UmmLoader");
-
             foreach (var name in new[] { "winhttp_x64.dll", "winhttp_x86.dll" })
             {
-                var candidate = Path.Combine(bundled, name);
+                var candidate = Path.Combine(BundledPath, name);
                 if (File.Exists(candidate) && FilesEqual(candidate, WinhttpPath))
                 {
                     return true;
@@ -393,26 +574,50 @@ public sealed class LoaderService
                 UseShellExecute = true,
             });
         }
-        catch
+        catch when (!OperatingSystem.IsLinux())
         {
             LaunchGameDirectly();
         }
     }
 
     /// <summary>
-    /// 直接运行游戏 exe（不经过 Steam）。
-    ///
-    /// 优点：启动更快、不必等 Steam 界面，且加载器注入照样生效
-    ///（Doorstop 是靠 winhttp.dll 代理在进程启动时注入的，与是不是 Steam 启动无关）。
-    /// 注意：不走 Steam 时，成就 / 云存档 / 时长统计可能不同步，建议 Steam 已在运行时使用。
+    /// 直接运行游戏。Proton 必须由 Steam 建立兼容层和游戏专属环境。
     /// </summary>
     public void LaunchGameDirectly()
     {
-        Process.Start(new ProcessStartInfo(ExecutablePath)
+        Process.Start(DirectStartInfo());
+    }
+
+    internal ProcessStartInfo DirectStartInfo()
+    {
+        if (OperatingSystem.IsLinux())
         {
-            UseShellExecute = true,
+            if (!IsNativeLinux)
+            {
+                throw new InvalidOperationException("这是 Windows 版游戏，请通过 Steam 使用 Proton 启动。");
+            }
+
+            const UnixFileMode execute = UnixFileMode.UserExecute | UnixFileMode.GroupExecute | UnixFileMode.OtherExecute;
+            if ((File.GetUnixFileMode(ExecutablePath) & execute) == 0)
+            {
+                throw new IOException($"游戏主程序没有执行权限：{ExecutablePath}");
+            }
+
+            if (Detect().IsInstalled)
+            {
+                return new ProcessStartInfo("/bin/sh")
+                {
+                    WorkingDirectory = GamePath,
+                    ArgumentList = { "./" + NativeScript, "./" + Path.GetFileName(ExecutablePath) },
+                };
+            }
+        }
+
+        return new ProcessStartInfo(Path.GetFullPath(ExecutablePath))
+        {
+            UseShellExecute = !OperatingSystem.IsLinux(),
             WorkingDirectory = GamePath,
-        });
+        };
     }
 
     private static string? ReadLoaderVersion(string path)

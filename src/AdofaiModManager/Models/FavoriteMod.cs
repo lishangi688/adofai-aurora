@@ -1,6 +1,10 @@
 using System.ComponentModel;
 using System.Text.Json.Serialization;
+#if WINDOWS
 using System.Windows.Media;
+#else
+using ImageSource = Avalonia.Media.IImage;
+#endif
 
 namespace AdofaiModManager.Models;
 

@@ -20,6 +20,10 @@ public sealed class AdofaiToolsSource(
 {
     public string Id => id;
 
+    internal AdofaiToolsClient Client => client;
+    public string? SiteUrl => Uri.TryCreate(client.ApiRoot, UriKind.Absolute, out var uri)
+        ? uri.GetLeftPart(UriPartial.Authority) : null;
+
     /// <summary>
     /// 缓存用的来源标识：自定义站点的 Id 固定是 "custom"，换了站点地址也不变，
     /// 所以要带上接口地址，否则换站后会先显示上一个站点的缓存。
@@ -97,7 +101,7 @@ public sealed class AdofaiToolsSource(
                     .Select(g => g.Version)
                     .FirstOrDefault(x => !string.IsNullOrWhiteSpace(x)),
                 IsBeta: v.VersionType?.Contains("beta", StringComparison.OrdinalIgnoreCase) ?? false,
-                Platforms: ["windows"],
+                Platforms: [],
                 DirectUrl: null))   // ADOFAITools 要申请签名直链，现场解析
             .ToList();
 
@@ -166,5 +170,6 @@ public sealed class AdofaiToolsSource(
         Likes: item.FavoriteCount,
         HomepageUrl: null,
         UpdatedAt: item.UpdatedAt,
-        Loader: ModLoader.Umm);
+        Loader: ModLoader.Umm,
+        ResourceType: item.ResourceType ?? "MOD");
 }
