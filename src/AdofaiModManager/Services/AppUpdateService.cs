@@ -74,9 +74,8 @@ public static class AppUpdateService
 
     private static readonly HttpClient Http = CreateHttpClient();
 
-    /// <summary>当前版本，例如 "0.1"。</summary>
-    public static string CurrentVersion =>
-        FormatVersion(Assembly.GetExecutingAssembly().GetName().Version);
+    /// <summary>保留补丁位（0.2.0），兼容历史四段版本号。</summary>
+    public static string CurrentVersion => FormatVersion(Assembly.GetExecutingAssembly().GetName().Version);
 
     /// <summary>发布页（GitHub Releases）。</summary>
     public static string ReleasesPageUrl =>
@@ -516,7 +515,7 @@ public static class AppUpdateService
                ?? files[0];
     }
 
-    private static string FormatVersion(Version? version)
+    internal static string FormatVersion(Version? version)
     {
         if (version is null)
         {
@@ -526,9 +525,9 @@ public static class AppUpdateService
         var text = $"{version.Major}.{version.Minor}";
 
         // 有第四段时第三段必须保留：1.0.0.5 原来会被格式化成 "1.0.5"
-        if (version.Build > 0 || version.Revision > 0)
+        if (version.Build >= 0)
         {
-            text += $".{Math.Max(0, version.Build)}";
+            text += $".{version.Build}";
         }
 
         if (version.Revision > 0)
@@ -542,7 +541,7 @@ public static class AppUpdateService
     private static HttpClient CreateHttpClient()
     {
         var client = new HttpClient { Timeout = TimeSpan.FromSeconds(15) };
-        client.DefaultRequestHeaders.UserAgent.ParseAdd("Aurora/0.1");
+        client.DefaultRequestHeaders.UserAgent.ParseAdd($"Aurora/{CurrentVersion}");
         return client;
     }
 }

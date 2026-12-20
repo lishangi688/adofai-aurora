@@ -8,6 +8,14 @@ namespace AdofaiModManager.Tests;
 
 public class AppUpdateTests
 {
+    [Theory]
+    [InlineData("0.2.0.0", "0.2.0")]
+    [InlineData("0.1.13.6", "0.1.13.6")]
+    [InlineData("1.0.0.5", "1.0.0.5")]
+    [InlineData("0.1", "0.1")]
+    public void DisplayVersionKeepsPatchAndNonZeroRevision(string assembly, string expected) =>
+        Assert.Equal(expected, AppUpdateService.FormatVersion(new Version(assembly)));
+
     [Fact]
     public void SiteDownloadIntentRequiresNewerVersionAndUsesItsFiles()
     {

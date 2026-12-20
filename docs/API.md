@@ -37,6 +37,8 @@
 | GET | `/api/mods/{resourceType}/{slug}/comments` | 评论 |
 | GET | `/api/announcements` | 公告 |
 | GET | `/api/online-tools` | 在线工具 |
+| GET | `/api/tools` | 工具库列表，支持 `search`、`page`、`pageSize` |
+| GET | `/api/tools/{slug}` | 工具详情，含版本及文件下载量；Aurora 的 slug 为 `adofai-mod-manager` |
 
 > 另有 `/api/creator/...` 一整套「投稿/创作中心」接口，本期不需要。
 
@@ -54,6 +56,12 @@
 ---
 
 ## 3. 数据模型（关键字段）
+
+### 读取站点下载量
+
+按上文的鉴权方式请求 `GET /api/tools/adofai-mod-manager`。工具列表的 `items[].downloadCount` 与详情的 `downloadCount` 为条目总量；详情的 `versions[].downloadCount` 和 `versions[].files[].downloadCount` 分别为版本与文件计数。按 `versionId` 和文件名定位记录。Mod 详情 `GET /api/mods/{resourceType}/{slug}` 也提供这三层字段。
+
+统计查询只需 GET，无需申请下载意图或下载文件。各层以接口返回值为准，不要跨层累加，也不要以当前可见文件之和代替历史总量。下载量无法直接推断独立用户数、实际安装成功次数或某个客户端请求的计数规则。
 
 ### 列表项 `ModListItemResponse`
 ```

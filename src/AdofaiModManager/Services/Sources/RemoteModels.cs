@@ -283,7 +283,7 @@ public static class SourceHttp
         // 又比 20 秒更容得下"慢但能通"的站点。失败时会退回上次的缓存，不会白屏。
         var client = new HttpClient(handler) { Timeout = TimeSpan.FromSeconds(30) };
         client.DefaultRequestHeaders.UserAgent.ParseAdd(
-            "Aurora/0.1.6 (+https://github.com/lishangi688/adofai-aurora)");
+            $"Aurora/{AppUpdateService.CurrentVersion} (+https://github.com/lishangi688/adofai-aurora)");
         return client;
     }
 

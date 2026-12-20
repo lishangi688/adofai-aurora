@@ -685,7 +685,7 @@ public static class AppSelfUpdater
     private static HttpClient CreateHttpClient()
     {
         var client = new HttpClient { Timeout = TimeSpan.FromMinutes(10) };
-        client.DefaultRequestHeaders.UserAgent.ParseAdd("Aurora/0.1");
+        client.DefaultRequestHeaders.UserAgent.ParseAdd($"Aurora/{AppUpdateService.CurrentVersion}");
         return client;
     }
 }
