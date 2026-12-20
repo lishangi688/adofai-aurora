@@ -143,10 +143,9 @@ public partial class SettingsPage : Page
         ResetBackground.IsEnabled = ChooseBackground.IsEnabled && (LaunchBackground.IsCustom || LaunchBackground.InvalidFile);
         BackgroundHint.Text = LaunchBackground.InvalidFile ? "自定义背景无法读取，已显示默认图片。"
             : LaunchBackground.PlaybackFailed ? "动态文件缺失或无法播放，已显示静态预览。"
-            : LaunchBackground.Asset?.IsVideo == true ? "视频已保存到本地，将居中裁切、静音循环。"
             : LaunchBackground.Asset?.MotionPath != null ? "动图已保存。点击「播放预览」查看动画，启动页会自动循环播放。"
             : LaunchBackground.IsCustom ? "已保存本地副本，可移动原图。图片将居中裁切。"
-            : "默认 · 极光与双星　支持静态图片、GIF、APNG、WebP 和 MP4（推荐 H.264）。建议使用 2:1 横图。";
+            : "默认 · 极光与双星　支持 PNG、JPEG、BMP、GIF、APNG 和 WebP。建议使用 2:1 横图。";
     }
 
     private void StopPreview()
@@ -188,7 +187,7 @@ public partial class SettingsPage : Page
         var dialog = new OpenFileDialog
         {
             Title = "选择启动页背景",
-            Filter = $"图片或视频|{images};*.mp4|图片|{images}|MP4 视频（推荐 H.264）|*.mp4"
+            Filter = $"图片|{images}"
         };
         if (dialog.ShowDialog(Window.GetWindow(this)) == true) await ChangeBackgroundAsync(dialog.FileName);
     }

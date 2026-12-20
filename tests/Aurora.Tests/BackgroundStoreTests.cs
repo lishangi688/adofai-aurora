@@ -28,7 +28,7 @@ public class BackgroundStoreTests : IDisposable
         var loaded = store.Load()!;
         Assert.Equal(saved.MotionPath, loaded.MotionPath);
         Assert.True(loaded.Poster.IsFrozen);
-        Assert.False(loaded.IsVideo);
+        Assert.Equal(".img", Path.GetExtension(loaded.MotionPath));
         await BackgroundStore.DeleteMotionAsync(saved.MotionPath);
         Assert.False(File.Exists(saved.MotionPath));
         Assert.Equal(3, store.Load()!.Poster.PixelWidth);
@@ -99,20 +99,38 @@ public class BackgroundStoreTests : IDisposable
     [InlineData("launch-background-../other.mp4")]
     public void PosterMetadataCannotSelectUnrelatedFiles(string name)
     {
+        WritePoster(name);
+        Assert.Throws<InvalidDataException>(() => new BackgroundStore(_directory).Load());
+    }
+
+    [Fact]
+    public void LegacyVideoPosterRemainsStatic()
+    {
+        var name = $"launch-background-{Guid.NewGuid():N}.mp4";
+        WritePoster(name);
+        var store = new BackgroundStore(_directory);
+        var asset = store.Load()!;
+        Assert.Null(asset.MotionPath);
+        Assert.Equal(1, asset.Poster.PixelWidth);
+    }
+
+    private void WritePoster(string name)
+    {
         var metadata = new BitmapMetadata("png");
         metadata.SetQuery("/tEXt/{str=AuroraMotion}", name);
         var encoder = new PngBitmapEncoder();
         var poster = BitmapSource.Create(1, 1, 96, 96, PixelFormats.Bgr24, null, new byte[3], 3);
         encoder.Frames.Add(BitmapFrame.Create(poster, null, metadata, null));
         using (var output = File.Create(Path.Combine(_directory, "launch-background.png"))) encoder.Save(output);
-        Assert.Throws<InvalidDataException>(() => new BackgroundStore(_directory).Load());
     }
 
-    [Fact]
-    public async Task OversizedVideoIsRejectedBeforeCopyOrPlayback()
+    [Theory]
+    [InlineData("clip.mp4")]
+    [InlineData("clip.MP4")]
+    public async Task VideoIsRejectedBeforeCopyOrPlayback(string name)
     {
-        var path = Path.Combine(_directory, "large.mp4");
-        using (var stream = File.Create(path)) stream.SetLength(256 * 1024 * 1024 + 1);
+        var path = Path.Combine(_directory, name);
+        File.WriteAllBytes(path, "\0\0\0\u0018ftypisom"u8.ToArray());
         await Assert.ThrowsAsync<InvalidDataException>(() => new BackgroundStore(_directory).ImportAsync(path));
         Assert.Equal(path, Assert.Single(Directory.EnumerateFiles(_directory)));
     }

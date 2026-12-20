@@ -17,7 +17,6 @@ internal sealed class BackgroundPlayback
     private readonly Border _target;
     private Window? _window;
     private CancellationTokenSource? _session;
-    private VideoBackground? _video;
     private bool _enabled;
 
     internal BackgroundPlayback(Border target)
@@ -67,7 +66,7 @@ internal sealed class BackgroundPlayback
             Stop();
             return;
         }
-        if (_session == null && _video == null) _ = StartAsync(asset.MotionPath, asset.IsVideo);
+        if (_session == null) _ = StartAsync(asset.MotionPath);
     }
 
     private void Stop()
@@ -75,38 +74,23 @@ internal sealed class BackgroundPlayback
         _session?.Cancel();
         _session = null;
         _target.Background = LaunchBackground.Current;
-        _video?.Dispose();
-        _video = null;
     }
 
-    private async Task StartAsync(string path, bool video)
+    private async Task StartAsync(string path)
     {
         using var session = _session = new CancellationTokenSource();
         var token = session.Token;
         try
         {
-            if (video)
+            // 切页时上一次解码可能还未退出，避免同时为多个大图分配画布。
+            await ImageDecoder.WaitAsync(token);
+            try
             {
-                await Task.Run(() =>
-                {
-                    using var stream = File.OpenRead(path);
-                    BackgroundStore.CheckVideo(stream);
-                }, token);
-                if (!token.IsCancellationRequested)
-                    _video = new VideoBackground(path, brush => _target.Background = brush, LaunchBackground.FallBack);
+                // WIC 帧对象只能在创建它的线程访问。UI 消费完才复用画布。
+                await Task.Factory.StartNew(() => PlayFrames(path, token), token,
+                    TaskCreationOptions.LongRunning, TaskScheduler.Default);
             }
-            else
-            {
-                // 切页时上一次解码可能还未退出，避免同时为多个大图分配画布。
-                await ImageDecoder.WaitAsync(token);
-                try
-                {
-                    // WIC 帧对象只能在创建它的线程访问。UI 消费完才复用画布。
-                    await Task.Factory.StartNew(() => PlayFrames(path, token), token,
-                        TaskCreationOptions.LongRunning, TaskScheduler.Default);
-                }
-                finally { ImageDecoder.Release(); }
-            }
+            finally { ImageDecoder.Release(); }
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested) { }
         catch (Exception ex)
