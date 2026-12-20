@@ -29,3 +29,10 @@ jobs:
       # 加载器冒烟测试：只在临时目录里操作，失败时退出码非 0
       - name: LoaderSmokeTest
         run: dotnet run --project tools/LoaderSmokeTest -c Release --no-build
+
+      # 真实写入安装记录和快捷方式，限一次性的 GitHub 托管 Windows 环境。
+      - name: 安装向导（当前用户 / 所有用户，安装、升级与卸载）
+        if: runner.environment == 'github-hosted'
+        timeout-minutes: 5
+        shell: pwsh
+        run: ./installer/test-installer.ps1

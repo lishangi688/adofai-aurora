@@ -1,0 +1,189 @@
+// 首页复用原生目录页。保留 /DIR、磁盘空间检查、路径校验和 Inno 的错误提示。
+const
+  UninstallKey = 'Software\Microsoft\Windows\CurrentVersion\Uninstall\{B7E4C1D2-9A3F-4E58-8C11-2F6D7A9B0C34}_is1';
+  WriteMarker = 'Local\Aurora.B7E4C1D2-9A3F-4E58-8C11-2F6D7A9B0C34.CriticalWork';
+
+var
+  PreviousVersion: String;
+  OptionsButton: TNewButton;
+  DesktopCheck, StartMenuCheck: TNewCheckBox;
+  DesktopChanged: Boolean;
+
+procedure ShowLicense(Sender: TObject);
+begin
+  MsgBox(WizardForm.LicenseMemo.Lines.Text, mbInformation, MB_OK);
+end;
+
+procedure ChangeDesktop(Sender: TObject);
+begin
+  DesktopChanged := True;
+end;
+
+procedure SetOptionsVisible(Expanded: Boolean);
+begin
+  WizardForm.DirEdit.ReadOnly := not Expanded;
+  WizardForm.DirBrowseButton.Visible := Expanded;
+  DesktopCheck.Visible := Expanded;
+  StartMenuCheck.Visible := Expanded;
+  if Expanded then
+  begin
+    OptionsButton.Caption := CustomMessage('Collapse');
+    WizardForm.DirEdit.Width := WizardForm.DirBrowseButton.Left - ScaleX(10);
+  end
+  else
+  begin
+    OptionsButton.Caption := CustomMessage('Options');
+    WizardForm.DirEdit.Width := WizardForm.SelectDirPage.ClientWidth;
+  end;
+end;
+
+procedure ToggleOptions(Sender: TObject);
+begin
+  SetOptionsVisible(WizardForm.DirEdit.ReadOnly);
+end;
+
+procedure InitializeWizard;
+var
+  Banner: TBitmapImage;
+  LicenseButton: TNewButton;
+  Scope, Tasks, InfFile: String;
+  W, H, Y, Gap, BannerHeight: Integer;
+begin
+  // HKA 跟随本次安装范围。/DIR 和 /LOADINF 可覆盖原路径；这种情况及旧目录已丢失时允许改目录。
+  if (WizardForm.PrevAppDir <> '') and DirExists(WizardForm.PrevAppDir) and
+     SameText(WizardForm.DirEdit.Text, RemoveBackslashUnlessRoot(WizardForm.PrevAppDir)) then
+    if not RegQueryStringValue(HKA, UninstallKey, 'DisplayVersion', PreviousVersion) then
+      GetVersionNumbersString(AddBackslash(WizardForm.PrevAppDir) + '{#AppExeName}', PreviousVersion);
+
+  if IsAdminInstallMode then
+    Scope := CustomMessage('ScopeAll')
+  else
+    Scope := CustomMessage('ScopeUser');
+
+  // 以原生按钮高度和磁盘提示的位置为基准，由下往上排版，留给插画的空间随 DPI 和字体变化。
+  W := WizardForm.SelectDirPage.ClientWidth;
+  H := WizardForm.DirBrowseButton.Height;
+  Gap := ScaleY(8);
+  Y := WizardForm.DiskSpaceLabel.Top - Gap - H;
+
+  OptionsButton := TNewButton.Create(WizardForm);
+  OptionsButton.Parent := WizardForm.SelectDirPage;
+  OptionsButton.SetBounds(0, Y, ScaleX(112), H);
+  OptionsButton.OnClick := @ToggleOptions;
+  OptionsButton.Visible := PreviousVersion = '';
+
+  LicenseButton := TNewButton.Create(WizardForm);
+  LicenseButton.Parent := WizardForm.SelectDirPage;
+  LicenseButton.SetBounds(W - ScaleX(112), Y, ScaleX(112), H);
+  LicenseButton.Caption := CustomMessage('License');
+  LicenseButton.OnClick := @ShowLicense;
+
+  Y := Y - Gap - H;
+  DesktopCheck := TNewCheckBox.Create(WizardForm);
+  DesktopCheck.Parent := WizardForm.SelectDirPage;
+  DesktopCheck.SetBounds(0, Y, W div 2, H);
+  DesktopCheck.Caption := CustomMessage('CreateDesktopIcon');
+  InfFile := ExpandConstant('{param:LOADINF|}');
+  Tasks := ExpandConstant('{param:TASKS|}');
+  if Tasks = '' then
+    Tasks := ExpandConstant('{param:MERGETASKS|}');
+  if InfFile <> '' then
+    Tasks := GetIniString('Setup', 'Tasks', Tasks, InfFile);
+  Tasks := Lowercase(Tasks);
+  DesktopCheck.Checked := (Pos(',desktopicon,', ',' + Tasks + ',') > 0) or
+                          (Pos(',*desktopicon,', ',' + Tasks + ',') > 0);
+  DesktopCheck.OnClick := @ChangeDesktop;
+
+  StartMenuCheck := TNewCheckBox.Create(WizardForm);
+  StartMenuCheck.Parent := WizardForm.SelectDirPage;
+  StartMenuCheck.SetBounds(W div 2, Y, W div 2, H);
+  StartMenuCheck.Caption := CustomMessage('StartMenu');
+  StartMenuCheck.Checked := not WizardForm.NoIconsCheck.Checked;
+
+  Y := Y - Gap - H;
+  WizardForm.DirEdit.Top := Y + (H - WizardForm.DirEdit.Height) div 2;
+  WizardForm.DirBrowseButton.Top := Y;
+  WizardForm.DirEdit.AutoSelect := False;
+  SetOptionsVisible(False);
+
+  Y := Y - H;
+  WizardForm.SelectDirBitmapImage.Visible := False;
+  WizardForm.SelectDirBrowseLabel.Visible := False;
+  WizardForm.SelectDirLabel.SetBounds(0, Y, W, H);
+  WizardForm.SelectDirLabel.ShowAccelChar := True;
+  WizardForm.SelectDirLabel.FocusControl := WizardForm.DirEdit;
+  WizardForm.SelectDirLabel.Caption := FmtMessage(CustomMessage('Location'), [Scope]);
+
+  ExtractTemporaryFile('aurora-banner.bmp');
+  Banner := TBitmapImage.Create(WizardForm);
+  Banner.Parent := WizardForm.SelectDirPage;
+  Banner.AutoSize := False;
+  Banner.Stretch := True;
+  BannerHeight := W * 470 div 1774;
+  if BannerHeight > Y - Gap then
+    BannerHeight := Y - Gap;
+  Banner.SetBounds(0, 0, W, BannerHeight);
+  Banner.Bitmap.LoadFromFile(ExpandConstant('{tmp}\aurora-banner.bmp'));
+end;
+
+procedure CurPageChanged(CurPageID: Integer);
+begin
+  if CurPageID <> wpSelectDir then
+    Exit;
+
+  if PreviousVersion <> '' then
+  begin
+    WizardForm.PageNameLabel.Caption := FmtMessage(CustomMessage('UpgradeTitle'), [PreviousVersion]);
+    WizardForm.PageDescriptionLabel.Caption := CustomMessage('UpgradeHint');
+    WizardForm.NextButton.Caption := CustomMessage('Upgrade');
+  end
+  else
+  begin
+    WizardForm.PageNameLabel.Caption := CustomMessage('InstallTitle');
+    WizardForm.PageDescriptionLabel.Caption := CustomMessage('InstallHint');
+    WizardForm.NextButton.Caption := CustomMessage('QuickInstall');
+  end;
+end;
+
+function ShouldSkipPage(PageID: Integer): Boolean;
+begin
+  // 首页可查看完整许可证。Inno 直到任务页才合并上次选择和命令行参数，
+  // 因此只在这里覆盖用户确实改过的选项，静默安装继续遵循 /TASKS、/MERGETASKS。
+  if (PageID = wpSelectTasks) and DesktopChanged then
+  begin
+    if DesktopCheck.Checked then
+      WizardSelectTasks('desktopicon')
+    else
+      WizardSelectTasks('!desktopicon');
+  end;
+  Result := (PageID = wpLicense) or (PageID = wpSelectTasks);
+end;
+
+function NextButtonClick(CurPageID: Integer): Boolean;
+begin
+  Result := True;
+  if CurPageID = wpSelectDir then
+    WizardForm.NoIconsCheck.Checked := not StartMenuCheck.Checked;
+
+  if not WizardSilent and ((CurPageID = wpSelectDir) or (CurPageID = wpPreparing)) then
+    if CheckForMutexes(WriteMarker) then
+    begin
+      MsgBox(CustomMessage('Writing'), mbInformation, MB_OK);
+      Result := False;
+    end;
+end;
+
+// 静默安装也必须检查。返回错误让 Inno 停在准备页，在关闭程序或复制文件之前中止。
+function PrepareToInstall(var NeedsRestart: Boolean): String;
+begin
+  Result := '';
+  if CheckForMutexes(WriteMarker) then
+    Result := CustomMessage('Writing');
+end;
+
+procedure CurInstallProgressChanged(CurProgress, MaxProgress: Integer);
+begin
+  if MaxProgress > 0 then
+    WizardForm.PageNameLabel.Caption := CustomMessage('Progress') + '    ' +
+      IntToStr(Trunc(100.0 * CurProgress / MaxProgress)) + '%';
+end;
