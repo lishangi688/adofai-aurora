@@ -111,6 +111,10 @@ public sealed class GameTests : IDisposable
         try
         {
             Assert.True(SteamGameLocator.IsGameRunning());
+            using var game = new TestGame();
+            var pending = game.AddMod(".aurora-old-test", "Demo", "1.0");
+            Assert.Empty(game.Mods().Scan());
+            Assert.True(Directory.Exists(pending));
         }
         finally
         {

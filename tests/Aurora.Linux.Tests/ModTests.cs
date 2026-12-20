@@ -8,6 +8,38 @@ namespace AdofaiModManager.Tests;
 public sealed class ModTests
 {
     [Fact]
+    public void LinkedModsRoot_ScanIsReadOnlyAndWritesAreRefused()
+    {
+        using var game = new TestGame();
+        var external = Path.Combine(game.Root, "OtherMods");
+        game.AddMod("Demo", "Demo", "1.0");
+        Directory.CreateDirectory(Path.Combine(game.ModsPath, ".aurora-new-external"));
+        Directory.Move(game.ModsPath, external);
+        Directory.CreateSymbolicLink(game.ModsPath, external);
+        var service = game.Mods();
+
+        var mod = Assert.Single(service.Scan());
+        Assert.False(service.Uninstall(mod).Success);
+        Assert.False(service.InstallFromZip(game.MakeZip("Demo", "2.0")).Success);
+        Assert.True(Directory.Exists(Path.Combine(external, ".aurora-new-external")));
+        Assert.Equal("1.0", Assert.Single(service.Scan()).Version);
+    }
+
+    [Fact]
+    public void Toggle_DoesNotWriteThroughLinkedManagedDirectory()
+    {
+        using var game = new TestGame();
+        game.AddMod("Demo", "Demo", "1.0");
+        var service = game.Mods();
+        var data = Directory.CreateDirectory(SteamGameLocator.DataPath(game.Root));
+        var external = Directory.CreateDirectory(Path.Combine(game.Root, "OtherManaged"));
+        Directory.CreateSymbolicLink(Path.Combine(data.FullName, "Managed"), external.FullName);
+
+        Assert.False(service.SetEnabled(Assert.Single(service.Scan()), false).Success);
+        Assert.Empty(external.GetFileSystemInfos());
+    }
+
+    [Fact]
     public void OpenLibrary_RemainsReadableWhileNewVersionReplacesIt()
     {
         using var game = new TestGame();

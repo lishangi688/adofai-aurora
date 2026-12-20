@@ -96,7 +96,11 @@ public sealed class ModService
         {
             try
             {
-                CleanupTempFolders();
+                // 软链接允许只读查看。只有确实有遗留目录时才需要枚举游戏进程。
+                if (new DirectoryInfo(ModsPath).LinkTarget is null)
+                {
+                    CleanupTempFolders();
+                }
             }
             finally
             {
@@ -107,7 +111,7 @@ public sealed class ModService
         // Params.xml 只读一次（原来每个 mod 都重新解析一遍整个文件）
         var enabledStates = Params.ReadAll();
 
-        foreach (var dir in Directory.GetDirectories(ModsPath))
+        foreach (var dir in Directory.EnumerateDirectories(ModsPath))
         {
             if (IsTempFolder(dir))
             {
@@ -116,13 +120,7 @@ public sealed class ModService
 
             try
             {
-                var infoPath = FindInfoFile(dir);
-                if (infoPath is null)
-                {
-                    continue;
-                }
-
-                var info = JsonSerializer.Deserialize<ModInfoJson>(File.ReadAllText(infoPath), JsonOptions);
+                var info = ReadManifest(dir);
                 if (info is null || string.IsNullOrWhiteSpace(info.Id))
                 {
                     continue;
@@ -237,7 +235,11 @@ public sealed class ModService
                 var prefix = infoPath[..^"Info.json".Length];
 
                 // ① 先完整解压到临时文件夹
+                RejectLinkedFolder(ModsPath);
                 Directory.CreateDirectory(ModsPath);
+                // 在线安装可以先于第一次可写扫描。必须在放下新完成标记前恢复旧设置，
+                // 否则下次扫描会把唯一的旧版本误认为是更新成功后遗留的备份。
+                CleanupTempFolders();
                 staging = Path.Combine(ModsPath, $"{TempFolderPrefix}new-{Guid.NewGuid():N}");
                 Directory.CreateDirectory(staging);
                 ExtractModFiles(archive, prefix, staging, infoEntry);
@@ -253,7 +255,7 @@ public sealed class ModService
             if (Directory.Exists(targetDir) &&
                 !oldFolders.Contains(targetDir, SteamGameLocator.PathComparer))
             {
-                oldFolders.Add(targetDir);
+                return new InstallResult(false, $"目录 {targetDir} 已存在，但无法确认它属于「{info.Id}」。请检查 Info.json 或移开该目录后重试。");
             }
 
             // 软链接指向的可能是用户的开发目录。既不能把它当作普通目录递归合并，也不能替换掉这个链接。
@@ -478,7 +480,10 @@ public sealed class ModService
     {
         try
         {
-            foreach (var dir in Directory.GetDirectories(ModsPath, TempFolderPrefix + "*"))
+            var folders = Directory.GetDirectories(ModsPath, TempFolderPrefix + "*");
+            if (folders.Length == 0 || SteamGameLocator.IsGameRunning()) return;
+
+            foreach (var dir in folders)
             {
                 var name = Path.GetFileName(dir);
 
@@ -501,9 +506,9 @@ public sealed class ModService
                 }
             }
         }
-        catch
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            // 忽略
+            AppPaths.AppendDebugLog($"[install] 无法清理临时目录：{ex.Message}");
         }
     }
 
@@ -512,28 +517,16 @@ public sealed class ModService
     {
         try
         {
-            var infoPath = FindInfoFile(backupDir);
-            if (infoPath is null)
-            {
-                // 连 Info.json 都没有，不可能是有效备份
-                TryDeleteDirectory(backupDir);
-                return;
-            }
-
-            ModInfoJson? info;
-            using (var stream = File.OpenRead(infoPath))
-            {
-                info = JsonSerializer.Deserialize<ModInfoJson>(stream, JsonOptions);
-            }
-
+            var info = ReadManifest(backupDir);
             var id = info?.Id;
-            if (string.IsNullOrWhiteSpace(id) || !IsSafeFolderName(id!))
+            if (string.IsNullOrWhiteSpace(id) || !IsSafeFolderName(id))
             {
-                TryDeleteDirectory(backupDir);
+                // 清单丢失仍可能留有用户配置，不能归为普通的解压暂存目录。
+                AppPaths.AppendDebugLog($"[install] 无法确认备份归属，保留目录：{backupDir}");
                 return;
             }
 
-            var target = Path.Combine(ModsPath, id!);
+            var target = Path.Combine(ModsPath, id);
             if (new DirectoryInfo(target).LinkTarget is not null)
             {
                 return; // 目标不是普通目录，保留备份供手动恢复。
@@ -547,8 +540,14 @@ public sealed class ModService
                 return;
             }
 
-            // 正式目录带完成标记 = 它是新流程一次改名就位的完整版本，备份确实没用了
-            if (File.Exists(Path.Combine(target, CompleteMarkerName)))
+            // 目录名可以被其它 Mod 复用。只有同一 Id 的完成标记才能证明备份已过期。
+            var current = ReadManifest(target);
+            if (current != null && !string.Equals(current.Id, id, StringComparison.OrdinalIgnoreCase))
+            {
+                AppPaths.AppendDebugLog($"[install] 恢复目标属于其他 Mod，保留备份：{backupDir}");
+                return;
+            }
+            if (current != null && File.Exists(Path.Combine(target, CompleteMarkerName)))
             {
                 TryDeleteDirectory(backupDir);
                 return;
@@ -582,9 +581,9 @@ public sealed class ModService
                 RecoveryNotes.Add(note);
             }
         }
-        catch
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
         {
-            // 恢复不了就留着，别删
+            AppPaths.AppendDebugLog($"[install] 无法恢复备份 {backupDir}：{ex.Message}");
         }
     }
 
@@ -729,6 +728,14 @@ public sealed class ModService
         }
     }
 
+    private static ModInfoJson? ReadManifest(string folder)
+    {
+        var path = FindInfoFile(folder);
+        if (path is null) return null;
+        // 兼容旧版 Windows 工具生成的带 UTF-16 BOM 的清单，扫描和写入前的归属判断必须一致。
+        return JsonSerializer.Deserialize<ModInfoJson>(File.ReadAllText(path), JsonOptions);
+    }
+
     /// <summary>兼容从 Windows 手动复制来的 mod，优先采用 UMM 约定大小写的清单。</summary>
     private static string? FindInfoFile(string folder)
     {
@@ -760,7 +767,7 @@ public sealed class ModService
             return result;
         }
 
-        foreach (var directory in Directory.GetDirectories(ModsPath))
+        foreach (var directory in Directory.EnumerateDirectories(ModsPath))
         {
             if (IsTempFolder(directory))
             {
@@ -769,14 +776,7 @@ public sealed class ModService
 
             try
             {
-                var infoPath = FindInfoFile(directory);
-                if (infoPath is null)
-                {
-                    continue;
-                }
-
-                using var stream = File.OpenRead(infoPath);
-                var existing = JsonSerializer.Deserialize<ModInfoJson>(stream, JsonOptions);
+                var existing = ReadManifest(directory);
                 if (existing is not null &&
                     string.Equals(existing.Id, modId, StringComparison.OrdinalIgnoreCase))
                 {
@@ -1008,6 +1008,10 @@ public sealed class ModService
         {
             if (Directory.Exists(mod.FolderPath))
             {
+                if (new DirectoryInfo(ModsPath).LinkTarget is not null)
+                {
+                    return new InstallResult(false, "Mods 目录是符号链接，请手动处理。");
+                }
                 var parent = Directory.GetParent(mod.FolderPath);
                 if (!string.Equals(parent?.FullName, Path.GetFullPath(ModsPath), SteamGameLocator.PathComparison))
                 {
@@ -1017,6 +1021,13 @@ public sealed class ModService
                 if (new DirectoryInfo(mod.FolderPath).LinkTarget is not null)
                 {
                     return new InstallResult(false, "Mod 目录是符号链接，请手动移除链接。");
+                }
+
+                // 确认框打开期间可能有其它工具重用了这个目录，不能仅依据旧列表里的路径删除。
+                if (IsTempFolder(mod.FolderPath) ||
+                    !string.Equals(ReadManifest(mod.FolderPath)?.Id, mod.Id, StringComparison.OrdinalIgnoreCase))
+                {
+                    return new InstallResult(false, "Mod 目录内容已变化，请刷新后重试。");
                 }
 
                 // 先整个改名挪开再删：文件被占用时改名就会失败，不会删出"半个 mod"
@@ -1051,6 +1062,16 @@ public sealed class ModService
 
         try
         {
+            // 启停直接写入 Params.xml，不经过加载器的部署检查。允许游戏库别名，
+            // 但不能沿游戏目录内部的链接写到另一个实例。
+            var managed = Path.GetDirectoryName(LoaderPath)!;
+            RejectLinkedFolder(Path.GetDirectoryName(managed)!);
+            RejectLinkedFolder(managed);
+            RejectLinkedFolder(LoaderPath);
+            if (new FileInfo(Params.ParamsFilePath).LinkTarget is not null)
+            {
+                return new InstallResult(false, "Params.xml 是符号链接，请先检查加载器配置。");
+            }
             var brokenBackup = Params.SetEnabled(mod.Id, enabled);
             var message = enabled ? $"已启用 {mod.DisplayName}。" : $"已禁用 {mod.DisplayName}。";
 

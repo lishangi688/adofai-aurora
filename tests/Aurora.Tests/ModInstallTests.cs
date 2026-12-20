@@ -6,6 +6,37 @@ namespace AdofaiModManager.Tests;
 /// <summary>正常安装 / 覆盖更新 / 失败回滚（F1 的新流程）。</summary>
 public sealed partial class ModInstallTests
 {
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Install_DoesNotAdoptUnrelatedTarget(bool otherMod)
+    {
+        using var game = new TestGame();
+        var target = game.AddMod("Foo", "Other", "1.0", ("keep.txt", "mine"));
+        if (!otherMod) File.Delete(Path.Combine(target, "Info.json"));
+        game.AddMod("legacy", "Foo", "1.0", ("Settings.xml", "old"));
+
+        var result = game.Mods().InstallFromZip(game.MakeZip("Foo", "2.0", ("keep.txt", "new")));
+
+        Assert.False(result.Success);
+        Assert.Equal("mine", game.Read("Foo", "keep.txt"));
+        Assert.Equal("old", game.Read("legacy", "Settings.xml"));
+        Assert.Empty(game.TempFolders());
+    }
+
+    [Fact]
+    public void Uninstall_RefusesReusedFolderFromStaleList()
+    {
+        using var game = new TestGame();
+        game.AddMod("out", "First", "1.0");
+        var first = Assert.Single(game.Mods().Scan());
+        game.AddMod("out", "Second", "1.0", ("keep.txt", "mine"));
+
+        Assert.False(game.Mods().Uninstall(first).Success);
+        Assert.Equal("mine", game.Read("out", "keep.txt"));
+        Assert.Equal("Second", Assert.Single(game.Mods().Scan()).Id);
+    }
+
     [Fact]
     public void Update_NewFilesWin_ModConfigAndSettingsKept()
     {
