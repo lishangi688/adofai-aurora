@@ -11,6 +11,7 @@
   <ItemGroup>
     <Content Include="../Aurora.Tests/xunit.runner.json" Link="xunit.runner.json" CopyToOutputDirectory="PreserveNewest" />
     <Compile Include="../Aurora.Tests/BackgroundFrameTests.cs" />
+    <Compile Include="../Aurora.Tests/KernelCacheTests.cs" />
     <Compile Include="../Aurora.Tests/TestGame.cs;../Aurora.Tests/InterruptedInstallTests.cs;../Aurora.Tests/ModInstallTests.cs;../Aurora.Tests/ConcurrencyTests.cs;../Aurora.Tests/FavoriteInstallTests.cs;../Aurora.Tests/SourceDownloadTests.cs;../Aurora.Tests/InstanceTests.cs;../Aurora.Tests/OnlineDateTests.cs" />
     <ProjectReference Include="../../src/Aurora.Linux/Aurora.Linux.csproj" />
     <PackageReference Include="Microsoft.NET.Test.Sdk" Version="18.11.0" />
