@@ -11,6 +11,11 @@ public static class CriticalWork
 {
     private static readonly object Gate = new();
 
+    // 与 installer/setup.iss 保持一致。安装器只检查对象是否存在，不等待锁；
+    // 异步操作可能在另一线程结束，因此不取得需要原线程释放的互斥体所有权。
+    internal const string InstallerMutexName = @"Local\Aurora.B7E4C1D2-9A3F-4E58-8C11-2F6D7A9B0C34.CriticalWork";
+    private static Mutex? _installerMarker;
+
     private static int _count;
 
     private static string? _description;
@@ -45,6 +50,11 @@ public static class CriticalWork
         {
             if (_count == 0)
             {
+                if (OperatingSystem.IsWindows())
+                {
+                    _installerMarker = new Mutex(false, InstallerMutexName);
+                }
+
                 _description = description;
             }
 
@@ -60,22 +70,18 @@ public static class CriticalWork
 
         public void Dispose()
         {
-            if (_disposed)
-            {
-                return;
-            }
-
-            _disposed = true;
-
             lock (Gate)
             {
-                if (_count > 0)
+                if (_disposed)
                 {
-                    _count--;
+                    return;
                 }
 
-                if (_count == 0)
+                _disposed = true;
+                if (--_count == 0)
                 {
+                    _installerMarker?.Dispose();
+                    _installerMarker = null;
                     _description = null;
                 }
             }
