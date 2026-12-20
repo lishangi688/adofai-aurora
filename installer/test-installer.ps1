@@ -30,7 +30,7 @@ Copy-Item -LiteralPath "$repo\src\AdofaiModManager\Assets" -Destination "$root\s
 Copy-Item -LiteralPath "$repo\src\AdofaiModManager\bin\Release\net10.0-windows\Aurora.exe" -Destination $payload
 
 # 仅在临时旧版安装包中还原历史卸载规则，检查升级后是否仍会误删用户文件。
-# 非静默启动时只向测试向导本身投递 BM_CLICK / WM_CLOSE，走原生按钮与取消流程。
+# 非静默启动时调用实际的切换回调，只给测试向导自身投递 WM_CLOSE。
 @'
 #include "setup.iss"
 
@@ -48,7 +48,11 @@ begin
     if ExpandConstant('{param:SmokeSwitch|}') = '1' then
     begin
       ToggleOptions(OptionsButton);
-      PostMessage(ScopeButton.Handle, $00F5, 0, 0);
+      Log('Aurora smoke switching scope');
+      SwitchScope(ScopeButton);
+      Log('Aurora smoke switch returned');
+      // 页面回调发生在窗口显示前，此时同步 Close 会被 Inno 忽略。
+      PostMessage(WizardForm.Handle, $0010, 0, 0);
       Exit;
     end;
     ControlsOK := WizardForm.DirEdit.ReadOnly and not DesktopCheck.Visible and
@@ -94,7 +98,11 @@ function Invoke-AuroraSetup([string]$file, [string]$options, [string]$stage,
     $log = Join-Path $root "$stage.log"
     $mode = if ($interactive) { '/SP-' } else { '/VERYSILENT /SUPPRESSMSGBOXES' }
     $arguments = "$mode /NORESTART /LOG=`"$log`" $options"
-    $process = Start-Process -FilePath $file -ArgumentList $arguments -Wait -PassThru -WindowStyle Hidden
+    $process = Start-Process -FilePath $file -ArgumentList $arguments -Wait:(!$interactive) -PassThru -WindowStyle Hidden
+    if ($interactive -and !$process.WaitForExit(30000)) {
+        if (Test-Path -LiteralPath $log) { Get-Content -LiteralPath $log -Tail 40 }
+        throw "$stage 向导未在 30 秒内退出。"
+    }
     if ($process.ExitCode -ne $expectedExitCode) {
         if (Test-Path -LiteralPath $log) { Get-Content -LiteralPath $log -Tail 40 }
         throw "$stage 失败，预期退出码 $expectedExitCode，实际 $($process.ExitCode)"
@@ -126,6 +134,11 @@ function Test-AuroraInstall([string]$scope, [string]$key, [string]$desktop, [boo
     # 切换范围后保留自定义目录、两种快捷方式及关闭和重启开关，新向导仍在首页取消。
     $marker = "$root\dist\installer\switched.txt"
     Invoke-AuroraSetup $initial "$options /SmokeSwitch=1 /NOCLOSEAPPLICATIONS" "$scope-switch" -expectedExitCode 2 -interactive
+    # 新范围由独立的安装进程接管，等待它读回控件状态。
+    for ($i = 0; $i -lt 100; $i++) {
+        if ((Test-Path -LiteralPath $marker) -and (Get-Content -LiteralPath $marker -Raw) -eq $target) { break }
+        Start-Sleep -Milliseconds 100
+    }
     if ((Get-Content -LiteralPath $marker -Raw) -ne $target -or (Test-Path -LiteralPath $target)) {
         throw "$scope 切换安装范围后未保留选项，或在取消前写入了目标目录。"
     }
