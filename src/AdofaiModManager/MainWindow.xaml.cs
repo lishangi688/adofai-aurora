@@ -19,6 +19,7 @@ public partial class MainWindow : FluentWindow
     public MainWindow()
     {
         InitializeComponent();
+        KeyDown += NavigationKeys.SuppressAltFocusCue;
         var work = SystemParameters.WorkArea;
         MinWidth = Math.Min(MinWidth, work.Width);
         MinHeight = Math.Min(MinHeight, work.Height);

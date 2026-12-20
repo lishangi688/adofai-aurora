@@ -5,6 +5,16 @@ namespace AdofaiModManager.Views;
 
 internal static class NavigationKeys
 {
+    // WPF 在未处理的 Alt 按下事件结束后给当前控件补画焦点框，松键也不会移除。
+    // 让子控件先处理按键，只在窗口冒泡末端处理修饰键本身。组合键中的 A、F4 等仍正常传递。
+    internal static void SuppressAltFocusCue(object sender, KeyEventArgs e)
+    {
+        if (IsAltModifier(e.Key, e.SystemKey)) e.Handled = true;
+    }
+
+    internal static bool IsAltModifier(Key key, Key systemKey) =>
+        (key == Key.System ? systemKey : key) is Key.LeftAlt or Key.RightAlt;
+
     internal static void Attach(Panel container, Orientation direction, params RadioButton[] items)
     {
         container.PreviewKeyDown += (_, e) =>

@@ -28,6 +28,7 @@ public partial class FirstRunWizard : FluentWindow
     public FirstRunWizard()
     {
         InitializeComponent();
+        KeyDown += NavigationKeys.SuppressAltFocusCue;
         AuroraMotion.Dialog(this);
 
         var settings = AppServices.Settings.Settings;

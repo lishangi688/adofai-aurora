@@ -1,5 +1,6 @@
-using System.IO;
+using System.Runtime.InteropServices;
 using System.Windows;
+using System.Windows.Interop;
 using System.Windows.Threading;
 using AdofaiModManager.Services;
 
@@ -10,6 +11,8 @@ namespace AdofaiModManager;
 /// </summary>
 public partial class App : Application
 {
+    private SingleInstance? _instance;
+
     public App()
     {
         DispatcherUnhandledException += OnDispatcherUnhandledException;
@@ -26,6 +29,26 @@ public partial class App : Application
 
     protected override void OnStartup(StartupEventArgs e)
     {
+        // 配置迁移、日志和更新检查只能由首个进程执行。
+        try
+        {
+            _instance = new SingleInstance("Aurora.B7E4C1D2-9A3F-4E58-8C11-2F6D7A9B0C34");
+        }
+        catch (UnauthorizedAccessException ex)
+        {
+            MessageBox.Show($"无法连接 Aurora 实例，请检查是否以不同的权限启动了程序。\n\n{ex.Message}",
+                "Aurora", MessageBoxButton.OK, MessageBoxImage.Warning);
+            Shutdown();
+            return;
+        }
+        if (!_instance.IsPrimary)
+        {
+            _instance.Dispose();
+            _instance = null;
+            Shutdown();
+            return;
+        }
+        _instance.Listen(() => Dispatcher.BeginInvoke(DispatcherPriority.Loaded, ActivateExistingWindow));
         base.OnStartup(e);
 
         AppServices.Initialize();
@@ -47,6 +70,7 @@ public partial class App : Application
             ShutdownMode = ShutdownMode.OnExplicitShutdown;
 
             var wizard = new Views.Dialogs.FirstRunWizard();
+            MainWindow = wizard;
             wizard.ShowDialog();
 
             wizard.CompleteInitialSetup();
@@ -62,6 +86,34 @@ public partial class App : Application
 
         ShutdownMode = ShutdownMode.OnMainWindowClose;
     }
+
+    protected override void OnExit(ExitEventArgs e)
+    {
+        _instance?.Dispose();
+        base.OnExit(e);
+    }
+
+    private void ActivateExistingWindow()
+    {
+        if (Dispatcher.HasShutdownStarted || MainWindow is not { IsVisible: true } window) return;
+        var handle = new WindowInteropHelper(window).Handle;
+        // SW_RESTORE 能恢复最小化前的最大化状态。若有模态窗口（含原生文件选择器），
+        // 应回到该窗口，不要绕过它或重新导航到首页。
+        const int SW_RESTORE = 9;
+        const int GW_ENABLEDPOPUP = 6;
+        if (window.WindowState == WindowState.Minimized) ShowWindow(handle, SW_RESTORE);
+        var popup = GetWindow(handle, GW_ENABLEDPOPUP);
+        SetForegroundWindow(popup != 0 ? popup : handle);
+    }
+
+    [DllImport("user32.dll")]
+    private static extern bool ShowWindow(nint window, int command);
+
+    [DllImport("user32.dll")]
+    private static extern nint GetWindow(nint window, int command);
+
+    [DllImport("user32.dll")]
+    private static extern bool SetForegroundWindow(nint window);
 
     /// <summary>
     /// UI 线程上的未处理异常（多数来自按钮的 async void 事件里漏接的异常）。
