@@ -79,7 +79,9 @@ public sealed class ModService
         }
     }
 
-    public IReadOnlyList<InstalledMod> Scan()
+    public IReadOnlyList<InstalledMod> Scan() => Scan(recover: true);
+
+    internal IReadOnlyList<InstalledMod> Scan(bool recover)
     {
         var result = new List<InstalledMod>();
 
@@ -91,7 +93,7 @@ public sealed class ModService
         // 清理 / 恢复临时目录要和安装互斥：安装进行中时 .aurora-new-* / .aurora-old-* 正在使用，
         // 这时清理会删掉正在合并的暂存目录，或者把刚挪开的旧版本"恢复"回去。
         // 拿不到锁就跳过这一次清理（列表照常扫描，下次再清）；用 Wait(0) 不会因为嵌套调用而死锁。
-        if (OperationGate.Wait(0))
+        if (recover && OperationGate.Wait(0))
         {
             try
             {
@@ -779,7 +781,8 @@ public sealed class ModService
         CancellationToken ct = default,
         string? cacheName = null,
         string? expectedId = null,
-        string? expectedSha256 = null)
+        string? expectedSha256 = null,
+        Func<HttpResponseMessage, string?>? validateResponse = null)
     {
         // 下载阶段也要占住：否则两个安装可以同时下载，先下完的那个装到一半时另一个也开始装
         if (!OperationGate.Wait(0))
@@ -789,7 +792,7 @@ public sealed class ModService
 
         try
         {
-            return await InstallFromUrlCoreAsync(url, progress, ct, cacheName, expectedId, expectedSha256);
+            return await InstallFromUrlCoreAsync(url, progress, ct, cacheName, expectedId, expectedSha256, validateResponse);
         }
         finally
         {
@@ -803,7 +806,8 @@ public sealed class ModService
         CancellationToken ct,
         string? cacheName,
         string? expectedId,
-        string? expectedSha256)
+        string? expectedSha256,
+        Func<HttpResponseMessage, string?>? validateResponse)
     {
         using var criticalWork = CriticalWork.Begin("下载并安装 Mod");
 
@@ -815,6 +819,7 @@ public sealed class ModService
             using (var response = await Http.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, ct))
             {
                 response.EnsureSuccessStatusCode();
+                if (validateResponse?.Invoke(response) is { } error) return new InstallResult(false, error);
                 var total = response.Content.Headers.ContentLength ?? -1L;
                 await using var source = await response.Content.ReadAsStreamAsync(ct);
                 await using var target = File.Create(temp);

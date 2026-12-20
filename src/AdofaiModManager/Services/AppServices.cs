@@ -17,6 +17,42 @@ public static class AppServices
     public static UpdateSourceStore UpdateSources { get; private set; } = null!;
 
     public static UpdateCenter Updates { get; private set; } = null!;
+    internal static InstanceCatalog Instances { get; private set; } = null!;
+    internal static event Action<UpdateCenter>? InstanceChanged;
+    internal static bool InstanceBusy => CriticalWork.IsActive || _operations > 0;
+    private static int _operations;
+    // UI 线程上的目录操作，包括尚未进入实际写入阶段的下载解析。
+    internal static IDisposable HoldInstance()
+    {
+        ++_operations;
+        return new InstanceLease();
+    }
+    private sealed class InstanceLease : IDisposable
+    {
+        public void Dispose() => --_operations;
+    }
+
+    internal static bool SelectDirectory(string text, out string error)
+    {
+        var path = SteamGameLocator.NormalizePath(text);
+        error = "";
+        if (InstanceBusy) error = "请等待当前操作完成后再切换目录。";
+        else if (!InstanceCatalog.Valid(path)) error = "未找到游戏主程序，当前实例保持不变。";
+        if (error.Length > 0) return false;
+        var previous = Instances.Active;
+        var item = Instances.Find(path) ?? Instances.Register(path);
+        Instances.Activate(item);
+        SaveInstance(item != previous);
+        return true;
+    }
+    internal static void SaveInstance(bool changed)
+    {
+        Settings.Save();
+        if (!changed) return;
+        var previous = Updates;
+        Updates = new UpdateCenter();
+        InstanceChanged?.Invoke(previous);
+    }
 
     public static FavoritesStore Favorites { get; private set; } = null!;
 
@@ -122,22 +158,19 @@ public static class AppServices
         Updates = new UpdateCenter();
         Favorites = new FavoritesStore();
 
-        // 游戏目录：只在"没设置过 / 设置的那个已经不可用"时才自动填。
-        // 以前是"自动检测打分更高就覆盖"，会把用户明确选定的目录顶掉 —— 用户可能
-        // 故意指向另一份带 mod 的游戏副本，这种选择不该被自动改。
-        var configured = Settings.Settings.GamePath;
-        var best = GameLocator.FindBest();
-
-        var configuredUsable = !string.IsNullOrWhiteSpace(configured)
-            && Directory.Exists(configured)
-            && File.Exists(Path.Combine(configured!, SteamGameLocator.GameExeName));
-
-        if (best is not null &&
-            !configuredUsable &&
-            !string.Equals(best, configured, StringComparison.OrdinalIgnoreCase))
+        var settings = Settings.Settings;
+        // 空列表和空活动 ID 表示用户主动移除了最后一项。仅旧配置和首次使用自动查找。
+        var migrate = settings.GameInstances is not { Count: > 0 } && settings.ActiveInstanceId != "";
+        if (migrate && string.IsNullOrWhiteSpace(settings.GamePath)) settings.GamePath = GameLocator.FindBest();
+        var steam = true;
+        if (migrate)
         {
-            Settings.Settings.GamePath = best;
-            Settings.Save();
+            var file = Path.Combine(AppPaths.DataDirectory, "launch-mode.txt");
+            try { steam = !File.Exists(file) || File.ReadAllText(file) != "Direct"; }
+            catch { /* 保留默认偏好 */ }
         }
+        Instances = new InstanceCatalog(settings);
+        Instances.Initialize(steam);
+        if (migrate && Instances.Active != null) Settings.Save();
     }
 }

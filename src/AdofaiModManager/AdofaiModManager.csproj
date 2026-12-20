@@ -10,13 +10,15 @@
     <Product>Aurora</Product>
     <AssemblyName>Aurora</AssemblyName>
     <RootNamespace>AdofaiModManager</RootNamespace>
-    <Version>0.1.13.6</Version>
+    <Version>0.2.0</Version>
     <ApplicationIcon>Assets\app.ico</ApplicationIcon>
   </PropertyGroup>
 
   <ItemGroup>
     <Resource Include="Assets\app.ico" />
     <Resource Include="Assets\app-128.png" />
+    <Resource Include="Assets\aurora.jpg" />
+    <InternalsVisibleTo Include="Aurora.Tests" />
   </ItemGroup>
 
   <ItemGroup>

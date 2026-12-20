@@ -5,7 +5,7 @@
       xmlns:svc="clr-namespace:AdofaiModManager.Services"
       Foreground="{DynamicResource TextFillColorPrimaryBrush}"
       Title="收藏">
-    <Grid Margin="28">
+    <Grid Margin="32,16,32,22" MaxWidth="1320">
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto" />
             <RowDefinition Height="Auto" />
@@ -14,10 +14,10 @@
 
         <DockPanel Grid.Row="0">
             <StackPanel DockPanel.Dock="Left">
-                <TextBlock FontSize="28" FontWeight="SemiBold" Text="收藏" />
+                <TextBlock Style="{StaticResource PageHeading}" Text="收藏" />
                 <TextBlock x:Name="SummaryText"
                            Margin="0,4,0,0"
-                           Opacity="0.6"
+                           Style="{StaticResource Caption}"
                            Text="正在读取…" />
             </StackPanel>
             <StackPanel DockPanel.Dock="Right"
@@ -36,17 +36,28 @@
                     IsClosable="True"
                     IsOpen="False" />
 
-        <ScrollViewer svc:SmoothScroll.IsEnabled="True" Grid.Row="2" Margin="0,12,0,0" VerticalScrollBarVisibility="Auto">
-            <Grid>
-                <ItemsControl x:Name="FavList">
-                    <ItemsControl.ItemTemplate>
+        <Grid Grid.Row="2" Margin="0,18,0,0">
+                <ListBox x:Name="FavList" Background="Transparent" BorderThickness="0" Padding="0"
+                         svc:SmoothScroll.IsEnabled="True" ScrollViewer.CanContentScroll="True"
+                         ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                         VirtualizingPanel.IsVirtualizing="True" VirtualizingPanel.VirtualizationMode="Recycling"
+                         VirtualizingPanel.CacheLength="1.5" VirtualizingPanel.CacheLengthUnit="Page"
+                         VirtualizingPanel.ScrollUnit="Pixel">
+                    <ListBox.ItemsPanel>
+                        <ItemsPanelTemplate><VirtualizingStackPanel /></ItemsPanelTemplate>
+                    </ListBox.ItemsPanel>
+                    <ListBox.ItemContainerStyle>
+                        <Style TargetType="ListBoxItem">
+                            <Setter Property="Template">
+                                <Setter.Value>
+                                    <ControlTemplate TargetType="ListBoxItem"><ContentPresenter /></ControlTemplate>
+                                </Setter.Value>
+                            </Setter>
+                        </Style>
+                    </ListBox.ItemContainerStyle>
+                    <ListBox.ItemTemplate>
                         <DataTemplate>
-                            <Border Margin="0,0,12,8"
-                                    Padding="14"
-                                    Background="{DynamicResource AmmCardBackgroundBrush}"
-                                    BorderBrush="{DynamicResource AmmCardBorderBrush}"
-                                    BorderThickness="1"
-                                    CornerRadius="8">
+                            <Border Margin="0,0,12,10" Padding="16,14" Style="{StaticResource Surface}">
                                 <Grid>
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="Auto" />
@@ -57,7 +68,7 @@
                                     <Border Grid.Column="0"
                                             Width="44"
                                             Height="44"
-                                            Background="{DynamicResource ControlFillColorDefaultBrush}"
+                                            Background="{DynamicResource SelectionBrush}"
                                             CornerRadius="10">
                                         <Grid>
                                             <TextBlock HorizontalAlignment="Center"
@@ -72,7 +83,7 @@
                                     <StackPanel Grid.Column="1"
                                                 Margin="14,0,14,0"
                                                 VerticalAlignment="Center">
-                                        <TextBlock FontSize="15"
+                                        <TextBlock FontSize="16" ToolTip="{Binding DisplayName}"
                                                    FontWeight="SemiBold"
                                                    Text="{Binding DisplayName}"
                                                    TextTrimming="CharacterEllipsis" />
@@ -83,7 +94,7 @@
                                                    TextTrimming="CharacterEllipsis" />
                                         <TextBlock Margin="0,1,0,0"
                                                    FontSize="12"
-                                                   Foreground="{DynamicResource TextFillColorTertiaryBrush}"
+                                                   Foreground="{DynamicResource MutedBrush}" ToolTip="{Binding Summary}"
                                                    Text="{Binding Summary}"
                                                    TextTrimming="CharacterEllipsis" />
                                     </StackPanel>
@@ -91,31 +102,30 @@
                                     <StackPanel Grid.Column="2"
                                                 VerticalAlignment="Center"
                                                 Orientation="Horizontal">
-                                        <ui:Button Margin="0,0,6,0"
+                                        <ui:Button Margin="0,0,6,0" MinWidth="82" AutomationProperties.AutomationId="FavoriteInstall"
                                                    Appearance="Primary"
                                                    Click="Install_Click"
-                                                   Content="安装" />
-                                        <ui:Button Margin="0,0,6,0"
+                                                   IsEnabled="{Binding CanInstall}" Content="{Binding InstallLabel}" />
+                                        <Button Style="{StaticResource Action}" Margin="0,0,6,0"
                                                    Click="Open_Click"
                                                    Content="打开页面" />
-                                        <ui:Button Click="Remove_Click" Content="移除" />
+                                        <Button Style="{StaticResource Action}" Click="Remove_Click" Content="移除" />
                                     </StackPanel>
                                 </Grid>
                             </Border>
                         </DataTemplate>
-                    </ItemsControl.ItemTemplate>
-                </ItemsControl>
+                    </ListBox.ItemTemplate>
+                </ListBox>
 
                 <TextBlock x:Name="EmptyHint"
                            Margin="0,80,0,0"
                            HorizontalAlignment="Center"
                            VerticalAlignment="Top"
                            FontSize="14"
-                           Opacity="0.55"
+                           Foreground="{DynamicResource MutedBrush}"
                            TextAlignment="Center"
                            TextWrapping="Wrap"
                            Visibility="Collapsed" />
             </Grid>
-        </ScrollViewer>
     </Grid>
 </Page>

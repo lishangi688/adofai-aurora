@@ -1,6 +1,10 @@
 using System.ComponentModel;
 using System.IO;
 using System.Windows;
+using AdofaiModManager.Views;
+using System.Windows.Threading;
+using Page = System.Windows.Controls.Page;
+using RadioButton = System.Windows.Controls.RadioButton;
 using AdofaiModManager.Services;
 using AdofaiModManager.Views.Pages;
 using Wpf.Ui.Controls;
@@ -15,11 +19,40 @@ public partial class MainWindow : FluentWindow
     public MainWindow()
     {
         InitializeComponent();
+        var work = SystemParameters.WorkArea;
+        MinWidth = Math.Min(MinWidth, work.Width);
+        MinHeight = Math.Min(MinHeight, work.Height);
+        Width = Math.Min(Width, work.Width);
+        Height = Math.Min(Height, work.Height);
+        Viewport.SizeChanged += (_, _) =>
+        {
+            var scale = WindowLayout.Scale(Viewport.ActualWidth, Viewport.ActualHeight);
+            if (scale != Shell.LayoutTransform.Value.M11)
+                Shell.LayoutTransform = new System.Windows.Media.ScaleTransform(scale, scale);
+        };
 
-        RootNavigation.SetPageProviderService(
-            new NavigationViewPageProvider(type => Activator.CreateInstance(type)));
+        VersionLabel.Text = $"v{AppUpdateService.CurrentVersion}";
+        Register<LaunchPage>(HomeNav);
+        Register<InstancesPage>(InstancesNav);
+        Register<OnlineModsPage>(OnlineNav);
+        Register<InstalledModsPage>(InstalledNav);
+        Register<FavoritesPage>(FavoritesNav);
+        Register<LoaderPage>(LoaderNav);
+        Register<SettingsPage>(SettingsNav);
+        NavigationKeys.Attach(Rail, System.Windows.Controls.Orientation.Vertical,
+            HomeNav, InstancesNav, OnlineNav, InstalledNav, FavoritesNav, LoaderNav, SettingsNav);
+        Rail.SizeChanged += (_, _) =>
+        {
+            if (_currentItem != null) AuroraMotion.Select(Rail, Indicator, _currentItem, false);
+        };
 
         AppServices.Updates.Changed += OnUpdatesChanged;
+        AppServices.InstanceChanged += OnInstanceChanged;
+        Closed += (_, _) =>
+        {
+            AppServices.Updates.Changed -= OnUpdatesChanged;
+            AppServices.InstanceChanged -= OnInstanceChanged;
+        };
         Loaded += MainWindow_Loaded;
         Closing += MainWindow_Closing;
     }
@@ -28,17 +61,8 @@ public partial class MainWindow : FluentWindow
     {
         Loaded -= MainWindow_Loaded;
 
-        // 打开上次停留的页面；新装 / 认不出时默认「已安装」（最常用）
-        var page = AppServices.Settings.Settings.LastPage switch
-        {
-            nameof(OnlineModsPage) => typeof(OnlineModsPage),
-            nameof(FavoritesPage) => typeof(FavoritesPage),
-            nameof(LoaderPage) => typeof(LoaderPage),
-            nameof(SettingsPage) => typeof(SettingsPage),
-            _ => typeof(InstalledModsPage),
-        };
-
-        RootNavigation.Navigate(page, null);
+        HomeNav.IsChecked = true;
+        await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
 
 #if DEBUG
         // 调试用：AURORA_PREVIEW_FILE_CHOICE=1 启动时直接打开「多文件选择」窗口看样式
@@ -50,22 +74,12 @@ public partial class MainWindow : FluentWindow
         }
 #endif
 
-        // 内置 UMM 内核比已部署的新时，在顶部给出提示（不联网，读本地文件，很快）
-        // UMM 环境页自己有更醒目的提示，那里不重复显示
-        if (page != typeof(LoaderPage))
-        {
-            RefreshKernelUpdateBar();
-
-            // 资源站上的内核可能比内置的新（站长手动维护），再联网确认一次
-            _ = CheckKernelUpdateOnlineAsync();
-        }
-
         if (AppServices.Settings.Settings.CheckUpdatesOnStartup)
         {
             // 先查 Aurora 自身（GitHub + 资源站，通常两秒内出结果），提示条能立刻出现；
             // 再查已安装 mod 的更新 —— 那一步要跑各个来源，慢的时候要几十秒。
             await RunStartupAppUpdateCheckAsync();
-            await RunStartupUpdateCheckAsync();
+            if (!AppServices.Updates.HasChecked) await CheckModsAsync(false);
         }
     }
 
@@ -192,17 +206,20 @@ public partial class MainWindow : FluentWindow
     /// 内置内核可能已经跟到上游最新版，但站长还没标为最新（例如 0.34.0 有问题时），
     /// 所以不能用「内置版本」去催用户升级；站点连不上时不提示。
     /// </summary>
-    private void RefreshKernelUpdateBar()
+    private async Task RefreshKernelUpdateBarAsync()
     {
         try
         {
-            if (GetKernelState() is not { } state)
+            var path = AppServices.Settings.Settings.GamePath;
+            var state = await Task.Run(GetKernelState);
+            if (path != AppServices.Settings.Settings.GamePath) return;
+            if (state is null)
             {
                 KernelUpdateBar.Visibility = Visibility.Collapsed;
                 return;
             }
 
-            ApplyKernelUpdateBar(state.Deployed);
+            ApplyKernelUpdateBar(state.Value.Deployed);
         }
         catch
         {
@@ -223,7 +240,7 @@ public partial class MainWindow : FluentWindow
 
         try
         {
-            if (GetKernelState() is not { } state)
+            if (await Task.Run(GetKernelState) is not { } state)
             {
                 return;
             }
@@ -237,7 +254,7 @@ public partial class MainWindow : FluentWindow
             }
 
             _kernelRecommendation = await new KernelBootstrapper(state.Loader).GetRecommendationAsync(client);
-            ApplyKernelUpdateBar(state.Deployed);
+            await RefreshKernelUpdateBarAsync();
         }
         catch
         {
@@ -263,7 +280,7 @@ public partial class MainWindow : FluentWindow
     private void ApplyKernelUpdateBar(string deployedVersion)
     {
         // UMM 环境页自己有更醒目的提示，那里不重复显示
-        if ((RootNavigation.SelectedItem as INavigationViewItem)?.TargetPageType == typeof(LoaderPage))
+        if (LoaderNav.IsChecked == true)
         {
             KernelUpdateBar.Visibility = Visibility.Collapsed;
             return;
@@ -290,7 +307,7 @@ public partial class MainWindow : FluentWindow
 
     private void OpenKernelPage_Click(object sender, RoutedEventArgs e)
     {
-        RootNavigation.Navigate(typeof(LoaderPage), null);
+        LoaderNav.IsChecked = true;
     }
 
     private void SkipKernelVersion_Click(object sender, RoutedEventArgs e)
@@ -304,74 +321,111 @@ public partial class MainWindow : FluentWindow
         KernelUpdateBar.Visibility = Visibility.Collapsed;
     }
 
-    private async Task RunStartupUpdateCheckAsync()
+    private Task<string>? _check;
+
+    internal Task<string> CheckModsAsync(bool manual) => _check is { IsCompleted: false }
+        ? _check : _check = RunCheckAsync(manual);
+
+    private async Task<string> RunCheckAsync(bool manual)
     {
         try
         {
             var gamePath = AppServices.Settings.Settings.GamePath;
-            if (string.IsNullOrWhiteSpace(gamePath) || !Directory.Exists(gamePath))
+            if (string.IsNullOrWhiteSpace(gamePath))
             {
-                return;
+                return "请先选择游戏目录";
             }
 
-            var mods = new ModService(gamePath).Scan();
+            var updates = AppServices.Updates;
+            if (!InstanceCatalog.Valid(gamePath)) return "请先重新定位游戏目录";
+            var mods = await Task.Run(() => new ModService(gamePath).Scan());
+            if (updates != AppServices.Updates) return "游戏目录已更改";
             if (mods.Count == 0)
             {
-                return;
+                return "尚未安装 Mod";
             }
 
-            await AppServices.Updates.CheckAllAsync(mods);
+            await updates.CheckAllAsync(mods, forceRefresh: manual);
+            if (updates != AppServices.Updates) return "游戏目录已更改";
+            var failed = mods.Count(m => updates.Get(m.UpdateKey)?.Success != true);
+            return failed == 0 ? "检查完成" : $"{failed} 个 Mod 未能检查更新";
         }
         catch
         {
-            // 启动检查失败不影响使用
+            return "检查失败，请稍后重试";
         }
+    }
+
+    private void OnInstanceChanged(UpdateCenter previous)
+    {
+        previous.Changed -= OnUpdatesChanged;
+        AppServices.Updates.Changed += OnUpdatesChanged;
+        _check = null;
+        KernelUpdateBar.Visibility = Visibility.Collapsed;
+        UpdateBadge();
     }
 
     private void OnUpdatesChanged()
     {
-        if (!Dispatcher.CheckAccess())
-        {
-            Dispatcher.Invoke(UpdateBadge);
-            return;
-        }
-
-        UpdateBadge();
+        if (Interlocked.Exchange(ref _badgePending, 1) == 0)
+            Dispatcher.InvokeAsync(UpdateBadge, DispatcherPriority.Background);
     }
 
     private void UpdateBadge()
     {
+        Interlocked.Exchange(ref _badgePending, 0);
         var count = AppServices.Updates.UpdatableCount;
-
-        InstalledNavItem.InfoBadge = count > 0
-            ? new InfoBadge { Value = count.ToString(), Severity = InfoBadgeSeverity.Attention }
-            : null;
+        Badge.Text = count > 0 ? count.ToString() : "";
+        if (Host.Content is LaunchPage home) home.RefreshUpdates();
     }
 
-    private void RootNavigation_SelectionChanged(NavigationView sender, RoutedEventArgs args)
+    private int _badgePending;
+    private readonly Dictionary<string, RadioButton> _routes = [];
+    private RadioButton? _currentItem;
+    private int _navigation;
+
+    internal void Navigate(string name) => (_routes.GetValueOrDefault(name) ?? HomeNav).IsChecked = true;
+
+    private void Register<T>(RadioButton item) where T : Page, new()
     {
-        if (sender.SelectedItem is INavigationViewItem item && item.TargetPageType is { } pageType)
+        _routes.Add(typeof(T).Name, item);
+        T? cached = null;
+        UpdateCenter? context = null;
+        item.Checked += async (_, _) =>
         {
-            // 切页会同步构造目标页面（页面构造 / Loaded 里的同步工作会直接卡住切换动画），
-            // 记一笔耗时，方便判断"顿一下"是不是页面初始化导致的。
-            var stopwatch = System.Diagnostics.Stopwatch.StartNew();
-            sender.Navigate(pageType, null);
-            AppPaths.AppendDebugLog($"[perf] 导航 -> {pageType.Name} {stopwatch.ElapsedMilliseconds}ms");
-
-            AppServices.Settings.Settings.LastPage = pageType.Name;
-            AppServices.Settings.Save();
-
-            // 顶部内核提示只在本页之外显示：UMM 环境页自己有更醒目的更新提示，避免重复
-            if (pageType == typeof(LoaderPage))
+            var request = ++_navigation;
+            AuroraMotion.Select(Rail, Indicator, item, _currentItem != null);
+            _currentItem = item;
+            await Dispatcher.Yield(DispatcherPriority.Background);
+            if (request != _navigation || !IsLoaded) return;
+            if (context != AppServices.Updates && item != HomeNav && item != InstancesNav && item != SettingsNav)
+                cached = null;
+            context = AppServices.Updates;
+            cached ??= new T();
+            if (Host.Content is Page previous && previous != cached)
             {
-                KernelUpdateBar.Visibility = Visibility.Collapsed;
+                await AuroraMotion.ExitAsync(previous);
+                if (request != _navigation || !IsLoaded) return;
             }
-            else
+            // 退场期间仍能在首页切换目录，不能显示切换前构造的页面。
+            if (context != AppServices.Updates && item != HomeNav && item != InstancesNav && item != SettingsNav)
             {
-                RefreshKernelUpdateBar();
-                _ = CheckKernelUpdateOnlineAsync();
+                context = AppServices.Updates;
+                cached = new T();
             }
-        }
+            if (Host.Content == cached) AuroraMotion.Enter(cached, resume: true);
+            else Host.Navigate(cached);
+            if (item == LoaderNav) KernelUpdateBar.Visibility = Visibility.Collapsed;
+            else if (_kernelRecommendation != null) _ = RefreshKernelUpdateBarAsync();
+            await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+            if (item.IsChecked == true && item != LoaderNav) _ = CheckKernelUpdateOnlineAsync();
+        };
+    }
+
+    private void Host_Navigated(object sender, System.Windows.Navigation.NavigationEventArgs e)
+    {
+        while (Host.CanGoBack) Host.RemoveBackEntry();
+        if (e.Content is Page page) AuroraMotion.Enter(page);
     }
 
     /// <summary>
@@ -385,16 +439,7 @@ public partial class MainWindow : FluentWindow
             return;
         }
 
-        var answer = System.Windows.MessageBox.Show(
-            $"Aurora 正在{CriticalWork.Description}。\n\n"
-            + "现在关闭可能会中断写入，游戏目录里可能留下不完整的文件。\n\n"
-            + "确定要退出吗？",
-            "操作尚未完成",
-            System.Windows.MessageBoxButton.YesNo,
-            System.Windows.MessageBoxImage.Warning,
-            System.Windows.MessageBoxResult.No);
-
-        if (answer != System.Windows.MessageBoxResult.Yes)
+        if (!Views.Dialogs.ConfirmDialog.ConfirmExit(this, CriticalWork.Description))
         {
             e.Cancel = true;
             AppPaths.AppendDebugLog($"[close] 已阻止退出：{CriticalWork.Description}");

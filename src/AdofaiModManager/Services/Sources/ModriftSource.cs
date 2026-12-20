@@ -331,6 +331,7 @@ public sealed class ModriftSource : IRemoteSource
                 IsLatest: Json.Bool(version, "isLatest"),
                 IsBeta: IsBetaType(Json.Text(version, "versionType")),
                 Changelog: Json.Text(version, "changelog"),
+                CreatedAt: Json.DateTime(version, "createdAt"),
                 Files: files));
             }
 
@@ -349,7 +350,8 @@ public sealed class ModriftSource : IRemoteSource
             IsBeta: version.IsBeta,
             Platforms: ["windows"],
             // 这里不填直链：一个版本可能对应多个文件，等安装时再按游戏版本挑（接口有缓存）
-            DirectUrl: null);
+            DirectUrl: null,
+            CreatedAt: version.CreatedAt);
     }
 
     /// <summary>最新版优先取站点标记的 isLatest；否则取列表第一条（接口按 createdAt 降序）。</summary>
@@ -584,6 +586,7 @@ public sealed class ModriftSource : IRemoteSource
         bool IsLatest,
         bool IsBeta,
         string Changelog,
+        DateTime? CreatedAt,
         IReadOnlyList<ModriftFile> Files);
 
     private sealed record ModriftFile(

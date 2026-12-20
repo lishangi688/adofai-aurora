@@ -1,6 +1,7 @@
 using AdofaiModManager.Models;
 using AdofaiModManager.Services;
 using AdofaiModManager.Services.Sources;
+using AdofaiModManager.Views.Dialogs;
 using Microsoft.Win32;
 using System.Diagnostics;
 using System.IO;
@@ -27,11 +28,47 @@ public partial class SettingsPage : Page
             "1",
             StringComparison.Ordinal);
 
-    private readonly bool _ready;
+    private bool _ready;
+
+    private void SyncGame()
+    {
+        _ready = false;
+        GamePathBox.Text = AppServices.Settings.Settings.GamePath ?? "";
+        ApplyDirectory.Visibility = Visibility.Collapsed;
+        GameVersionBox.Text = AppServices.Settings.Settings.GameVersionOverride ?? "";
+        GameVersionBox.IsEnabled = AppServices.Instances.Active != null;
+        _ready = true;
+        UpdateGameStatus();
+        UpdateGameVersionStatus();
+    }
 
     public SettingsPage()
     {
         InitializeComponent();
+        NavigationKeys.Attach(Tabs, Orientation.Horizontal, GeneralTab, SourcesTab, UpdatesTab, DiagnosticsTab);
+        var current = GeneralGroup;
+        var revision = 0;
+        void RegisterGroup(RadioButton tab, ScrollViewer group)
+        {
+            tab.Checked += async (_, _) =>
+            {
+                var request = ++revision;
+                var resume = current == group;
+                if (!resume && IsVisible) await AuroraMotion.ExitGroupAsync(current);
+                if (request != revision) return;
+                if (!resume)
+                {
+                    current.Visibility = Visibility.Collapsed;
+                    current = group;
+                    current.Visibility = Visibility.Visible;
+                }
+                if (IsVisible) AuroraMotion.EnterGroup(current, resume);
+            };
+        }
+        RegisterGroup(GeneralTab, GeneralGroup);
+        RegisterGroup(SourcesTab, SourcesGroup);
+        RegisterGroup(UpdatesTab, UpdatesGroup);
+        RegisterGroup(DiagnosticsTab, DiagnosticsGroup);
 
         var settings = AppServices.Settings.Settings;
 
@@ -77,6 +114,47 @@ public partial class SettingsPage : Page
         _ready = true;
 
         Loaded += (_, _) => PageScrollFix.DisableOuterPageScrolling(this);
+        Loaded += async (_, _) =>
+        {
+            SyncGame();
+            await LaunchBackground.InitializeAsync();
+            ShowBackground();
+        };
+    }
+
+    private void ShowBackground()
+    {
+        BackgroundPreview.Background = LaunchBackground.Current;
+        ResetBackground.IsEnabled = ChooseBackground.IsEnabled && (LaunchBackground.IsCustom || LaunchBackground.InvalidFile);
+        BackgroundHint.Text = LaunchBackground.InvalidFile ? "自定义背景无法读取，已显示默认图片。"
+            : LaunchBackground.IsCustom ? "已保存本地副本，可移动原图。图片将居中裁切。"
+            : "默认 · 极光与双星　建议选择 2:1 横图，左侧留给启动按钮。";
+    }
+
+    private async void ChooseBackground_Click(object sender, RoutedEventArgs e)
+    {
+        var dialog = new OpenFileDialog { Title = "选择启动页背景", Filter = "图片文件|*.png;*.jpg;*.jpeg;*.bmp" };
+        if (dialog.ShowDialog(Window.GetWindow(this)) == true) await ChangeBackgroundAsync(dialog.FileName);
+    }
+
+    private async void ResetBackground_Click(object sender, RoutedEventArgs e) => await ChangeBackgroundAsync(null);
+
+    private async Task ChangeBackgroundAsync(string? source)
+    {
+        ChooseBackground.IsEnabled = ResetBackground.IsEnabled = false;
+        BackgroundHint.Text = "正在处理背景…";
+        try
+        {
+            await LaunchBackground.SetAsync(source);
+            ChooseBackground.IsEnabled = true;
+            ShowBackground();
+        }
+        catch (Exception ex)
+        {
+            ChooseBackground.IsEnabled = true;
+            ShowBackground();
+            BackgroundHint.Text = $"背景未更改：{ex.Message}";
+        }
     }
 
     /// <summary>
@@ -206,10 +284,35 @@ public partial class SettingsPage : Page
             return;
         }
 
-        AppServices.Settings.Settings.GamePath = SteamGameLocator.NormalizePath(GamePathBox.Text);
-        AppServices.Settings.Save();
-        UpdateGameStatus();
-        UpdateGameVersionStatus();
+        var path = SteamGameLocator.NormalizePath(GamePathBox.Text);
+        ApplyDirectory.Visibility = Visibility.Collapsed;
+        GameVersionBox.IsEnabled = false;
+        if (!InstanceCatalog.Valid(path))
+        {
+            GameStatusText.Text = "未找到游戏主程序，当前实例保持不变。";
+            return;
+        }
+        var existing = AppServices.Instances.Find(path);
+        if (existing == AppServices.Instances.Active && existing != null)
+        {
+            GameVersionBox.IsEnabled = true;
+            UpdateGameStatus();
+            return;
+        }
+        ApplyDirectory.Content = existing == null ? "添加并切换实例" : "切换到已有实例";
+        ApplyDirectory.Visibility = Visibility.Visible;
+        GameStatusText.Text = "确认后才会切换。要修改已有实例的路径，请到「版本管理」重新定位。";
+    }
+
+    private void ApplyDirectory_Click(object sender, RoutedEventArgs e)
+    {
+        if (!AppServices.SelectDirectory(GamePathBox.Text, out var error))
+        {
+            GameStatusText.Text = error;
+            GameVersionBox.IsEnabled = false;
+            return;
+        }
+        SyncGame();
     }
 
     private void GameVersionBox_TextChanged(object sender, TextChangedEventArgs e)
@@ -220,6 +323,7 @@ public partial class SettingsPage : Page
         }
 
         AppServices.Settings.Settings.GameVersionOverride = GameVersionBox.Text.Trim();
+        if (AppServices.Instances.Active is { } active) active.GameVersionOverride = GameVersionBox.Text.Trim();
         AppServices.Settings.Save();
         UpdateGameVersionStatus();
     }
@@ -665,9 +769,7 @@ public partial class SettingsPage : Page
 
         if (canDownloadFromSite)
         {
-            text += "· 「是」= 立即更新（自动下载；绿色版自动替换并重启，安装版会打开安装程序）\n"
-                    + "· 「否」= 打开发布页，自己下载\n"
-                    + "· 「取消」= 稍后再更新";
+            text += "选择「立即更新」后将开始下载。绿色版会自动替换并重启，安装版会打开安装程序。";
         }
         else
         {
@@ -675,23 +777,18 @@ public partial class SettingsPage : Page
                     + "（安装版直接运行安装包覆盖安装；绿色版解压替换即可。）";
         }
 
-        var choice = System.Windows.MessageBox.Show(
-            text,
-            "发现新版本",
-            canDownloadFromSite
-                ? System.Windows.MessageBoxButton.YesNoCancel
-                : System.Windows.MessageBoxButton.YesNo,
-            System.Windows.MessageBoxImage.Information);
+        var choice = ConfirmDialog.Ask(this, "发现新版本", text,
+            canDownloadFromSite ? "立即更新" : "打开下载页", canDownloadFromSite ? "打开发布页" : null);
 
-        if (choice == System.Windows.MessageBoxResult.Yes && canDownloadFromSite)
+        if (choice == ConfirmDialog.Choice.Confirm && canDownloadFromSite)
         {
             AppUpdateNow_Click(sender, e);
             return;
         }
 
-        var target = choice == System.Windows.MessageBoxResult.Yes
+        var target = choice == ConfirmDialog.Choice.Confirm
             ? info.PageUrl
-            : choice == System.Windows.MessageBoxResult.No && canDownloadFromSite
+            : choice == ConfirmDialog.Choice.Other && canDownloadFromSite
                 ? AppUpdateService.ReleasesPageUrl
                 : null;
 
@@ -760,10 +857,11 @@ public partial class SettingsPage : Page
     {
         var wizard = new Views.Dialogs.FirstRunWizard { Owner = Window.GetWindow(this) };
         wizard.ShowDialog();
+        SyncSourceChecks();
 
         // 向导里可能改了游戏目录 / 资源站，刷新一下界面
         var settings = AppServices.Settings.Settings;
-        GamePathBox.Text = settings.GamePath ?? string.Empty;
+        SyncGame();
         ApiBaseUrlBox.Text = settings.ApiBaseUrl;
         ApiKeyBox.Password = settings.ApiKey ?? string.Empty;
 

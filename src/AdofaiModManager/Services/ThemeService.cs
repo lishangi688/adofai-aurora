@@ -10,6 +10,8 @@ namespace AdofaiModManager.Services;
 /// </summary>
 public static class ThemeService
 {
+    static ThemeService() => ApplicationThemeManager.Changed += (theme, _) => ApplyCustomBrushes(theme);
+
     public const string System = "System";
     public const string Light = "Light";
     public const string Dark = "Dark";
@@ -36,11 +38,11 @@ public static class ThemeService
         ApplicationThemeManager.Apply(theme, WindowBackdropType.Mica, true);
         ApplyCustomBrushes(theme);
 
-        if (window is null)
-        {
-            return;
-        }
+        if (window is not null) UpdateWatcher(setting, window);
+    }
 
+    internal static void UpdateWatcher(string? setting, Window window)
+    {
         try
         {
             if (IsSystem(setting))
@@ -71,6 +73,22 @@ public static class ThemeService
         }
 
         var light = theme != ApplicationTheme.Dark;
+
+        void Token(string name, string day, string night)
+        {
+            var brush = new SolidColorBrush((Color)ColorConverter.ConvertFromString(light ? day : night));
+            brush.Freeze();
+            resources[name] = brush;
+        }
+
+        Token("CanvasBrush", "#F3F5FA", "#10131C");
+        Token("RailBrush", "#FCFDFF", "#171B27");
+        Token("SurfaceBrush", "#FFFFFF", "#1C2130");
+        Token("StrokeBrush", "#DFE4EF", "#2C3345");
+        Token("MutedBrush", "#55637D", "#ADB8CF");
+        Token("SignalBrush", "#3456CA", "#9BB7FF");
+        Token("SelectionBrush", "#E6EDFF", "#293654");
+        Token("HoverBrush", "#EDF1F8", "#252C3D");
 
         resources["AmmCardBackgroundBrush"] = Solid(light, 0xEF, 0xEF, 0xEF, 0xFF, 0x26, 0x26, 0x26);
         resources["AmmCardBorderBrush"] = Solid(light, 0xDA, 0xDA, 0xDA, 0xFF, 0x3A, 0x3A, 0x3A);

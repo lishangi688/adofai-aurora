@@ -16,6 +16,7 @@ namespace AdofaiModManager.Views.Dialogs;
 public partial class FirstRunWizard : FluentWindow
 {
     private int _step = 1;
+    private int _kernelQuery;
 
     /// <summary>第一次使用：资源站默认只勾 ADOFAITools（用户动过就不再套默认值）。</summary>
     private readonly bool _applyDefaultSources;
@@ -27,31 +28,31 @@ public partial class FirstRunWizard : FluentWindow
     public FirstRunWizard()
     {
         InitializeComponent();
+        AuroraMotion.Dialog(this);
 
         var settings = AppServices.Settings.Settings;
 
-        // 游戏目录：没设置过就自动检测
-        if (string.IsNullOrWhiteSpace(settings.GamePath))
-        {
-            var best = AppServices.GameLocator.FindBest();
-            if (best is not null)
-            {
-                settings.GamePath = best;
-                AppServices.Settings.Save();
-            }
-        }
-
+        // 启动时 AppServices 已尝试自动检测，初始化文本时不重复写配置。
         GamePathBox.Text = settings.GamePath ?? string.Empty;
+        GamePathBox.TextChanged += GamePathBox_TextChanged;
         _applyDefaultSources = !settings.HasCompletedSetup;
 
         Closing += Wizard_Closing;
+        Closed += (_, _) => ++_kernelQuery;
+        PreviewKeyDown += (_, e) =>
+        {
+            if (e.Key != System.Windows.Input.Key.Escape) return;
+            e.Handled = true;
+            Close();
+        };
         SetStep(1);
     }
 
-    private static LoaderService? CreateLoader()
+    private LoaderService? CreateLoader()
     {
         var gamePath = AppServices.Settings.Settings.GamePath;
-        if (string.IsNullOrWhiteSpace(gamePath) || !Directory.Exists(gamePath))
+        if (string.IsNullOrWhiteSpace(gamePath) || !InstanceCatalog.Valid(gamePath) ||
+            AppServices.Instances.Find(GamePathBox.Text) != AppServices.Instances.Active)
         {
             return null;
         }
@@ -62,14 +63,12 @@ public partial class FirstRunWizard : FluentWindow
     private void SetStep(int step)
     {
         _step = step;
+        ++_kernelQuery;
+        StepScroll.ScrollToTop();
 
         Step1Panel.Visibility = step == 1 ? Visibility.Visible : Visibility.Collapsed;
         Step2Panel.Visibility = step == 2 ? Visibility.Visible : Visibility.Collapsed;
         Step3Panel.Visibility = step == 3 ? Visibility.Visible : Visibility.Collapsed;
-
-        Step1Label.Opacity = step == 1 ? 1 : 0.4;
-        Step2Label.Opacity = step == 2 ? 1 : 0.4;
-        Step3Label.Opacity = step == 3 ? 1 : 0.4;
 
         Step1Label.FontWeight = step == 1 ? FontWeights.SemiBold : FontWeights.Normal;
         Step2Label.FontWeight = step == 2 ? FontWeights.SemiBold : FontWeights.Normal;
@@ -109,8 +108,6 @@ public partial class FirstRunWizard : FluentWindow
 
     private void GamePathBox_TextChanged(object sender, TextChangedEventArgs e)
     {
-        AppServices.Settings.Settings.GamePath = SteamGameLocator.NormalizePath(GamePathBox.Text);
-        AppServices.Settings.Save();
         UpdateGameStatus();
     }
 
@@ -138,7 +135,7 @@ public partial class FirstRunWizard : FluentWindow
 
     private void UpdateGameStatus()
     {
-        var path = AppServices.Settings.Settings.GamePath;
+        var path = SteamGameLocator.NormalizePath(GamePathBox.Text);
         if (string.IsNullOrWhiteSpace(path))
         {
             GameStatusText.Text = "尚未设置游戏目录。";
@@ -163,6 +160,12 @@ public partial class FirstRunWizard : FluentWindow
 
     private void RefreshLoaderStatus()
     {
+        ++_kernelQuery;
+        SiteKernelText.Text = string.Empty;
+        KernelAdviceBox.Visibility = Visibility.Collapsed;
+        InstallFromSiteButton.Appearance = InstallBundledButton.Appearance = ControlAppearance.Secondary;
+        InstallFromSiteButton.Content = "从 ADOFAITools 获取";
+        InstallBundledButton.Content = "使用内置内核";
         var loader = CreateLoader();
         if (loader is null)
         {
@@ -217,6 +220,7 @@ public partial class FirstRunWizard : FluentWindow
     /// <summary>查一下资源站上的最新内核版本，并给出"用哪个"的推荐。</summary>
     private async Task UpdateSiteKernelInfoAsync()
     {
+        var query = _kernelQuery;
         var loader = CreateLoader();
         var bundled = loader is null ? null : new KernelService(loader).GetBundled();
         var bundledText = bundled?.Version ?? "缺失";
@@ -244,6 +248,7 @@ public partial class FirstRunWizard : FluentWindow
         try
         {
             var site = await KernelBootstrapper.FindLatestSiteKernelAsync(client);
+            if (query != _kernelQuery) return;
 
             if (site is null)
             {
@@ -283,6 +288,7 @@ public partial class FirstRunWizard : FluentWindow
         }
         catch (AdofaiToolsException ex)
         {
+            if (query != _kernelQuery) return;
             SiteKernelText.Text = $"ADOFAITools 暂时不可用（{ex.Message}）　·　可用内置内核：{bundledText}";
             Recommend(KernelChoice.Bundled, $"站点连不上，推荐使用内置内核（{bundledText}）。");
         }
@@ -472,7 +478,7 @@ public partial class FirstRunWizard : FluentWindow
 
         SaveSourceSelection(visible);
         _sourcesTouched = true;
-        WizardSourceHint.Text = "已保存。以后可以在「设置 → 启用的来源」里修改。";
+        WizardSourceHint.Text = "已保存。可在「设置 → Mod 来源」中修改。";
     }
 
     private static void SaveSourceSelection(IEnumerable<(CheckBox Box, string Id)> items)
@@ -502,8 +508,6 @@ public partial class FirstRunWizard : FluentWindow
         {
             disabled.Add(custom.Id);
         }
-
-        AppServices.Settings.Save();
     }
 
     private async void TestWizardApi_Click(object sender, RoutedEventArgs e)
@@ -550,7 +554,15 @@ public partial class FirstRunWizard : FluentWindow
 
     private void Back_Click(object sender, RoutedEventArgs e) => SetStep(Math.Max(1, _step - 1));
 
-    private void Next_Click(object sender, RoutedEventArgs e) => SetStep(Math.Min(3, _step + 1));
+    private void Next_Click(object sender, RoutedEventArgs e)
+    {
+        if (_step == 1 && !AppServices.SelectDirectory(GamePathBox.Text, out var error))
+        {
+            GameStatusText.Text = error + " 也可以跳过此步。";
+            return;
+        }
+        SetStep(Math.Min(3, _step + 1));
+    }
 
     private void SkipStep_Click(object sender, RoutedEventArgs e)
     {
@@ -560,7 +572,10 @@ public partial class FirstRunWizard : FluentWindow
         }
     }
 
-    private void Finish_Click(object sender, RoutedEventArgs e)
+    private void Finish_Click(object sender, RoutedEventArgs e) => DialogResult = true;
+
+    // 首次启动允许关闭向导直接进入主窗口，和点「完成」使用同一套来源规则。
+    internal void CompleteInitialSetup()
     {
         // 第一次使用、且用户没在第 3 步改过：默认只启用 ADOFAITools
         if (_applyDefaultSources && !_sourcesTouched)
@@ -570,7 +585,6 @@ public partial class FirstRunWizard : FluentWindow
 
         AppServices.Settings.Settings.HasCompletedSetup = true;
         AppServices.Settings.Save();
-        DialogResult = true;
     }
 
     /// <summary>向导里也可能正在装加载器；关闭前确认一次，避免装到一半退出。</summary>
@@ -581,17 +595,7 @@ public partial class FirstRunWizard : FluentWindow
             return;
         }
 
-        var answer = System.Windows.MessageBox.Show(
-            this,
-            $"Aurora 正在{CriticalWork.Description}。\n\n"
-            + "现在关闭可能会中断写入，游戏目录里可能留下不完整的文件。\n\n"
-            + "确定要退出吗？",
-            "操作尚未完成",
-            System.Windows.MessageBoxButton.YesNo,
-            System.Windows.MessageBoxImage.Warning,
-            System.Windows.MessageBoxResult.No);
-
-        if (answer != System.Windows.MessageBoxResult.Yes)
+        if (!ConfirmDialog.ConfirmExit(this, CriticalWork.Description))
         {
             e.Cancel = true;
         }

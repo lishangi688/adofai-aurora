@@ -12,6 +12,9 @@ namespace AdofaiModManager.Views.Pages;
 public partial class LoaderPage : Page
 {
     private bool _busy;
+    private readonly System.Windows.Threading.DispatcherTimer _launchTimer = new() { Interval = TimeSpan.FromSeconds(3) };
+    private int _launchGeneration;
+    private bool _steamAvailable;
 
     /// <summary>上次联网查内核更新的时间（节流，避免每次刷新页面都打接口）。</summary>
     private DateTime _kernelOnlineCheckedAt = DateTime.MinValue;
@@ -26,7 +29,10 @@ public partial class LoaderPage : Page
         {
             PageScrollFix.DisableOuterPageScrolling(this);
             Refresh();
+            RefreshLaunch(true);
         };
+        Unloaded += (_, _) => { ++_launchGeneration; _launchTimer.Stop(); };
+        _launchTimer.Tick += (_, _) => RefreshLaunch(false);
     }
 
     private LoaderService? CreateLoader()
@@ -182,14 +188,18 @@ public partial class LoaderPage : Page
         KernelUpdateBar.Visibility = Visibility.Visible;
     }
 
+    private IDisposable? _lease;
     private void SetBusy(bool busy)
     {
+        if (busy) _lease ??= AppServices.HoldInstance();
+        else { _lease?.Dispose(); _lease = null; }
         _busy = busy;
         InstallButton.IsEnabled = !busy;
         UninstallButton.IsEnabled = !busy;
         RollbackButton.IsEnabled = !busy;
         CheckUpdateButton.IsEnabled = !busy;
         UpdateKernelButton.IsEnabled = !busy;
+        if (IsLoaded) RefreshLaunch(true);
     }
 
     private void Report(InstallResult result)
@@ -302,13 +312,8 @@ public partial class LoaderPage : Page
                 return;
             }
 
-            var confirm = System.Windows.MessageBox.Show(
-                $"{source}推荐的内核版本是 {recommendation.Version}（当前：{current ?? "未部署"}）。\n\n是否更新？\n（升级前会自动备份当前内核，可回滚）",
-                "内核更新",
-                System.Windows.MessageBoxButton.YesNo,
-                System.Windows.MessageBoxImage.Question);
-
-            if (confirm != System.Windows.MessageBoxResult.Yes)
+            if (!ConfirmDialog.Confirm(this, "更新内核",
+                $"{source}推荐的内核版本是 {recommendation.Version}（当前：{current ?? "未部署"}）。\n\n更新前会自动备份当前内核，方便回滚。", "更新内核"))
             {
                 return;
             }
@@ -378,13 +383,8 @@ public partial class LoaderPage : Page
         var kernel = new KernelService(loader);
         var current = kernel.GetDeployedVersion();
 
-        var confirm = System.Windows.MessageBox.Show(
-            $"确定要回滚内核吗？\n当前已部署：{current ?? "未部署"}\n\n会切换到本地保存的上一个内核版本（同样会先备份当前版本）。",
-            "回滚内核",
-            System.Windows.MessageBoxButton.YesNo,
-            System.Windows.MessageBoxImage.Question);
-
-        if (confirm != System.Windows.MessageBoxResult.Yes)
+        if (!ConfirmDialog.Confirm(this, "回滚内核",
+            $"当前已部署：{current ?? "未部署"}\n\n将先备份当前版本，再切换到本地保存的上一个内核版本。", "确认回滚"))
         {
             return;
         }
@@ -457,13 +457,8 @@ public partial class LoaderPage : Page
             return;
         }
 
-        var confirm = System.Windows.MessageBox.Show(
-            "确定要卸载游戏加载器吗？\n这会移除 winhttp.dll、doorstop_config.ini 和 UnityModManager 目录。\n（Mods 文件夹里的 mod 不会被删除）",
-            "确认卸载加载器",
-            System.Windows.MessageBoxButton.YesNo,
-            System.Windows.MessageBoxImage.Warning);
-
-        if (confirm != System.Windows.MessageBoxResult.Yes)
+        if (!ConfirmDialog.Confirm(this, "卸载游戏加载器",
+            "将移除 winhttp.dll、doorstop_config.ini 和 UnityModManager 目录。\n\nMods 文件夹里的 Mod 会保留。", "确认卸载"))
         {
             return;
         }
@@ -495,44 +490,49 @@ public partial class LoaderPage : Page
         }
     }
 
-    private void Launch_Click(object sender, RoutedEventArgs e)
+    private async void RefreshLaunch(bool checkDirectory)
     {
+        _launchTimer.Stop();
+        var generation = ++_launchGeneration;
+        if (checkDirectory) LaunchSteamButton.IsEnabled = LaunchDirectButton.IsEnabled = false;
+        if (_busy) return;
         var loader = CreateLoader();
-        if (loader is null)
+        if (loader == null || !File.Exists(loader.ExecutablePath))
         {
-            Report(new InstallResult(false, "请先在「设置」里指定游戏目录。"));
+            LaunchSteamButton.IsEnabled = LaunchDirectButton.IsEnabled = false;
+            LaunchHint.Text = "请先在版本管理中确认游戏目录。";
             return;
         }
-
-        try
-        {
-            loader.LaunchGame();
-            Report(new InstallResult(true, "已请求通过 Steam 启动《冰与火之舞》，请稍候。"));
-        }
-        catch (Exception ex)
-        {
-            Report(new InstallResult(false, $"启动失败：{ex.Message}"));
-        }
+        var state = await Task.Run(() => (Running: SteamGameLocator.IsGameRunning(),
+            Steam: checkDirectory && GameLaunch.IsSteamInstall(loader.GamePath)));
+        if (generation != _launchGeneration || !IsLoaded) return;
+        if (checkDirectory) _steamAvailable = state.Steam;
+        var pending = GameLaunch.IsPending(state.Running);
+        LaunchDirectButton.IsEnabled = !pending && !state.Running;
+        LaunchSteamButton.IsEnabled = _steamAvailable && LaunchDirectButton.IsEnabled;
+        LaunchHint.Text = state.Running ? "游戏运行中" : pending ? "正在启动…" : _steamAvailable
+            ? "Steam 只会启动游戏库中安装的版本。" : "未确认当前目录为 Steam 安装位置，请选择“直接启动”。";
+        _launchTimer.Start();
     }
 
-    /// <summary>直接运行游戏 exe（不经 Steam）：更快，但成就/云存档可能不同步。</summary>
-    private void LaunchDirect_Click(object sender, RoutedEventArgs e)
+    private void Launch_Click(object sender, RoutedEventArgs e) => Launch(true);
+    private void LaunchDirect_Click(object sender, RoutedEventArgs e) => Launch(false);
+
+    private async void Launch(bool steam)
     {
         var loader = CreateLoader();
-        if (loader is null)
-        {
-            Report(new InstallResult(false, "请先在「设置」里指定游戏目录。"));
-            return;
-        }
-
+        if (loader == null || _busy) return;
+        LaunchSteamButton.IsEnabled = LaunchDirectButton.IsEnabled = false;
+        LaunchHint.Text = "正在启动…";
         try
         {
-            loader.LaunchGameDirectly();
-            Report(new InstallResult(true, "已直接启动游戏（未经 Steam）。成就 / 云存档可能不同步。"));
+            if (await GameLaunch.StartAsync(loader, steam))
+                Report(new InstallResult(true, steam ? "已请求通过 Steam 启动游戏。" : "已直接启动游戏。成就 / 云存档可能不同步。"));
         }
         catch (Exception ex)
         {
             Report(new InstallResult(false, $"启动失败：{ex.Message}"));
         }
+        finally { if (IsLoaded) RefreshLaunch(true); }
     }
 }

@@ -5,12 +5,54 @@
       xmlns:svc="clr-namespace:AdofaiModManager.Services"
       Foreground="{DynamicResource TextFillColorPrimaryBrush}"
       Title="设置">
-    <ScrollViewer svc:SmoothScroll.IsEnabled="True" VerticalScrollBarVisibility="Auto">
-        <StackPanel Margin="32" MaxWidth="900" HorizontalAlignment="Left">
-            <TextBlock FontSize="30" FontWeight="SemiBold" Text="设置" />
+    <Page.Resources>
+        <Style x:Key="SettingsCard" TargetType="Border" BasedOn="{StaticResource Surface}">
+            <Setter Property="Margin" Value="0,0,12,14" />
+            <Setter Property="Padding" Value="22,18" />
+        </Style>
+        <Style x:Key="CardTitle" TargetType="TextBlock" BasedOn="{StaticResource SectionHeading}">
+            <Setter Property="Margin" Value="0,0,0,12" />
+        </Style>
+        <Style x:Key="SettingTab" TargetType="RadioButton">
+            <Setter Property="FocusVisualStyle" Value="{StaticResource NavigationFocus}" />
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="Margin" Value="0,0,6,0" />
+            <Setter Property="Foreground" Value="{DynamicResource MutedBrush}" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="RadioButton">
+                        <Border x:Name="Tile" Background="Transparent" CornerRadius="9" Padding="16,9">
+                            <ContentPresenter />
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Tile" Property="Background" Value="{DynamicResource HoverBrush}" /></Trigger>
+                            <Trigger Property="IsChecked" Value="True">
+                                <Setter TargetName="Tile" Property="Background" Value="{DynamicResource SelectionBrush}" />
+                                <Setter Property="Foreground" Value="{DynamicResource SignalBrush}" />
+                                <Setter Property="FontWeight" Value="SemiBold" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+    </Page.Resources>
+    <Grid Margin="32,16,20,22" MaxWidth="1320">
+        <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition /></Grid.RowDefinitions>
+        <TextBlock Style="{StaticResource PageHeading}" Text="设置" />
+        <WrapPanel x:Name="Tabs" Grid.Row="1" Margin="0,14,0,16">
+            <RadioButton x:Name="GeneralTab" Style="{StaticResource SettingTab}" Content="外观与游戏" IsChecked="True" />
+            <RadioButton x:Name="SourcesTab" Style="{StaticResource SettingTab}" Content="Mod 来源" />
+            <RadioButton x:Name="UpdatesTab" Style="{StaticResource SettingTab}" Content="更新与关于" />
+            <RadioButton x:Name="DiagnosticsTab" Style="{StaticResource SettingTab}" Content="诊断与反馈" />
+        </WrapPanel>
+        <ScrollViewer Grid.Row="2" svc:SmoothScroll.IsEnabled="True" VerticalScrollBarVisibility="Auto"
+                      x:Name="GeneralGroup">
+        <StackPanel>
 
             <!-- 外观 -->
-            <TextBlock Margin="0,32,0,8" FontSize="16" FontWeight="SemiBold" Text="外观" />
+            <Border Style="{StaticResource SettingsCard}"><StackPanel>
+            <TextBlock Style="{StaticResource CardTitle}" Text="外观" />
             <StackPanel Orientation="Horizontal">
                 <RadioButton x:Name="ThemeSystem"
                              Margin="0,0,24,0"
@@ -36,8 +78,25 @@
                        Text="「跟随系统」会自动读取 Windows 的浅色 / 深色模式，并在系统切换时实时跟随。"
                        TextWrapping="Wrap" />
 
-            <!-- 游戏目录 -->
-            <TextBlock Margin="0,32,0,8" FontSize="16" FontWeight="SemiBold" Text="游戏目录" />
+            <Grid Margin="0,20,0,0">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition />
+                </Grid.ColumnDefinitions>
+                <Border x:Name="BackgroundPreview" Width="208" Height="104" CornerRadius="10" />
+                <StackPanel Grid.Column="1" Margin="18,0,0,0" VerticalAlignment="Center">
+                    <TextBlock Text="启动页背景" FontWeight="SemiBold" FontSize="15" />
+                    <TextBlock x:Name="BackgroundHint" Margin="0,5,0,10" Style="{StaticResource Caption}" TextWrapping="Wrap" />
+                    <WrapPanel>
+                        <ui:Button x:Name="ChooseBackground" Content="选择图片" Click="ChooseBackground_Click" />
+                        <ui:Button x:Name="ResetBackground" Margin="8,0,0,0" Content="恢复默认" Click="ResetBackground_Click" />
+                    </WrapPanel>
+                </StackPanel>
+            </Grid>
+
+            </StackPanel></Border>
+            <Border Style="{StaticResource SettingsCard}"><StackPanel>
+            <TextBlock Style="{StaticResource CardTitle}" Text="游戏目录" />
             <Grid>
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="*" />
@@ -61,10 +120,14 @@
                            Content="浏览…"
                            Icon="{ui:SymbolIcon Symbol=FolderOpen24}" />
             </Grid>
+            <ui:Button x:Name="ApplyDirectory" Margin="0,8,0,0" Visibility="Collapsed"
+                       Click="ApplyDirectory_Click" Content="添加并切换实例" />
             <TextBlock x:Name="GameStatusText"
                        Margin="0,8,0,0"
                        Opacity="0.7"
                        TextWrapping="Wrap" />
+            <TextBlock Style="{StaticResource Caption}" Margin="0,8,0,0" TextWrapping="Wrap"
+                       Text="Steam 只会启动其游戏库中安装的《冰与火之舞》。要运行自定义目录中的游戏，请选择“直接启动”。" />
 
             <TextBlock Margin="0,16,0,8" FontSize="14" FontWeight="SemiBold" Text="游戏版本" />
             <ui:TextBox x:Name="GameVersionBox"
@@ -76,12 +139,18 @@
                        Opacity="0.75"
                        TextWrapping="Wrap" />
 
-            <!-- 来源总览 -->
-            <TextBlock Margin="0,32,0,8" FontSize="16" FontWeight="SemiBold" Text="来源" />
+            </StackPanel></Border>
+        </StackPanel>
+        </ScrollViewer>
+        <ScrollViewer Grid.Row="2" svc:SmoothScroll.IsEnabled="True" VerticalScrollBarVisibility="Auto"
+                      x:Name="SourcesGroup" Visibility="Collapsed">
+        <StackPanel>
+            <Border Style="{StaticResource SettingsCard}"><StackPanel>
+            <TextBlock Style="{StaticResource CardTitle}" Text="Mod 来源" />
             <TextBlock Margin="0,0,0,6"
                        FontSize="12"
                        Opacity="0.6"
-                       Text="Aurora 支持下面这些 mod 来源，可在「在线 Mod」页右上角切换。点击网址可以打开对应网站。"
+                       Text="在「在线 Mod」中切换来源，点击下方网址可访问对应站点。"
                        TextWrapping="Wrap" />
             <Grid Margin="0,4,0,0">
                 <Grid.ColumnDefinitions>
@@ -96,16 +165,10 @@
                     <Hyperlink x:Name="SourceSiteHyperlink" Click="WebLink_Click" RequestNavigate="WebLink_RequestNavigate" />
                 </TextBlock>
             </Grid>
-            <Grid x:Name="CustomSourceRow" Margin="0,4,0,0" Visibility="Collapsed">
-                <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="170" />
-                    <ColumnDefinition Width="*" />
-                </Grid.ColumnDefinitions>
-                <TextBlock x:Name="CustomSourceNameText" Grid.Column="0" VerticalAlignment="Center" />
-                <TextBlock x:Name="CustomSourceUrlText"
-                           Grid.Column="1"
-                           VerticalAlignment="Center"
-                           Opacity="0.8" />
+            <Grid Margin="0,4,0,0">
+                <Grid.ColumnDefinitions><ColumnDefinition Width="170" /><ColumnDefinition /></Grid.ColumnDefinitions>
+                <TextBlock VerticalAlignment="Center" Text="modrift" />
+                <TextBlock Grid.Column="1"><Hyperlink NavigateUri="https://modrift.org" Click="WebLink_Click" RequestNavigate="WebLink_RequestNavigate">https://modrift.org</Hyperlink></TextBlock>
             </Grid>
             <Grid Margin="0,4,0,0">
                 <Grid.ColumnDefinitions>
@@ -126,6 +189,15 @@
                 <TextBlock Grid.Column="1" VerticalAlignment="Center">
                     <Hyperlink NavigateUri="https://modlist.org" Click="WebLink_Click" RequestNavigate="WebLink_RequestNavigate">https://modlist.org</Hyperlink>
                 </TextBlock>
+            </Grid>
+
+            <Grid x:Name="CustomSourceRow" Margin="0,4,0,0" Visibility="Collapsed">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="170" />
+                    <ColumnDefinition Width="*" />
+                </Grid.ColumnDefinitions>
+                <TextBlock x:Name="CustomSourceNameText" Grid.Column="0" VerticalAlignment="Center" />
+                <TextBlock x:Name="CustomSourceUrlText" Grid.Column="1" VerticalAlignment="Center" TextWrapping="Wrap" />
             </Grid>
 
             <!-- 启用的来源 -->
@@ -179,9 +251,10 @@
                        Text="GitHub 只用于检查各 mod 的更新，不会作为「在线 Mod」的来源出现。"
                        TextWrapping="Wrap" />
 
-            <!-- 默认站点（ADOFAITools） -->
+            </StackPanel></Border>
+            <Border Style="{StaticResource SettingsCard}"><StackPanel>
             <TextBlock x:Name="SiteSectionTitle"
-                       Margin="0,32,0,8"
+                       Margin="0,0,0,12"
                        FontSize="16"
                        FontWeight="SemiBold"
                        Text="ADOFAITools" />
@@ -224,7 +297,9 @@
                        TextWrapping="Wrap" />
 
             <!-- 自定义站点 -->
-            <TextBlock Margin="0,32,0,8" FontSize="16" FontWeight="SemiBold" Text="自定义站点" />
+            </StackPanel></Border>
+            <Border Style="{StaticResource SettingsCard}"><StackPanel>
+            <TextBlock Style="{StaticResource CardTitle}" Text="自定义站点" />
             <TextBlock Margin="0,0,0,8"
                        FontSize="12"
                        Opacity="0.6"
@@ -245,8 +320,14 @@
                             PasswordChanged="CustomSiteKey_Changed"
                             RevealButtonEnabled="True" />
 
-            <!-- 更新检查 -->
-            <TextBlock Margin="0,32,0,8" FontSize="16" FontWeight="SemiBold" Text="更新检查" />
+            </StackPanel></Border>
+        </StackPanel>
+        </ScrollViewer>
+        <ScrollViewer Grid.Row="2" svc:SmoothScroll.IsEnabled="True" VerticalScrollBarVisibility="Auto"
+                      x:Name="UpdatesGroup" Visibility="Collapsed">
+        <StackPanel>
+            <Border Style="{StaticResource SettingsCard}"><StackPanel>
+            <TextBlock Style="{StaticResource CardTitle}" Text="更新检查" />
             <CheckBox x:Name="CheckOnStartupBox"
                       Checked="CheckOnStartup_Changed"
                       Content="打开软件时自动检查更新"
@@ -254,7 +335,7 @@
             <TextBlock Margin="0,8,0,0"
                        FontSize="12"
                        Opacity="0.6"
-                       Text="检查时会查询「启用的来源」里勾选的站点，以及 GitHub（可在上面关掉）。版本取更高的那个；GitHub 在国内可能连不上，连不上会自动忽略。"
+                       Text="检查 Mod 更新时会查询「Mod 来源」中启用的站点。GitHub 仅参与更新检查，可在来源中单独关闭。"
                        TextWrapping="Wrap" />
 
             <!-- 其它 -->
@@ -265,8 +346,9 @@
                            Content="重新运行首次使用向导" />
             </StackPanel>
 
-            <!-- 关于 -->
-            <TextBlock Margin="0,32,0,8" FontSize="16" FontWeight="SemiBold" Text="关于" />
+            </StackPanel></Border>
+            <Border Style="{StaticResource SettingsCard}"><StackPanel>
+            <TextBlock Style="{StaticResource CardTitle}" Text="关于 Aurora" />
             <StackPanel Orientation="Horizontal">
                 <TextBlock x:Name="AppVersionText"
                            VerticalAlignment="Center"
@@ -304,8 +386,13 @@
                        Opacity="0.5"
                        TextWrapping="Wrap" />
 
-            <!-- 诊断与反馈 -->
-            <TextBlock Margin="0,32,0,8" FontSize="16" FontWeight="SemiBold" Text="诊断与反馈" />
+            </StackPanel></Border>
+        </StackPanel>
+        </ScrollViewer>
+        <ScrollViewer Grid.Row="2" svc:SmoothScroll.IsEnabled="True" VerticalScrollBarVisibility="Auto"
+                      x:Name="DiagnosticsGroup" Visibility="Collapsed">
+            <Border Style="{StaticResource SettingsCard}" VerticalAlignment="Top"><StackPanel>
+            <TextBlock Style="{StaticResource CardTitle}" Text="诊断与反馈" />
             <CheckBox x:Name="DiagnosticLogBox"
                       Checked="DiagnosticLog_Changed"
                       Content="记录诊断日志（反馈问题时用，默认开启）"
@@ -332,6 +419,7 @@
                        FontSize="12"
                        Opacity="0.75"
                        TextWrapping="Wrap" />
-        </StackPanel>
-    </ScrollViewer>
+            </StackPanel></Border>
+        </ScrollViewer>
+    </Grid>
 </Page>

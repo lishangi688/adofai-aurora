@@ -39,7 +39,9 @@ public sealed record RemoteVersion(
     bool IsBeta,
     IReadOnlyList<string> Platforms,
     /// <summary>源直接给了链接时用它（TUF）；为 null 表示要再调接口拿（modlist）。</summary>
-    string? DirectUrl);
+    string? DirectUrl,
+    DateTime? PublishedAt = null,
+    DateTime? CreatedAt = null);
 
 /// <summary>归一化后的 mod（列表用）。</summary>
 public sealed record RemoteMod(
@@ -68,7 +70,7 @@ public sealed record RemoteModPage(IReadOnlyList<RemoteMod> Items, int Total, in
 
 public sealed record RemoteModDetail(RemoteMod Mod, string? Description, IReadOnlyList<RemoteVersion> Versions);
 
-/// <summary>已解析出的下载文件（后续要过一遍 <see cref="SourceHttp.ProbeAsync"/> 校验）。</summary>
+/// <summary>已解析出的下载文件。安装时直接校验下载响应，独立来源测试可用 ProbeAsync 探测。</summary>
 public sealed record RemoteDownload(string Url, string FileName, long Size, string? ContentType, bool IsArchive)
 {
     /// <summary>没有校验信息时就当"未知/可疑"，让调用方自己去判断。</summary>
@@ -144,14 +146,14 @@ public static class ModLoaderHeuristics
 
         var name = fileName.ToLowerInvariant();
 
-        if (name.Contains("melonloader") || name.Contains("melon"))
+        if (name.Contains("melonloader"))
         {
             return true;
         }
 
         foreach (var token in name.Split(['_', '-', '.', ' ', '(', ')'], StringSplitOptions.RemoveEmptyEntries))
         {
-            if (token == "ml")
+            if (token is "ml" or "melon")
             {
                 return true;
             }
@@ -234,7 +236,7 @@ public static class SourceHttp
     ///    而路径最后一段可能是 GUID；
     /// ② 普通直链就看路径最后一段。
     /// </summary>
-    private static string ExtractFileNameFromUrl(string url)
+    internal static string ExtractFileNameFromUrl(string url)
     {
         try
         {
@@ -283,8 +285,20 @@ public static class SourceHttp
         // 又比 20 秒更容得下"慢但能通"的站点。失败时会退回上次的缓存，不会白屏。
         var client = new HttpClient(handler) { Timeout = TimeSpan.FromSeconds(30) };
         client.DefaultRequestHeaders.UserAgent.ParseAdd(
-            "Aurora/0.1.6 (+https://github.com/lishangi688/adofai-aurora)");
+            $"Aurora/{AppUpdateService.CurrentVersion} (+https://github.com/lishangi688/adofai-aurora)");
         return client;
+    }
+
+    internal static bool LooksLikeArchive(string? contentType, string finalName)
+    {
+        // 部分来源的跳转落在发布页，即使地址以 .zip 结尾也不能安装网页。
+        if (string.Equals(contentType, "text/html", StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(contentType, "application/xhtml+xml", StringComparison.OrdinalIgnoreCase)) return false;
+
+        return finalName.EndsWith(".zip", StringComparison.OrdinalIgnoreCase) ||
+            (contentType != null && (contentType.Contains("zip", StringComparison.OrdinalIgnoreCase) ||
+                contentType.Contains("octet-stream", StringComparison.OrdinalIgnoreCase) ||
+                contentType.Contains("compressed", StringComparison.OrdinalIgnoreCase)));
     }
 
     /// <summary>
@@ -339,12 +353,7 @@ public static class SourceHttp
 
                 // 判断"是不是压缩包"只看证据：Content-Type + 最终 URL 的后缀。
                 // 注意：不能用兜底文件名来判断，否则会把跳到网页的情况误判成压缩包。
-                var isArchive =
-                    (contentType is not null
-                     && (contentType.Contains("zip", StringComparison.OrdinalIgnoreCase)
-                         || contentType.Contains("octet-stream", StringComparison.OrdinalIgnoreCase)
-                         || contentType.Contains("compressed", StringComparison.OrdinalIgnoreCase)))
-                    || finalName.EndsWith(".zip", StringComparison.OrdinalIgnoreCase);
+                var isArchive = LooksLikeArchive(contentType, finalName);
 
                 var displayName = finalName.Contains('.') ? finalName : fallbackName;
                 return new RemoteDownload(current, displayName, size, contentType, isArchive);
@@ -365,7 +374,9 @@ public static class SourceHttp
 public static class SourceCache
 {
     private static readonly Dictionary<string, (DateTime Expires, string Body)> Memory = new(StringComparer.Ordinal);
-    private static readonly Dictionary<string, string> Stale = new(StringComparer.Ordinal);
+    private const int MaxEntries = 400;
+    private const long MaxChars = 8 * 1024 * 1024;
+    private static long _chars;
 
     /// <summary>可选的磁盘缓存读（返回 null 表示没有）。</summary>
     public static Func<string, TimeSpan, string?>? DiskRead { get; set; }
@@ -399,9 +410,9 @@ public static class SourceCache
     {
         lock (Memory)
         {
-            if (Stale.TryGetValue(key, out var stale))
+            if (Memory.TryGetValue(key, out var stale))
             {
-                body = stale;
+                body = stale.Body;
                 return true;
             }
         }
@@ -422,7 +433,7 @@ public static class SourceCache
         lock (Memory)
         {
             Memory.Clear();
-            Stale.Clear();
+            _chars = 0;
         }
     }
 
@@ -430,17 +441,17 @@ public static class SourceCache
     {
         lock (Memory)
         {
-            Memory[key] = (DateTime.UtcNow.Add(ttl), body);
-            Stale[key] = body;
-
-            // 简单的容量保护，避免长时间运行后无限增长
-            if (Memory.Count > 400)
+            // 新鲜与过期响应共用容量限制；优先淘汰已过期或最早到期的条目。
+            if (Memory.Remove(key, out var previous)) _chars -= previous.Body.Length;
+            if (body.Length > MaxChars) return;
+            while (Memory.Count >= MaxEntries || _chars + body.Length > MaxChars)
             {
-                foreach (var old in Memory.Where(kv => kv.Value.Expires <= DateTime.UtcNow).Select(kv => kv.Key).ToList())
-                {
-                    Memory.Remove(old);
-                }
+                var oldest = Memory.MinBy(pair => pair.Value.Expires);
+                _chars -= oldest.Value.Body.Length;
+                Memory.Remove(oldest.Key);
             }
+            Memory[key] = (DateTime.UtcNow.Add(ttl), body);
+            _chars += body.Length;
         }
     }
 }

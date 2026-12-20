@@ -23,9 +23,6 @@ public static class SmoothScroll
     /// <summary>每格滚轮滚动的像素数。</summary>
     private const double PixelsPerNotch = 90;
 
-    /// <summary>指数逼近的时间常数（秒），越小越"跟手"。</summary>
-    private const double TimeConstant = 0.075;
-
     /// <summary>小于该距离就直接到位。</summary>
     private const double MinStep = 0.5;
 
@@ -178,7 +175,7 @@ public static class SmoothScroll
                 return;
             }
 
-            if (SmoothScrollBy(target, e.Delta))
+            if (SmoothScrollBy(target, e.Delta, sender as ItemsControl))
             {
                 e.Handled = true;
             }
@@ -190,7 +187,7 @@ public static class SmoothScroll
         }
     }
 
-    private static bool SmoothScrollBy(ScrollViewer target, int delta)
+    private static bool SmoothScrollBy(ScrollViewer target, int delta, ItemsControl? owner = null)
     {
         var max = target.ScrollableHeight;
         if (max <= MinStep)
@@ -205,12 +202,22 @@ public static class SmoothScroll
             state.Target = target.VerticalOffset;
         }
 
-        // 按项滚动的控件（CanContentScroll=true）偏移量单位是"项"，不能按像素算。
-        var step = target.CanContentScroll ? 1.0 : PixelsPerNotch;
+        // CanContentScroll 只表示由面板负责滚动；虚拟化列表的偏移单位由 ScrollUnit 决定。
+        owner ??= target.TemplatedParent as ItemsControl;
+        var byItem = target.CanContentScroll && (owner is null || VirtualizingPanel.GetScrollUnit(owner) == ScrollUnit.Item);
+        var step = byItem ? 1.0 : PixelsPerNotch;
 
-        state.Target = Math.Clamp(state.Target - delta / 120.0 * step, 0, max);
+        var next = Math.Clamp(state.Target - delta / 120.0 * step, 0, max);
+        // 到达边界后继续向外滚动仍要消费事件，避免外层跟滚，无需再订阅渲染回调。
+        if (next == state.Target) return true;
+        state.Target = next;
 
-        StartAnimation(target, state);
+        if (!Aurora.Motion.SpringMotion.Enabled)
+        {
+            target.ScrollToVerticalOffset(state.Target);
+            return true;
+        }
+        StartAnimation(target, state, owner);
         return true;
     }
 
@@ -255,7 +262,7 @@ public static class SmoothScroll
         return LogicalTreeHelper.GetParent(node);
     }
 
-    private static void StartAnimation(ScrollViewer scrollViewer, ScrollState state)
+    private static void StartAnimation(ScrollViewer scrollViewer, ScrollState state, ItemsControl? owner)
     {
         if (state.Running)
         {
@@ -263,33 +270,41 @@ public static class SmoothScroll
         }
 
         state.Running = true;
-        state.LastTime = 0;
+        // 列表直接更新负责滚动的面板，避免每一帧向 ScrollViewer 排队一次滚动命令。
+        var panel = owner is ListBox && scrollViewer.CanContentScroll
+            ? FindVisualChild<VirtualizingStackPanel>(scrollViewer) : null;
+        void SetOffset(double offset)
+        {
+            if (panel?.ScrollOwner == scrollViewer) panel.SetVerticalOffset(offset);
+            else scrollViewer.ScrollToVerticalOffset(offset);
+        }
+        TimeSpan? lastFrame = null;
+        // 独立累积小数位移，避免高刷新率下布局取整导致动画停在终点前。
+        var motion = new Aurora.Motion.ScrollMotion(scrollViewer.VerticalOffset);
 
         void OnRendering(object? sender, EventArgs args)
         {
-            var now = args is RenderingEventArgs rendering ? rendering.RenderingTime.TotalSeconds : 0;
-            var dt = state.LastTime <= 0 ? 0.016 : now - state.LastTime;
-            state.LastTime = now;
+            // 布局期间可能在相同的呈现时间收到多次回调。只在帧时间前进时更新一次偏移。
+            if (args is not RenderingEventArgs rendering) return;
+            var now = rendering.RenderingTime;
+            if (scrollViewer.IsLoaded && now == lastFrame) return;
+            var dt = lastFrame.HasValue ? (now - lastFrame.Value).TotalSeconds : 0;
+            lastFrame = now;
+            state.Target = Math.Min(state.Target, scrollViewer.ScrollableHeight);
+            var diff = state.Target - motion.Position;
 
-            // 帧间隔异常（切后台等）时不跳变
-            dt = Math.Clamp(dt, 0.001, 0.05);
-
-            var current = scrollViewer.VerticalOffset;
-            var diff = state.Target - current;
-
-            if (Math.Abs(diff) <= MinStep)
+            if (!scrollViewer.IsLoaded || !Aurora.Motion.SpringMotion.Enabled || Math.Abs(diff) <= MinStep)
             {
-                scrollViewer.ScrollToVerticalOffset(state.Target);
+                if (scrollViewer.IsLoaded) SetOffset(state.Target);
                 CompositionTarget.Rendering -= state.Handler!;
                 state.Handler = null;
                 state.Running = false;
-                state.LastTime = 0;
                 return;
             }
 
-            // 与帧率无关的指数逼近
-            var factor = 1 - Math.Exp(-dt / TimeConstant);
-            scrollViewer.ScrollToVerticalOffset(current + diff * factor);
+            // 首帧只建立时间基准，切回前台时限制单次位移。
+            if (dt <= 0) return;
+            SetOffset(motion.Advance(state.Target, dt));
         }
 
         state.Handler = OnRendering;
@@ -336,8 +351,6 @@ public static class SmoothScroll
     private sealed class ScrollState
     {
         public double Target;
-
-        public double LastTime;
 
         public bool Running;
 

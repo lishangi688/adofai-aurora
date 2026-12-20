@@ -8,6 +8,8 @@ public partial class TextInputDialog : FluentWindow
     public TextInputDialog(string title, string prompt, string initialText = "")
     {
         InitializeComponent();
+        MaxHeight = SystemParameters.WorkArea.Height;
+        AuroraMotion.Dialog(this);
 
         Title = title;
         TitleBarControl.Title = title;

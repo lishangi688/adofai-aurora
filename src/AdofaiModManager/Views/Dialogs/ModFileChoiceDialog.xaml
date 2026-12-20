@@ -4,7 +4,7 @@
                 xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml"
                 Title="选择要更新的文件"
                 Icon="pack://application:,,,/Assets/app.ico"
-                Width="560"
+                Width="600" Background="{DynamicResource CanvasBrush}"
                 SizeToContent="Height"
                 ResizeMode="NoResize"
                 ShowInTaskbar="False"
@@ -16,7 +16,9 @@
     <Grid>
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
             <RowDefinition Height="*" />
+            <RowDefinition Height="Auto" />
         </Grid.RowDefinitions>
 
         <ui:TitleBar x:Name="TitleBarControl" Grid.Row="0" Title="选择要更新的文件">
@@ -25,11 +27,11 @@
             </ui:TitleBar.Icon>
         </ui:TitleBar>
 
-        <StackPanel Grid.Row="1" Margin="24,8,24,20">
+        <StackPanel Grid.Row="1" Margin="24,8,24,0">
             <TextBlock x:Name="ModNameText"
-                       FontSize="16"
+                       FontSize="20"
                        FontWeight="SemiBold"
-                       TextWrapping="Wrap" />
+                       TextTrimming="CharacterEllipsis" ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}" />
             <TextBlock x:Name="HeadlineText"
                        Margin="0,4,0,0"
                        FontSize="13"
@@ -39,10 +41,12 @@
                        FontSize="12"
                        Opacity="0.6"
                        TextWrapping="Wrap"
-                       Text="同一个版本提供多个文件时，请选择要安装的那一个。选择会记住，下次更新同名变体会自动预选。" />
+                       Text="下次更新时，Aurora 会优先选中同一类型的文件。" />
 
-            <ListBox x:Name="FileList"
-                     Margin="0,14,0,0"
+        </StackPanel>
+            <ListBox Grid.Row="2" x:Name="FileList"
+                     Background="Transparent" BorderThickness="0" Padding="0"
+                     Margin="24,14,24,0"
                      MinHeight="72"
                      MaxHeight="330"
                      SelectionMode="Single"
@@ -53,7 +57,6 @@
                         <Setter Property="HorizontalContentAlignment" Value="Stretch" />
                         <Setter Property="Padding" Value="0" />
                         <Setter Property="Margin" Value="0,0,0,8" />
-                        <Setter Property="FocusVisualStyle" Value="{x:Null}" />
                         <Setter Property="Template">
                             <Setter.Value>
                                 <ControlTemplate TargetType="ListBoxItem">
@@ -65,20 +68,18 @@
                 </ListBox.ItemContainerStyle>
                 <ListBox.ItemTemplate>
                     <DataTemplate>
-                        <Border BorderThickness="1" CornerRadius="8" Padding="14,11">
+                        <Border Padding="14,11">
                             <Border.Style>
-                                <Style TargetType="Border">
-                                    <Setter Property="Background" Value="{DynamicResource AmmCardBackgroundBrush}" />
-                                    <Setter Property="BorderBrush" Value="{DynamicResource AmmCardBorderBrush}" />
+                                <Style TargetType="Border" BasedOn="{StaticResource Surface}">
                                     <Style.Triggers>
                                         <DataTrigger Binding="{Binding IsMouseOver, RelativeSource={RelativeSource AncestorType=ListBoxItem}}"
                                                      Value="True">
-                                            <Setter Property="Background" Value="{DynamicResource AmmCardHoverBrush}" />
+                                            <Setter Property="Background" Value="{DynamicResource HoverBrush}" />
                                         </DataTrigger>
                                         <DataTrigger Binding="{Binding IsSelected, RelativeSource={RelativeSource AncestorType=ListBoxItem}}"
                                                      Value="True">
-                                            <Setter Property="Background" Value="{DynamicResource AmmCardSelectedBrush}" />
-                                            <Setter Property="BorderBrush" Value="{DynamicResource AccentFillColorDefaultBrush}" />
+                                            <Setter Property="Background" Value="{DynamicResource SelectionBrush}" />
+                                            <Setter Property="BorderBrush" Value="{DynamicResource SignalBrush}" />
                                         </DataTrigger>
                                     </Style.Triggers>
                                 </Style>
@@ -98,7 +99,7 @@
                                            Grid.Column="0"
                                            FontWeight="SemiBold"
                                            Text="{Binding Name, Mode=OneWay}"
-                                           TextTrimming="CharacterEllipsis" />
+                                           TextWrapping="Wrap" />
                                 <TextBlock Grid.Row="1"
                                            Grid.Column="0"
                                            Margin="0,4,0,0"
@@ -132,12 +133,11 @@
                 </ListBox.ItemTemplate>
             </ListBox>
 
-            <StackPanel Margin="0,18,0,0"
+            <StackPanel Grid.Row="3" Margin="0,18,24,20"
                         HorizontalAlignment="Right"
                         Orientation="Horizontal">
-                <ui:Button Margin="0,0,8,0" Click="Cancel_Click" Content="取消" />
-                <ui:Button Appearance="Primary" Click="Ok_Click" Content="更新" />
+                <ui:Button MinWidth="88" IsCancel="True" Margin="0,0,8,0" Click="Cancel_Click" Content="取消" />
+                <ui:Button MinWidth="88" IsDefault="True" Appearance="Primary" Click="Ok_Click" Content="更新" />
             </StackPanel>
-        </StackPanel>
     </Grid>
 </ui:FluentWindow>

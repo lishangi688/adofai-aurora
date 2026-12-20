@@ -19,6 +19,8 @@ public partial class ModFileChoiceDialog : FluentWindow
         string? preferredKey)
     {
         InitializeComponent();
+        MaxHeight = SystemParameters.WorkArea.Height;
+        AuroraMotion.Dialog(this);
 
         ModNameText.Text = modName;
         HeadlineText.Text = string.IsNullOrWhiteSpace(version)
@@ -32,6 +34,7 @@ public partial class ModFileChoiceDialog : FluentWindow
                        ?? files.FirstOrDefault();
 
         FileList.SelectedItem = selected;
+        if (selected is not null) Loaded += (_, _) => FileList.ScrollIntoView(selected);
     }
 
     public ModVersionFile? Selected => FileList.SelectedItem as ModVersionFile;

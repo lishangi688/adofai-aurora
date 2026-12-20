@@ -181,7 +181,8 @@ public sealed class ModlistSource : IRemoteSource
             GameVersion: Json.Text(version, "gameVersion"),
             IsBeta: Json.Bool(version, "isBeta"),
             Platforms: Json.Strings(version, "availablePlatforms", "name"),
-            DirectUrl: null);   // 被接口剥掉了，只能走 /download
+            DirectUrl: null,   // 被接口剥掉了，只能走 /download
+            CreatedAt: Json.DateTime(version, "createdAt"));
 
     private static string AuthorName(JsonElement mod)
     {

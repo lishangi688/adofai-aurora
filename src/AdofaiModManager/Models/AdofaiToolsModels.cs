@@ -4,6 +4,15 @@ using System.Windows.Media;
 
 namespace AdofaiModManager.Models;
 
+public sealed record ModDate(string Action, DateTime Time)
+{
+    public string Label => $"{Action} {Time.ToLocalTime():yyyy-MM-dd}";
+    public string Tooltip => $"{Action}于 {Time.ToLocalTime():yyyy-MM-dd HH:mm:ss}（本地时间）";
+
+    internal static ModDate? From(string action, DateTime? time) =>
+        time is { Year: > 1 } value ? new(action, value) : null;
+}
+
 public sealed class ModListPage
 {
     public List<ModListItem> Items { get; set; } = [];
@@ -75,6 +84,10 @@ public sealed class ModListItem : INotifyPropertyChanged
 
     public DateTime? UpdatedAt { get; set; }
 
+    [JsonIgnore] public bool IsUploadDate { get; init; }
+    [JsonIgnore] public ModDate? ListDate => ModDate.From("发布", LatestVersion?.PublishedAt)
+        ?? ModDate.From(IsUploadDate ? "上传" : "更新", UpdatedAt);
+
     // ---- UI 辅助 ----
     [JsonIgnore]
     public string Initial => string.IsNullOrWhiteSpace(DisplayName) ? "?" : DisplayName.Trim()[..1].ToUpperInvariant();
@@ -96,7 +109,16 @@ public sealed class ModListItem : INotifyPropertyChanged
 
     /// <summary>本地状态（已安装 / 可更新），由页面在加载后填入。</summary>
     [JsonIgnore]
-    public string? LocalState { get; set; }
+    public string? LocalState
+    {
+        get;
+        set
+        {
+            if (field == value) return;
+            field = value;
+            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(LocalState)));
+        }
+    }
 
     /// <summary>图标（页面异步加载后填入）。</summary>
     [JsonIgnore]
@@ -187,6 +209,9 @@ public sealed class ModVersion
     public List<ModVersionFile> Files { get; set; } = [];
 
     public DateTime? PublishedAt { get; set; }
+
+    [JsonIgnore] public DateTime? CreatedAt { get; init; }
+    [JsonIgnore] public ModDate? VersionDate => ModDate.From("发布", PublishedAt) ?? ModDate.From("创建", CreatedAt);
 }
 
 public sealed class ModVersionFile

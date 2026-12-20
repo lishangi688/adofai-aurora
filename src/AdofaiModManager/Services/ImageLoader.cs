@@ -20,13 +20,22 @@ public static class ImageLoader
 
     private static readonly HttpClient Http = CreateHttpClient();
 
-    private static readonly ConcurrentDictionary<string, ImageSource?> Memory = new();
+    private readonly record struct Key(string Url, int Edge);
+    private static readonly ConcurrentDictionary<Key, Lazy<Task<ImageSource?>>> Pending = new();
+    private static readonly SemaphoreSlim Slots = new(4);
+    private static readonly Dictionary<Key, (BitmapSource Image, long Cost, DateTime Expires)> Memory = [];
+    private static long _bytes;
+    private const long Budget = 32 * 1024 * 1024;
 
     private static readonly ConcurrentDictionary<string, DateTime> Failures = new();
 
     private static readonly TimeSpan FailureRetryDelay = TimeSpan.FromMinutes(3);
 
-    public static async Task<ImageSource?> LoadAsync(string? url, CancellationToken ct = default)
+    public static Task<ImageSource?> LoadAsync(string? url, CancellationToken ct = default) => LoadAsync(url, 192, ct);
+
+    internal static Task<ImageSource?> LoadArticleAsync(string? url) => LoadAsync(url, 1520, default);
+
+    private static async Task<ImageSource?> LoadAsync(string? url, int edge, CancellationToken ct)
     {
         if (string.IsNullOrWhiteSpace(url) ||
             !Uri.TryCreate(url, UriKind.Absolute, out var uri) ||
@@ -35,9 +44,11 @@ public static class ImageLoader
             return null;
         }
 
-        if (Memory.TryGetValue(url, out var cached))
+        if (ct.IsCancellationRequested) return null;
+        var key = new Key(url, edge);
+        lock (Memory)
         {
-            return cached;
+            if (Memory.TryGetValue(key, out var cached) && cached.Expires > DateTime.UtcNow) return cached.Image;
         }
 
         // 最近失败过的地址先歇一会儿（坏链接不必每次刷新列表都重新等 30 秒超时）
@@ -46,19 +57,63 @@ public static class ImageLoader
             return null;
         }
 
+        var work = Pending.GetOrAdd(key, k => new Lazy<Task<ImageSource?>>(() => LoadSharedAsync(k, uri)));
+        // 取消只影响当前等待者，其他页面仍可复用同一请求。
+        try { return await work.Value.WaitAsync(ct).ConfigureAwait(false); }
+        catch (OperationCanceledException) { return null; }
+    }
+
+    private static async Task<ImageSource?> LoadSharedAsync(Key key, Uri uri)
+    {
+        await Task.CompletedTask.ConfigureAwait(ConfigureAwaitOptions.ForceYielding);
+        await Slots.WaitAsync().ConfigureAwait(false);
+        try { return await ReadAsync(key, uri); }
+        catch (Exception) { return null; }
+        finally
+        {
+            Pending.TryRemove(key, out _);
+            Slots.Release();
+        }
+    }
+
+    private static BitmapSource Remember(Key key, BitmapSource image, DateTime expires)
+    {
+        var cost = (long)image.PixelWidth * image.PixelHeight * Math.Max(4, (image.Format.BitsPerPixel + 7) / 8);
+        lock (Memory)
+        {
+            if (Memory.Remove(key, out var previous)) _bytes -= previous.Cost;
+            while (Memory.Count > 0 && (_bytes + cost > Budget || Memory.Count >= 512))
+            {
+                var oldest = Memory.MinBy(pair => pair.Value.Expires);
+                _bytes -= oldest.Value.Cost;
+                Memory.Remove(oldest.Key);
+            }
+            if (cost <= Budget)
+            {
+                Memory[key] = (image, cost, expires);
+                _bytes += cost;
+            }
+        }
+        return image;
+    }
+
+    private static async Task<ImageSource?> ReadAsync(Key key, Uri uri)
+    {
+        var url = key.Url;
+        var ct = CancellationToken.None;
         var file = Path.Combine(AppPaths.IconCacheDirectory, ApiCache.Hash(url) + ".img");
 
         // 1) 磁盘缓存（未过期）
-        if (File.Exists(file) && DateTime.UtcNow - File.GetLastWriteTimeUtc(file) < CacheTtl)
+        var expires = File.GetLastWriteTimeUtc(file) + CacheTtl;
+        if (expires > DateTime.UtcNow)
         {
             var bytes = await TryReadAsync(file, ct);
             if (bytes is not null)
             {
-                var fromDisk = Decode(bytes);
+                var fromDisk = Decode(bytes, key.Edge);
                 if (fromDisk is not null)
                 {
-                    Memory[url] = fromDisk;
-                    return fromDisk;
+                    return Remember(key, fromDisk, expires);
                 }
             }
         }
@@ -67,12 +122,11 @@ public static class ImageLoader
         try
         {
             var data = await Http.GetByteArrayAsync(uri, ct);
-            var image = Decode(data);
+            var image = Decode(data, key.Edge);
             if (image is not null)
             {
                 await TryWriteAsync(file, data, ct);
-                Memory[url] = image;
-                return image;
+                return Remember(key, image, DateTime.UtcNow + CacheTtl);
             }
         }
         catch
@@ -84,10 +138,9 @@ public static class ImageLoader
         if (File.Exists(file))
         {
             var bytes = await TryReadAsync(file, ct);
-            if (bytes is not null && Decode(bytes) is { } stale)
+            if (bytes is not null && Decode(bytes, key.Edge) is { } stale)
             {
-                Memory[url] = stale;
-                return stale;
+                return Remember(key, stale, DateTime.UtcNow + FailureRetryDelay);
             }
         }
 
@@ -120,9 +173,13 @@ public static class ImageLoader
         try
         {
             Directory.CreateDirectory(AppPaths.IconCacheDirectory);
-            var temp = path + ".tmp";
-            await File.WriteAllBytesAsync(temp, data, ct);
-            File.Move(temp, path, true);
+            var temp = path + $".{Guid.NewGuid():N}.tmp";
+            try
+            {
+                await File.WriteAllBytesAsync(temp, data, ct);
+                File.Move(temp, path, true);
+            }
+            finally { File.Delete(temp); }
         }
         catch
         {
@@ -130,20 +187,30 @@ public static class ImageLoader
         }
     }
 
-    private static ImageSource? Decode(byte[] bytes)
+    internal static BitmapSource? Decode(byte[] bytes, int edge)
     {
         try
         {
             using var stream = new MemoryStream(bytes);
+            var frame = BitmapDecoder.Create(stream, BitmapCreateOptions.DelayCreation | BitmapCreateOptions.IgnoreColorProfile,
+                BitmapCacheOption.None).Frames[0];
+            var width = frame.PixelWidth;
+            var height = frame.PixelHeight;
+            if (width <= 0 || height <= 0 || (long)width * height > 64_000_000) return null;
+            stream.Position = 0;
             var bitmap = new BitmapImage();
             bitmap.BeginInit();
+            if (width >= height && width > edge) bitmap.DecodePixelWidth = edge;
+            else if (height > edge) bitmap.DecodePixelHeight = edge;
             bitmap.CacheOption = BitmapCacheOption.OnLoad;
             // 忽略颜色配置，避免个别图片在取 ColorContexts 时抛异常
             bitmap.CreateOptions = BitmapCreateOptions.IgnoreColorProfile;
             bitmap.StreamSource = stream;
             bitmap.EndInit();
-            bitmap.Freeze();
-            return bitmap;
+            // BitmapImage.StreamSource 会保留原始文件；只缓存独立的像素副本。
+            var pixels = new WriteableBitmap(bitmap);
+            pixels.Freeze();
+            return pixels;
         }
         catch
         {

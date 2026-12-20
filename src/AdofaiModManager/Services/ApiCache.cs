@@ -32,9 +32,13 @@ public static class ApiCache
         {
             Directory.CreateDirectory(AppPaths.ApiCacheDirectory);
             var path = PathFor(key);
-            var temp = path + ".tmp";
-            File.WriteAllText(temp, JsonSerializer.Serialize(value));
-            File.Move(temp, path, true);
+            var temp = path + $".{Guid.NewGuid():N}.tmp";
+            try
+            {
+                File.WriteAllText(temp, JsonSerializer.Serialize(value));
+                File.Move(temp, path, true);
+            }
+            finally { File.Delete(temp); }
         }
         catch
         {

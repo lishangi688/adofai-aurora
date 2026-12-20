@@ -74,9 +74,8 @@ public static class AppUpdateService
 
     private static readonly HttpClient Http = CreateHttpClient();
 
-    /// <summary>当前版本，例如 "0.1"。</summary>
-    public static string CurrentVersion =>
-        FormatVersion(Assembly.GetExecutingAssembly().GetName().Version);
+    /// <summary>保留补丁位（0.2.0），兼容历史四段版本号。</summary>
+    public static string CurrentVersion => FormatVersion(Assembly.GetExecutingAssembly().GetName().Version);
 
     /// <summary>发布页（GitHub Releases）。</summary>
     public static string ReleasesPageUrl =>
@@ -325,10 +324,11 @@ public static class AppUpdateService
                 return null;
             }
 
-            var version = PickNewestVersion(detail);
+            var newest = NewerSiteVersion(detail, CurrentVersion);
+            var version = newest?.VersionId;
 
             AppPaths.AppendDebugLog(
-                $"[appupdate] 资源站条目：{detail.DisplayName}（slug={detail.Slug}）版本={version ?? "-"}");
+                $"[appupdate] 资源站条目：{detail.DisplayName}（slug={detail.Slug}）可更新版本={version ?? "无"}");
 
             if (string.IsNullOrWhiteSpace(version))
             {
@@ -342,11 +342,6 @@ public static class AppUpdateService
             string? downloadUrl = null;
             string? fileName = null;
             string? sha256 = null;
-
-            var newest = detail.Versions
-                .Where(v => !string.IsNullOrWhiteSpace(v.VersionId))
-                .OrderByDescending(v => v.VersionId!, Comparer<string>.Create(KernelService.CompareVersions))
-                .FirstOrDefault();
 
             var selectedFile = SelectSiteFile(newest, Distribution);
             if (selectedFile is { } file && !string.IsNullOrWhiteSpace(file.Id))
@@ -473,18 +468,19 @@ public static class AppUpdateService
     }
 
     /// <summary>接口返回的 versions 不一定按新到旧排序，这里自己挑最新的。</summary>
-    private static string? PickNewestVersion(ToolDetail detail) =>
+    // 同版或旧版无需申请下载意图，版本号和文件始终来自同一条记录。
+    internal static ToolVersion? NewerSiteVersion(ToolDetail detail, string current) =>
         detail.Versions
-            .Where(v => !string.IsNullOrWhiteSpace(v.VersionId))
+            .Where(v => !string.IsNullOrWhiteSpace(v.VersionId) && KernelService.CompareVersions(v.VersionId, current) > 0)
             .OrderByDescending(v => v.VersionId!, Comparer<string>.Create(KernelService.CompareVersions))
-            .FirstOrDefault()?.VersionId;
+            .FirstOrDefault();
 
     /// <summary>
     /// 从工具版本的文件列表里，按当前安装形态选一个：
     /// 安装版优先 Setup.exe，绿色版优先普通 zip，合并包作为兼容回退。
     /// 资源站没有文件角色字段，只能按文件名判断；发布时文件名必须保持稳定。
     /// </summary>
-    private static ToolVersionFile? SelectSiteFile(ToolVersion? version, AppDistribution distribution)
+    internal static ToolVersionFile? SelectSiteFile(ToolVersion? version, AppDistribution distribution)
     {
         if (version is null)
         {
@@ -519,7 +515,7 @@ public static class AppUpdateService
                ?? files[0];
     }
 
-    private static string FormatVersion(Version? version)
+    internal static string FormatVersion(Version? version)
     {
         if (version is null)
         {
@@ -529,9 +525,9 @@ public static class AppUpdateService
         var text = $"{version.Major}.{version.Minor}";
 
         // 有第四段时第三段必须保留：1.0.0.5 原来会被格式化成 "1.0.5"
-        if (version.Build > 0 || version.Revision > 0)
+        if (version.Build >= 0)
         {
-            text += $".{Math.Max(0, version.Build)}";
+            text += $".{version.Build}";
         }
 
         if (version.Revision > 0)
@@ -545,7 +541,7 @@ public static class AppUpdateService
     private static HttpClient CreateHttpClient()
     {
         var client = new HttpClient { Timeout = TimeSpan.FromSeconds(15) };
-        client.DefaultRequestHeaders.UserAgent.ParseAdd("Aurora/0.1");
+        client.DefaultRequestHeaders.UserAgent.ParseAdd($"Aurora/{CurrentVersion}");
         return client;
     }
 }

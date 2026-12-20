@@ -475,7 +475,7 @@ public partial class MarkdownViewer : UserControl
     {
         try
         {
-            var source = await ImageLoader.LoadAsync(url);
+            var source = await ImageLoader.LoadArticleAsync(url);
             if (source is not null)
             {
                 image.Source = source;

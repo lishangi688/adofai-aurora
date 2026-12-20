@@ -10,13 +10,12 @@
 #   dist\Aurora-v{版本}-win-x64.zip    绿色版压缩包（GitHub 发布用）
 #   dist\installer\Aurora-Setup-{版本}.exe   安装包（GitHub 发布用，需要 -Installer）
 #   dist\Aurora-{版本}-all.zip                        资源站用「合并包」（需要 -Installer）
-#       结构：portable\（绿色版文件） + Setup.exe + 说明.txt + update.json
-#       原因：资源站一个版本只能挂一个 zip，所以把两种形态打在一起；
-#             客户端按自己的形态取用（绿色版用 portable\，安装版取 Setup.exe）。
+#       结构：Aurora\（绿色版文件） + Setup.exe + 说明.txt + update.json
+#       资源站主文件为合并包，另附绿色版 ZIP；旧客户端仍可按安装形态取用合并包。
 #   dist\SHA256SUMS.txt                上面三个文件的 SHA256（需要 -Installer；发版时上传到 GitHub Release）
 
 param(
-    [string]$Version = "0.1.13.6",
+    [string]$Version = "0.2.0",
     [switch]$Installer
 )
 
@@ -108,11 +107,12 @@ if ($LASTEXITCODE -ne 0) { throw 'ISCC 编译失败' }
 Write-Host ''
 Write-Host "==> 4/4 生成资源站用「合并包」" -ForegroundColor Cyan
 
-# 结构：ADOFAI Mod Manager\ + Setup.exe + 说明.txt + update.json
-# 绿色版客户端解压「ADOFAI Mod Manager」文件夹即可；安装版客户端取 Setup.exe 运行。
+# 结构：Aurora\ + Setup.exe + 说明.txt + update.json
+# 绿色版客户端解压「Aurora」文件夹即可；安装版客户端取 Setup.exe 运行。
 # 文件夹刻意用产品全名，方便用户从资源站下载后直接拖到自己想放的位置。
 $portableFolder = 'Aurora'
-$stage = "dist\_allinone"
+# .NET 的文件 API 不跟随 PowerShell 的 Set-Location，统一使用脚本所在仓库的绝对路径。
+$stage = Join-Path $root 'dist\_allinone'
 if (Test-Path $stage) { Remove-Item $stage -Recurse -Force }
 New-Item -ItemType Directory -Path "$stage\$portableFolder" -Force | Out-Null
 
@@ -157,7 +157,7 @@ Remove-Item $stage -Recurse -Force
 # ⚠ 发版时务必把它和安装包、绿色版 zip 一起上传到 GitHub Release。
 Write-Host ''
 Write-Host "==> 生成 SHA256SUMS.txt" -ForegroundColor Cyan
-$sumsPath = 'dist\SHA256SUMS.txt'
+$sumsPath = Join-Path $root 'dist\SHA256SUMS.txt'
 $hashLines = @(
     "dist\Aurora-v$Version-win-x64.zip",
     "dist\installer\Aurora-Setup-$Version.exe",

@@ -49,15 +49,14 @@ public partial class App : Application
             var wizard = new Views.Dialogs.FirstRunWizard();
             wizard.ShowDialog();
 
-            AppServices.Settings.Settings.HasCompletedSetup = true;
-            AppServices.Settings.Save();
+            wizard.CompleteInitialSetup();
         }
 
         var window = new MainWindow();
         MainWindow = window;
 
-        // 应用主题（并在「跟随系统」时监听系统主题变化）
-        ThemeService.Apply(theme, window);
+        // 资源已在首次向导前应用，主窗口只需接入系统主题监听。
+        ThemeService.UpdateWatcher(theme, window);
 
         window.Show();
 

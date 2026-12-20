@@ -4,7 +4,7 @@
                 xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml"
                 Title="安装 / 修复加载器"
                 Icon="pack://application:,,,/Assets/app.ico"
-                Width="560"
+                Width="590" Background="{DynamicResource CanvasBrush}"
                 SizeToContent="Height"
                 ResizeMode="NoResize"
                 ShowInTaskbar="False"
@@ -17,6 +17,7 @@
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto" />
             <RowDefinition Height="*" />
+            <RowDefinition Height="Auto" />
         </Grid.RowDefinitions>
 
         <ui:TitleBar x:Name="TitleBarControl" Grid.Row="0" Title="安装 / 修复加载器">
@@ -25,29 +26,39 @@
             </ui:TitleBar.Icon>
         </ui:TitleBar>
 
-        <StackPanel Grid.Row="1" Margin="24,8,24,20">
-            <TextBlock x:Name="HeadlineText" FontSize="16" FontWeight="SemiBold" Text="选择内核（UnityModManager）来源" />
-            <TextBlock Margin="0,10,0,0"
-                       Opacity="0.85"
-                       TextWrapping="Wrap"
-                       Text="安装 / 修复加载器需要一份 UMM 内核，请选择来源：" />
-
-            <TextBlock Margin="0,12,0,0"
-                       Foreground="#2E9E5B"
-                       TextWrapping="Wrap"
-                       Text="★ 推荐「从 ADOFAITools 获取」：会自动使用最新版本，无需自己下载；ADOFAITools 不可用时会自动改用软件内置内核。" />
-            <TextBlock Margin="0,6,0,0"
-                       Opacity="0.7"
-                       FontSize="12"
-                       TextWrapping="Wrap"
-                       Text="「使用内置内核」：离线可用（内核随软件分发）。　「导入本地 zip」：先从 Nexus Mods 等处下载 UnityModManager 压缩包，再在这里导入。" />
-
-            <StackPanel Margin="0,20,0,0" HorizontalAlignment="Right" Orientation="Horizontal">
-                <ui:Button Margin="0,0,8,0" Click="Cancel_Click" Content="取消" />
-                <ui:Button Margin="0,0,8,0" Click="Bundled_Click" Content="使用内置内核" />
-                <ui:Button Margin="0,0,8,0" Click="Import_Click" Content="导入本地 zip" />
-                <ui:Button Appearance="Primary" Click="Fetch_Click" Content="从 ADOFAITools 获取" />
-            </StackPanel>
+        <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+        <StackPanel Margin="24,8,24,0">
+            <TextBlock x:Name="HeadlineText" FontSize="20" FontWeight="SemiBold" TextWrapping="Wrap" Text="选择 UnityModManager 内核来源" />
+            <TextBlock Style="{StaticResource Caption}" Margin="0,6,0,16" Text="选择来源后开始安装或修复加载器。" />
+            <Border Style="{StaticResource Surface}" Padding="16">
+                <DockPanel>
+                    <ui:Button x:Name="FetchButton" DockPanel.Dock="Right" Appearance="Primary" Width="150" VerticalAlignment="Center" Click="Fetch_Click" Content="从站点获取" />
+                    <StackPanel Margin="0,0,16,0">
+                        <TextBlock FontWeight="SemiBold" Text="ADOFAITools · 推荐" Foreground="{DynamicResource SignalBrush}" />
+                        <TextBlock Style="{StaticResource Caption}" Margin="0,4,0,0" TextWrapping="Wrap" Text="按站点标注的推荐版本安装。站点不可用时，自动改用内置内核。" />
+                    </StackPanel>
+                </DockPanel>
+            </Border>
+            <Border Style="{StaticResource Surface}" Padding="16" Margin="0,10,0,0">
+                <DockPanel>
+                    <ui:Button x:Name="BundledButton" DockPanel.Dock="Right" Width="150" VerticalAlignment="Center" Click="Bundled_Click" Content="使用内置内核" />
+                    <StackPanel Margin="0,0,16,0">
+                        <TextBlock FontWeight="SemiBold" Text="离线安装" />
+                        <TextBlock Style="{StaticResource Caption}" Margin="0,4,0,0" TextWrapping="Wrap" Text="使用随 Aurora 提供的版本，无需联网。" />
+                    </StackPanel>
+                </DockPanel>
+            </Border>
+            <Border Style="{StaticResource Surface}" Padding="16" Margin="0,10,0,0">
+                <DockPanel>
+                    <ui:Button x:Name="ImportButton" DockPanel.Dock="Right" Width="150" VerticalAlignment="Center" Click="Import_Click" Content="导入本地 ZIP" />
+                    <StackPanel Margin="0,0,16,0">
+                        <TextBlock FontWeight="SemiBold" Text="本地压缩包" />
+                        <TextBlock Style="{StaticResource Caption}" Margin="0,4,0,0" TextWrapping="Wrap" Text="选择已下载的 UnityModManager 原版压缩包。" />
+                    </StackPanel>
+                </DockPanel>
+            </Border>
         </StackPanel>
+        </ScrollViewer>
+        <ui:Button Grid.Row="2" x:Name="CancelButton" Margin="0,18,24,20" MinWidth="88" HorizontalAlignment="Right" IsCancel="True" IsDefault="True" Click="Cancel_Click" Content="取消" />
     </Grid>
 </ui:FluentWindow>

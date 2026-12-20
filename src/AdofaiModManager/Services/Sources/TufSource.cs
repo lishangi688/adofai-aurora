@@ -273,6 +273,7 @@ public sealed class TufSource : IRemoteSource
             GameVersion: null,
             IsBeta: false,
             Platforms: platforms,
-            DirectUrl: Json.Text(version, "downloadUrl"));
+            DirectUrl: Json.Text(version, "downloadUrl"),
+            PublishedAt: Json.DateTime(version, "releasedAt"));
     }
 }

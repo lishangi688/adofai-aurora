@@ -224,7 +224,7 @@ public static class AppSelfUpdater
     ///   · 合并包（资源站）：绿色版文件夹（名字由 update.json 指定）+ Setup.exe + update.json
     ///   · 绿色版包（GitHub）：程序文件直接在根目录
     /// </summary>
-    private static bool ExtractPackage(
+    internal static bool ExtractPackage(
         string packagePath,
         string payloadDir,
         out string? manifestVersion,
@@ -685,7 +685,7 @@ public static class AppSelfUpdater
     private static HttpClient CreateHttpClient()
     {
         var client = new HttpClient { Timeout = TimeSpan.FromMinutes(10) };
-        client.DefaultRequestHeaders.UserAgent.ParseAdd("Aurora/0.1");
+        client.DefaultRequestHeaders.UserAgent.ParseAdd($"Aurora/{AppUpdateService.CurrentVersion}");
         return client;
     }
 }

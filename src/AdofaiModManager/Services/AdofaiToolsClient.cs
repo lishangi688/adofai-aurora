@@ -110,13 +110,18 @@ public sealed class AdofaiToolsClient
         return fresh;
     }
 
+    internal string DetailCacheKey(string resourceType, string slug) => ApiCache.Key("detail", _apiRoot, resourceType, slug);
+
+    internal ModDetail? ReadFreshDetail(string resourceType, string slug) =>
+        ApiCache.TryGet<ModDetail>(DetailCacheKey(resourceType, slug), DetailCacheTtl, out var hit) ? hit : null;
+
     public async Task<ModDetail> GetModDetailAsync(string resourceType, string slug, CancellationToken ct = default)
     {
         var url = $"/mods/{Uri.EscapeDataString(resourceType)}/{Uri.EscapeDataString(slug)}";
 
         // 详情含版本/文件列表，直接决定"装哪一版"，所以缓存时间短一些；
         // 文件 Id 只在本站有效，键里必须带站点地址
-        var cacheKey = ApiCache.Key("detail", _apiRoot, resourceType, slug);
+        var cacheKey = DetailCacheKey(resourceType, slug);
 
         if (ApiCache.TryGet<ModDetail>(cacheKey, DetailCacheTtl, out var cached) && cached is not null)
         {
