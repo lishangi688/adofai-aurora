@@ -8,6 +8,20 @@ Aurora 将多个来源的 Mod 集中到同一个界面，方便浏览、搜索�
 >
 > 本项目是第三方工具，与 7th Beat Games、UnityModManager 官方及各 Mod 资源站没有隶属关系。
 
+## 从 Linux 源码启动
+
+用 Git 克隆仓库或从 GitHub 下载并解压完整的 ZIP。在包含 `build.sh` 的目录打开终端，执行以下命令即可编译并启动。
+
+```bash
+bash build.sh --run
+```
+
+只编译时运行 `bash build.sh`，以后直接运行 `./dist/publish-linux/Aurora`。复制到另一台机器时请保留整个 `dist/publish-linux` 目录，里面包含 .NET 运行时和 Mod 加载器。
+
+- 适用于采用 glibc 的 x86-64 Linux，如 Ubuntu、Debian、Linux Mint、Arch、Manjaro、Fedora 和 openSUSE。运行图形界面需要 X11 或 XWayland 和中文字体。
+- 脚本优先使用现有 .NET 10 或更新 SDK。缺少时会通过 curl 或 wget 从微软下载固定版本、校验 SHA-512 并缓存到 `${XDG_CACHE_HOME:-$HOME/.cache}/adofai-aurora`。首次还原依赖需要能访问 NuGet。
+- 无需 sudo。使用 `bash build.sh --system-sdk` 可禁止下载 SDK。常见系统依赖和发行版差异见 [Linux 指南](docs/linux.md#build-from-a-source-download)。
+
 ## 功能
 
 ### 在线 Mod

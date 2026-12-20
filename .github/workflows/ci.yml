@@ -21,8 +21,11 @@ jobs:
         run: dotnet build Aurora.Linux.slnx -c Release
       - name: Linux 单元与集成测试
         run: dotnet test --project tests/Aurora.Linux.Tests -c Release --no-build
-      - name: 打包 Linux x64 自包含版本
-        run: bash installer/build-linux.sh
+      - name: 从 Git 工作区编译并打包 Linux x64 自包含版本
+        run: |
+          ./build.sh --system-sdk
+          version=$(dotnet msbuild src/Aurora.Linux/Aurora.Linux.csproj -nologo -getProperty:Version)
+          bash installer/build-linux.sh "$PWD/dist/publish-linux" "$version"
       - name: 在独立 X11 桌面中验证发布包
         run: |
           sudo apt-get update
@@ -35,6 +38,49 @@ jobs:
             dist/linux/Aurora-*-linux-x64.tar.gz
             dist/linux/SHA256SUMS.txt
             dist/linux/Start-AuroraWSL.ps1
+
+  linux-zip:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        image: ['debian:13-slim', 'archlinux:base', 'fedora:latest']
+    steps:
+      - uses: actions/checkout@v4
+      - name: 在没有 Git 和预装 SDK 的源码目录中编译
+        run: |
+          git archive --format=zip HEAD -o "$RUNNER_TEMP/source.zip"
+          unzip -q "$RUNNER_TEMP/source.zip" -d "$RUNNER_TEMP/source"
+          chmod -x "$RUNNER_TEMP/source/build.sh"
+          docker run --rm -i -v "$RUNNER_TEMP/source:/source:ro" "${{ matrix.image }}" bash -seu <<'BUILD'
+          # 仅在一次性容器中准备系统库。不要在用户脚本中执行系统升级或安装软件包。
+          source /etc/os-release
+          case "$ID" in
+            debian)
+              apt-get update
+              apt-get install -y --no-install-recommends ca-certificates curl libicu76 libssl3t64 libstdc++6 zlib1g
+              ;;
+            arch)
+              pacman -Syu --needed --noconfirm ca-certificates curl gzip tar icu krb5 zlib
+              if [[ ! -e /usr/lib/libssl.so.3 ]]; then pacman -S --needed --noconfirm openssl-3; fi
+              ;;
+            fedora)
+              dnf install -y tar gzip libicu libstdc++ krb5-libs 'libssl.so.3()(64bit)'
+              ;;
+            *) exit 1 ;;
+          esac
+          cp -R /source '/tmp/Aurora source'
+          cd /tmp
+          bash 'Aurora source/build.sh'
+          test -x 'Aurora source/dist/publish-linux/Aurora'
+          # 二次编译应复用用户缓存中的 SDK。
+          cd 'Aurora source'
+          set -o pipefail
+          bash build.sh | tee /tmp/rebuild.log
+          grep -F '使用缓存的 .NET SDK' /tmp/rebuild.log
+          if grep -F '正在下载微软 .NET SDK' /tmp/rebuild.log; then exit 1; fi
+          BUILD
 
   build-and-test:
     runs-on: windows-latest

@@ -54,6 +54,31 @@ The native wrapper uses the x64 Linux build of [UnityDoorstop 4.5.0](https://git
 
 The override specifies the absolute parent directory. Relative overrides are ignored. Settings files can contain API keys. Review exported diagnostics for personal information before sharing them.
 
+## Build from a source download
+
+Clone the repository or unpack GitHub's **Download ZIP**. Use the directory containing `build.sh`. Running the script through Bash also works if the archive extractor discarded its executable bit. The build needs no Git metadata or display.
+
+```bash
+bash build.sh
+./dist/publish-linux/Aurora
+```
+
+Use `bash build.sh --run` to build and launch in one step from an X11 or XWayland session. Keep the whole `dist/publish-linux` directory together. The executable uses the runtime next to it. You can copy this directory to another compatible machine.
+
+The script targets glibc on x86-64. The included native loader currently precludes ARM64 and musl targets. It first checks the SDK selected by `dotnet --version`. If no compatible SDK is available, it downloads the [Microsoft .NET SDK for Linux x64](https://dotnet.microsoft.com/en-us/download/dotnet/10.0), verifies the pinned SHA-512 digest before extraction and reuses it under `${XDG_CACHE_HOME:-$HOME/.cache}/adofai-aurora`. It never invokes sudo or changes the shell profile. Pass `--system-sdk` to require an existing SDK on PATH. NuGet may still need network access for package restore.
+
+The SDK download requires CA certificates, curl or wget, tar, gzip and sha512sum. A minimal image may also need the following native libraries. The table lists examples for common releases. Package names can change between releases.
+
+| System | Build dependencies to check | Desktop dependencies to check |
+| --- | --- | --- |
+| Ubuntu 24.04 / Linux Mint 22 | `libicu74 libssl3t64 libstdc++6 zlib1g` | `libgtk-3-0t64 libsm6 xdg-utils fonts-noto-cjk` |
+| Debian 12 / 13 | `libicu72 libssl3` on 12 or `libicu76 libssl3t64` on 13, plus `libstdc++6 zlib1g` | `libgtk-3-0` on 12 or `libgtk-3-0t64` on 13, plus `libsm6 xdg-utils fonts-noto-cjk` |
+| Arch / Manjaro | `icu krb5 zlib` and the provider of `libssl.so.3` | `gtk3 libsm xdg-utils noto-fonts-cjk` |
+| Fedora / RHEL family | `libicu libstdc++ krb5-libs` and the provider of `libssl.so.3` | `gtk3 libSM xdg-utils` and a CJK font |
+| openSUSE | `libstdc++6 libopenssl3` and the current ICU runtime | `libgtk-3-0 libSM6 xdg-utils` and a CJK font |
+
+On Wayland, enable XWayland in the compositor. A missing `DISPLAY` prevents `--run` from opening the window but leaves the compiled files available. If the source or cache filesystem is mounted with `noexec`, use an executable Linux filesystem for those directories.
+
 ## Build and test
 
 Use a .NET 10 SDK or a compatible newer SDK. The Linux solution excludes WPF, the registry-based installer and Windows test cases. It runs the portable regression suites alongside Linux-specific tests. The original Windows test project still runs its full suite.
