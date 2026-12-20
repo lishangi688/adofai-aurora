@@ -40,9 +40,23 @@ Type: filesandordirs; Name: "{app}\Resources"
 [Code]
 <event('CurPageChanged')>
 procedure SmokeClose(PageID: Integer);
+var
+  ControlsOK: Boolean;
 begin
   if (not WizardSilent) and (PageID = wpSelectDir) then
+  begin
+    ControlsOK := WizardForm.DirEdit.ReadOnly and not DesktopCheck.Visible and
+      (Pos('MIT License', WizardForm.LicenseMemo.Lines.Text) > 0);
+    ToggleOptions(OptionsButton);
+    ControlsOK := ControlsOK and (not WizardForm.DirEdit.ReadOnly) and
+      WizardForm.DirBrowseButton.Visible and ScopeButton.Visible and
+      DesktopCheck.Visible and StartMenuCheck.Visible and
+      (DesktopCheck.Checked = (not IsAdminInstallMode));
+    ToggleOptions(OptionsButton);
+    if ControlsOK and WizardForm.DirEdit.ReadOnly and not ScopeButton.Visible then
+      Log('Aurora smoke options passed');
     PostMessage(WizardForm.Handle, $0010, 0, 0);
+  end;
 end;
 
 <event('CancelButtonClick')>
@@ -80,16 +94,22 @@ function Test-AuroraInstall([string]$scope, [string]$key, [string]$desktop, [boo
     $target = Join-Path $root "Aurora $scope"
     $task = if ($createShortcut) { 'desktopicon' } else { '!desktopicon' }
     $sentinel = Join-Path $target 'Resources\user-file.txt'
+    $currentUser = $scope -eq 'CURRENTUSER'
+    $menuRoot = if ($currentUser) { $env:APPDATA } else { $env:ProgramData }
+    $menu = Join-Path $menuRoot 'Microsoft\Windows\Start Menu\Programs\Aurora\Aurora.lnk'
 
     $options = "/$scope /DIR=`"$target`" /TASKS=$task"
-    if ($scope -eq 'CURRENTUSER') { $options += ' /LANG=chinese' }
+    if ($currentUser) { $options += ' /LANG=chinese /NOICONS' }
     $initial = "$root\dist\installer\Aurora-Setup-0.1.0.exe"
     $update = "$root\dist\installer\Aurora-Setup-0.2.0.exe"
 
     Invoke-AuroraSetup $initial $options "$scope-cancel" -expectedExitCode 2 -interactive
-    if (!(Select-String -LiteralPath "$root\$scope-cancel.log" -SimpleMatch -Quiet -Pattern 'Aurora smoke cancelled at wpSelectDir') -or
-        (Test-Path -LiteralPath $target) -or (Test-Path -LiteralPath $key) -or (Test-Path -LiteralPath $desktop)) {
-        throw "$scope 没有在首页取消，或取消后仍有安装记录、目录或快捷方式。"
+    $cancelLog = Get-Content -LiteralPath "$root\$scope-cancel.log" -Raw
+    if (!$cancelLog.Contains('Aurora smoke options passed') -or
+        !$cancelLog.Contains('Aurora smoke cancelled at wpSelectDir') -or
+        (Test-Path -LiteralPath $target) -or (Test-Path -LiteralPath $key) -or
+        (Test-Path -LiteralPath $menu) -or (Test-Path -LiteralPath $desktop)) {
+        throw "$scope 首页选项或取消行为异常，或取消后仍有安装记录、目录或快捷方式。"
     }
 
     function Assert-AuroraInstall([string]$version) {
@@ -103,6 +123,9 @@ function Test-AuroraInstall([string]$scope, [string]$key, [string]$desktop, [boo
         if ($selected -ne $createShortcut -or (Test-Path -LiteralPath $desktop) -ne $createShortcut) {
             throw "$scope $version 桌面快捷方式设置不符。"
         }
+        if ((Test-Path -LiteralPath $menu) -ne (!$currentUser)) {
+            throw "$scope $version 开始菜单快捷方式设置不符。"
+        }
     }
 
     Invoke-AuroraSetup $initial $options "$scope-install"
@@ -112,12 +135,12 @@ function Test-AuroraInstall([string]$scope, [string]$key, [string]$desktop, [boo
     # 只传旧客户端的更新参数。关键操作期间应在 PrepareToInstall 阶段阻止更新，
     # 释放互斥体后再升级，检查安装器是否自动恢复范围、目录和桌面选项。
     $options = '/CLOSEAPPLICATIONS /RESTARTAPPLICATIONS'
-    $mutex = [Threading.Mutex]::new($true, 'Local\Aurora.B7E4C1D2-9A3F-4E58-8C11-2F6D7A9B0C34.CriticalWork')
+    # 与 CriticalWork.Begin 一致，只保留对象句柄，不获取线程所有权。
+    $mutex = [Threading.Mutex]::new($false, 'Local\Aurora.B7E4C1D2-9A3F-4E58-8C11-2F6D7A9B0C34.CriticalWork')
     try {
         Invoke-AuroraSetup $update $options "$scope-busy" -expectedExitCode 7
         Assert-AuroraInstall '0.1.0'
     } finally {
-        $mutex.ReleaseMutex()
         $mutex.Dispose()
     }
     Invoke-AuroraSetup $update $options "$scope-upgrade"
@@ -125,7 +148,8 @@ function Test-AuroraInstall([string]$scope, [string]$key, [string]$desktop, [boo
 
     Invoke-AuroraSetup "$target\unins000.exe" '' "$scope-uninstall"
     if ((Test-Path -LiteralPath $key) -or (Test-Path -LiteralPath "$target\Aurora.exe") -or
-        (Test-Path -LiteralPath $desktop) -or (Get-Content -LiteralPath $sentinel -Raw) -ne 'keep') {
+        (Test-Path -LiteralPath $menu) -or (Test-Path -LiteralPath $desktop) -or
+        (Get-Content -LiteralPath $sentinel -Raw) -ne 'keep') {
         throw "$scope 卸载后仍有安装记录、程序或快捷方式，或修改了用户文件。"
     }
 }

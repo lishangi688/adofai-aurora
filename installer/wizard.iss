@@ -5,9 +5,9 @@ const
 
 var
   PreviousVersion: String;
-  OptionsButton: TNewButton;
+  OptionsButton, ScopeButton: TNewButton;
   DesktopCheck, StartMenuCheck: TNewCheckBox;
-  DesktopChanged: Boolean;
+  DesktopChanged, SwitchingScope: Boolean;
 
 procedure ShowLicense(Sender: TObject);
 begin
@@ -19,10 +19,51 @@ begin
   DesktopChanged := True;
 end;
 
+// 安装范围在创建向导和 UAC 提权前就已确定。用户主动切换时以原用户身份重开同一个安装包，
+// 让 Inno 重新选择注册表根、默认路径和提权方式，不在已提权的进程里模拟用户级安装。
+procedure SwitchScope(Sender: TObject);
+var
+  Args, Path: String;
+  Code: Integer;
+begin
+  if IsAdminInstallMode then
+    Args := '/CURRENTUSER'
+  else
+    Args := '/ALLUSERS';
+  Args := Args + ' /LANG=' + ActiveLanguage;
+  if DesktopCheck.Checked then
+    Args := Args + ' /TASKS=desktopicon';
+  if not StartMenuCheck.Checked then
+    Args := Args + ' /NOICONS';
+
+  Path := WizardForm.DirEdit.Text;
+  if Pos('"', Path) > 0 then
+  begin
+    MsgBox(SetupMessage(msgInvalidDirName), mbError, MB_OK);
+    Exit;
+  end;
+  if CompareText(Path, ExpandConstant('{autopf}\{#AppName}')) <> 0 then
+    Args := Args + ' /DIR="' + Path + '"';
+
+  SwitchingScope := ExecAsOriginalUser(ExpandConstant('{srcexe}'), Args, '',
+    SW_SHOWNORMAL, ewNoWait, Code);
+  if SwitchingScope then
+    WizardForm.Close
+  else
+    MsgBox(FmtMessage(CustomMessage('SwitchError'), [SysErrorMessage(Code)]), mbError, MB_OK);
+end;
+
+procedure CancelButtonClick(CurPageID: Integer; var Cancel, Confirm: Boolean);
+begin
+  if SwitchingScope then
+    Confirm := False;
+end;
+
 procedure SetOptionsVisible(Expanded: Boolean);
 begin
   WizardForm.DirEdit.ReadOnly := not Expanded;
   WizardForm.DirBrowseButton.Visible := Expanded;
+  ScopeButton.Visible := Expanded;
   DesktopCheck.Visible := Expanded;
   StartMenuCheck.Visible := Expanded;
   if Expanded then
@@ -46,8 +87,8 @@ procedure InitializeWizard;
 var
   Banner: TBitmapImage;
   LicenseButton: TNewButton;
-  Scope: String;
-  W, H, Y, Gap: Integer;
+  Scope, Tasks: String;
+  W, H, Y, Gap, BannerHeight: Integer;
 begin
   // HKA 跟随本次安装范围，与 Inno 自动恢复的目录、任务和开始菜单设置使用同一份记录。
   if WizardForm.PrevAppDir <> '' then
@@ -71,18 +112,31 @@ begin
   OptionsButton.OnClick := @ToggleOptions;
   OptionsButton.Visible := PreviousVersion = '';
 
+  ScopeButton := TNewButton.Create(WizardForm);
+  ScopeButton.Parent := WizardForm.SelectDirPage;
+  ScopeButton.SetBounds(ScaleX(122), Y, ScaleX(154), H);
+  if IsAdminInstallMode then
+    ScopeButton.Caption := CustomMessage('ToUser')
+  else
+    ScopeButton.Caption := CustomMessage('ToAll');
+  ScopeButton.OnClick := @SwitchScope;
+
   LicenseButton := TNewButton.Create(WizardForm);
   LicenseButton.Parent := WizardForm.SelectDirPage;
   LicenseButton.SetBounds(W - ScaleX(112), Y, ScaleX(112), H);
   LicenseButton.Caption := CustomMessage('License');
   LicenseButton.OnClick := @ShowLicense;
 
-  if PreviousVersion = '' then
-    Y := Y - Gap - H;
+  Y := Y - Gap - H;
   DesktopCheck := TNewCheckBox.Create(WizardForm);
   DesktopCheck.Parent := WizardForm.SelectDirPage;
   DesktopCheck.SetBounds(0, Y, W div 2, H);
   DesktopCheck.Caption := CustomMessage('CreateDesktopIcon');
+  Tasks := Lowercase(ExpandConstant('{param:TASKS|}'));
+  if Tasks = '' then
+    Tasks := Lowercase(ExpandConstant('{param:MERGETASKS|}'));
+  DesktopCheck.Checked := (Pos(',desktopicon,', ',' + Tasks + ',') > 0) or
+                          (Pos(',*desktopicon,', ',' + Tasks + ',') > 0);
   DesktopCheck.OnClick := @ChangeDesktop;
 
   StartMenuCheck := TNewCheckBox.Create(WizardForm);
@@ -110,7 +164,10 @@ begin
   Banner.Parent := WizardForm.SelectDirPage;
   Banner.AutoSize := False;
   Banner.Stretch := True;
-  Banner.SetBounds(0, 0, W, Y - Gap);
+  BannerHeight := W * 470 div 1774;
+  if BannerHeight > Y - Gap then
+    BannerHeight := Y - Gap;
+  Banner.SetBounds(0, 0, W, BannerHeight);
   Banner.Bitmap.LoadFromFile(ExpandConstant('{tmp}\aurora-banner.bmp'));
 end;
 
