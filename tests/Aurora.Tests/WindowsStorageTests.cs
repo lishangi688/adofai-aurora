@@ -7,6 +7,44 @@ namespace AdofaiModManager.Tests;
 public sealed class WindowsStorageTests
 {
     [Fact]
+    public void SteamDetectionIgnoresStaleManifestsButRejectsAmbiguousInstallations()
+    {
+        using var first = new TestGame();
+        using var second = new TestGame();
+        static string CreateLibrary(string root)
+        {
+            var steamApps = Path.Combine(root, "steamapps");
+            var path = Directory.CreateDirectory(Path.Combine(steamApps, "common", SteamGameLocator.GameFolderName));
+            File.WriteAllText(Path.Combine(steamApps, $"appmanifest_{SteamGameLocator.AppId}.acf"), "");
+            return path.FullName;
+        }
+
+        var stale = CreateLibrary(first.Root);
+        var live = CreateLibrary(second.Root);
+        File.WriteAllText(Path.Combine(live, SteamGameLocator.GameExeName), "");
+        var locator = new SteamGameLocator([first.Root, second.Root, second.Root + "/"]);
+        Assert.Equal(live, Assert.Single(locator.FindCandidates()));
+        Assert.True(locator.IsSteamInstall(live));
+        Assert.False(locator.IsSteamInstall(stale));
+        File.WriteAllText(Path.Combine(stale, SteamGameLocator.GameExeName), "");
+        Assert.False(locator.IsSteamInstall(live));
+        Assert.False(locator.IsSteamInstall(stale));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task GameCannotStartWhilePreparingOrWritingAnInstall(bool preparing)
+    {
+        using var game = new TestGame();
+        var loader = new LoaderService(Path.Combine(game.Root, "missing"));
+        using var operation = preparing ? AppServices.HoldInstance() : CriticalWork.Begin("安装测试");
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() => GameLaunch.StartAsync(loader, false));
+        Assert.Contains("操作", error.Message);
+        Assert.False(GameLaunch.IsPending(false));
+    }
+
+    [Fact]
     public void UninstallLoader_PreservesUserFilesAndReinstallRestoresModStates()
     {
         using var game = new TestGame();
