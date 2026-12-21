@@ -14,6 +14,17 @@ public sealed class SteamGameLocator
     public const string GameFolderName = "A Dance of Fire and Ice";
     public const string GameExeName = "A Dance of Fire and Ice.exe";
 
+    internal static StringComparison PathComparison => OperatingSystem.IsWindows()
+        ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+    internal static StringComparer PathComparer => OperatingSystem.IsWindows()
+        ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
+
+    private readonly IEnumerable<string?> _steamRoots;
+
+    public SteamGameLocator() : this(DefaultSteamRoots()) { }
+
+    internal SteamGameLocator(IEnumerable<string?> steamRoots) => _steamRoots = steamRoots;
+
     public const string GameRunningMessage =
         "游戏正在运行，请先关闭《冰与火之舞》再操作（运行中文件被占用，改动也可能在游戏退出时被覆盖）。";
 
@@ -37,20 +48,28 @@ public sealed class SteamGameLocator
     }
 
     /// <summary>返回所有可能的游戏目录（去重）。</summary>
-    public IReadOnlyList<string> FindCandidates()
-    {
-        var result = new List<string>();
+    public IReadOnlyList<string> FindCandidates() =>
+        EnumerateCandidates().DistinctBy(DirectoryIdentity, PathComparer).ToList();
 
+    private IEnumerable<string> EnumerateCandidates()
+    {
         foreach (var libraryRoot in FindSteamLibraries())
         {
             var candidate = Path.Combine(libraryRoot, "steamapps", "common", GameFolderName);
-            if (Directory.Exists(candidate) && !result.Contains(candidate, StringComparer.OrdinalIgnoreCase))
+            if (File.Exists(Path.Combine(candidate, GameExeName)))
             {
-                result.Add(candidate);
+                yield return candidate;
             }
         }
+    }
 
-        return result;
+    internal bool IsSteamInstall(string path)
+    {
+        // 多个 Steam 根目录可能只共享 steamapps 或 common。先检查各自的清单，再按游戏实际路径去重。
+        var candidates = EnumerateCandidates()
+            .Where(p => File.Exists(Path.Combine(p, "..", "..", $"appmanifest_{AppId}.acf")))
+            .Select(DirectoryIdentity).Distinct(PathComparer).Take(2).ToList();
+        return candidates.Count == 1 && PathComparer.Equals(DirectoryIdentity(path), candidates[0]);
     }
 
     /// <summary>
@@ -118,10 +137,32 @@ public sealed class SteamGameLocator
         return normalized;
     }
 
+    // 多个 Steam 库可能通过目录联接指向同一安装目录。解析所有上级链接，避免将同一份游戏登记两次。
+    internal static string DirectoryIdentity(string path)
+    {
+        try
+        {
+            var full = Path.GetFullPath(path);
+            var current = Path.GetPathRoot(full)!;
+            foreach (var segment in full[current.Length..].Split(Path.DirectorySeparatorChar, StringSplitOptions.RemoveEmptyEntries))
+            {
+                current = Path.Combine(current, segment);
+                current = Directory.ResolveLinkTarget(current, true)?.FullName ?? current;
+            }
+            return current;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+        {
+            // 已移走的游戏可能无法解析链接，仍保留原路径以允许用户重新定位。
+            return NormalizePath(path);
+        }
+    }
+
     /// <summary>枚举所有 Steam 库目录（含 Steam 安装目录本身）。</summary>
     public IReadOnlyList<string> FindSteamLibraries()
     {
         var libraries = new List<string>();
+        var seen = new HashSet<string>(PathComparer);
 
         void Add(string? path)
         {
@@ -131,20 +172,13 @@ public sealed class SteamGameLocator
             }
 
             var normalized = NormalizePath(path);
-            if (Directory.Exists(normalized) && !libraries.Contains(normalized, StringComparer.OrdinalIgnoreCase))
+            if (Path.IsPathFullyQualified(normalized) && Directory.Exists(normalized) && seen.Add(DirectoryIdentity(normalized)))
             {
                 libraries.Add(normalized);
             }
         }
 
-        Add(Environment.GetEnvironmentVariable("SteamPath"));
-        Add(GetSteamInstallPathFromRegistry());
-
-        // 常见默认位置
-        Add(@"C:\Program Files (x86)\Steam");
-        Add(@"C:\Program Files\Steam");
-        Add(@"D:\Steam");
-        Add(@"D:\SteamLibrary");
+        foreach (var root in _steamRoots) Add(root);
 
         // 解析每个候选 Steam 根目录下的 libraryfolders.vdf
         foreach (var root in libraries.ToList())
@@ -166,6 +200,16 @@ public sealed class SteamGameLocator
         }
 
         return libraries;
+    }
+
+    private static IEnumerable<string?> DefaultSteamRoots()
+    {
+        yield return Environment.GetEnvironmentVariable("SteamPath");
+        yield return GetSteamInstallPathFromRegistry();
+        yield return @"C:\Program Files (x86)\Steam";
+        yield return @"C:\Program Files\Steam";
+        yield return @"D:\Steam";
+        yield return @"D:\SteamLibrary";
     }
 
     private static string? GetSteamInstallPathFromRegistry()

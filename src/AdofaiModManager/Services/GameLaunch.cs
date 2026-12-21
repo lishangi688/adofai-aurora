@@ -12,10 +12,7 @@ internal static class GameLaunch
     {
         try
         {
-            var candidates = AppServices.GameLocator.FindCandidates().Where(p =>
-                File.Exists(Path.Combine(p, "..", "..", $"appmanifest_{SteamGameLocator.AppId}.acf"))).ToList();
-            return candidates.Count == 1 && string.Equals(Path.TrimEndingDirectorySeparator(Path.GetFullPath(path)),
-                Path.GetFullPath(candidates[0]), StringComparison.OrdinalIgnoreCase);
+            return AppServices.GameLocator.IsSteamInstall(path);
         }
         catch { return false; }
     }
