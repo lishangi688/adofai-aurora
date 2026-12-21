@@ -9,6 +9,33 @@ public sealed class LoaderServiceTests
 {
     private const string BepInExConfig = "[General]\nenabled=true\ntarget_assembly=BepInEx/core/BepInEx.Preloader.dll\n";
 
+    [Fact]
+    public void Uninstall_PreservesReplacementProxyEvenWhenUmmConfigRemains()
+    {
+        using var game = new TestGame();
+        var loader = new LoaderService(game.Root);
+        Assert.True(loader.DeployFromDirectory(MakeKernel(game)).Success);
+        File.WriteAllText(loader.WinhttpPath, "other-proxy");
+
+        Assert.True(loader.Uninstall().Success);
+        Assert.Equal("other-proxy", File.ReadAllText(loader.WinhttpPath));
+    }
+
+    [Fact]
+    public void ForeignConfigMentioningUmmInComment_IsBackedUpAndRestored()
+    {
+        using var game = new TestGame();
+        var loader = new LoaderService(game.Root);
+        var custom = "; UnityModManager disabled\n" + BepInExConfig;
+        File.WriteAllText(loader.DoorstopConfigPath, custom);
+        File.WriteAllText(loader.WinhttpPath, "other-proxy");
+
+        Assert.True(loader.DeployFromDirectory(MakeKernel(game)).Success);
+        Assert.True(loader.Uninstall().Success);
+        Assert.Equal(custom, File.ReadAllText(loader.DoorstopConfigPath));
+        Assert.Equal("other-proxy", File.ReadAllText(loader.WinhttpPath));
+    }
+
     /// <summary>造一个最小的内核目录（内容是占位文本，只测文件流转）。</summary>
     private static string MakeKernel(TestGame game, string winhttp = "umm-winhttp", bool withWinhttp = true)
     {

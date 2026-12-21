@@ -44,9 +44,7 @@ public sealed class KernelService
     public KernelService(LoaderService loader, string? kernelsRoot = null)
     {
         _loader = loader;
-        KernelsRoot = kernelsRoot ?? Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
-            "AdofaiModManager", "kernels");
+        KernelsRoot = kernelsRoot ?? Path.Combine(AppPaths.DataDirectory, "kernels");
     }
 
     public KernelInfo? GetBundled() => ReadKernel(BundledPath, "bundled");
@@ -68,6 +66,8 @@ public sealed class KernelService
             {
                 foreach (var dir in Directory.GetDirectories(KernelsRoot))
                 {
+                    if (Path.GetFileName(dir).StartsWith(".aurora-", StringComparison.OrdinalIgnoreCase))
+                        continue;
                     var kernel = ReadKernel(dir, "downloaded");
                     if (kernel is not null)
                     {
@@ -212,10 +212,14 @@ public sealed class KernelService
     /// allowLocalFile：只有用户自己选的本地 zip 才为 true；资源站等远端给的地址一律只接受 http(s)，
     /// 否则一个 \\host\share\x.zip 这样的值会让 File.Exists 去连 SMB 共享。
     /// </summary>
-    public async Task<(KernelInfo? Kernel, string Message)> DownloadAsync(
+    public Task<(KernelInfo? Kernel, string Message)> DownloadAsync(
         KernelRelease release,
         CancellationToken ct = default,
-        bool allowLocalFile = false)
+        bool allowLocalFile = false) =>
+        PrepareKernelAsync(release, ct, allowLocalFile, useAssemblyVersion: false);
+
+    private async Task<(KernelInfo? Kernel, string Message)> PrepareKernelAsync(
+        KernelRelease release, CancellationToken ct, bool allowLocalFile, bool useAssemblyVersion)
     {
         if (string.IsNullOrWhiteSpace(release.Version))
         {
@@ -227,11 +231,16 @@ public sealed class KernelService
             return (null, "该版本没有提供下载地址。");
         }
 
+        // 本地导入也可能需要复制、校验和解压大文件，统一在后台准备内核。
+        await Task.CompletedTask.ConfigureAwait(ConfigureAwaitOptions.ForceYielding);
         string? tempZip = null;
+        string? staging = null;
         try
         {
+            ct.ThrowIfCancellationRequested();
             Directory.CreateDirectory(KernelsRoot);
-            var targetDir = Path.Combine(KernelsRoot, Sanitize(release.Version));
+            var version = release.Version;
+            var targetDir = Path.Combine(KernelsRoot, Sanitize(version));
 
             tempZip = Path.Combine(Path.GetTempPath(), $"amm-kernel-{Guid.NewGuid():N}.zip");
 
@@ -240,10 +249,12 @@ public sealed class KernelService
 
             if (isHttp)
             {
-                using var response = await Http.GetAsync(release.DownloadUrl, HttpCompletionOption.ResponseHeadersRead, ct);
+                using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                timeout.CancelAfter(Http.Timeout);
+                using var response = await Http.GetAsync(release.DownloadUrl, HttpCompletionOption.ResponseHeadersRead, timeout.Token);
                 response.EnsureSuccessStatusCode();
                 await using var file = File.Create(tempZip);
-                await response.Content.CopyToAsync(file, ct);
+                await response.Content.CopyToAsync(file, timeout.Token);
             }
             else if (allowLocalFile && File.Exists(release.DownloadUrl))
             {
@@ -263,46 +274,59 @@ public sealed class KernelService
                 }
             }
 
-            if (Directory.Exists(targetDir))
+            // 解压、程序集校验和元数据写入都在同一文件系统的临时目录完成。
+            // 不提前清空旧版，也不把站点版本号当作导入过程中的中转目录。
+            staging = Path.Combine(KernelsRoot, $".aurora-new-{Guid.NewGuid():N}");
+            Directory.CreateDirectory(staging);
+            ExtractKernel(tempZip, staging, ct);
+            NormalizeDirectory(staging);
+            var dll = Path.Combine(staging, "UnityModManager.dll");
+            if (!File.Exists(dll))
             {
-                Directory.Delete(targetDir, true);
-            }
-
-            Directory.CreateDirectory(targetDir);
-            ZipFile.ExtractToDirectory(tempZip, targetDir, true);
-            NormalizeDirectory(targetDir);
-
-            if (!File.Exists(Path.Combine(targetDir, "UnityModManager.dll")))
-            {
-                Directory.Delete(targetDir, true);
                 return (null, "该内核包里没有找到 UnityModManager.dll，可能不是有效的内核包。");
             }
 
-            // 名字叫 UnityModManager.dll 不代表就是：至少要是一个程序集名为 UnityModManager 的 .NET 程序集
-            if (!string.Equals(ReadKernelAssemblyName(targetDir), "UnityModManager", StringComparison.Ordinal))
+            var assembly = System.Reflection.AssemblyName.GetAssemblyName(dll);
+            if (assembly.Name != "UnityModManager")
             {
-                Directory.Delete(targetDir, true);
                 return (null, "该内核包里的 UnityModManager.dll 不是有效的 UnityModManager 程序集，已放弃。");
             }
 
+            if (useAssemblyVersion && assembly.Version != null)
+            {
+                version = assembly.Version.ToString();
+                targetDir = Path.Combine(KernelsRoot, Sanitize(version));
+            }
+
             await File.WriteAllTextAsync(
-                Path.Combine(targetDir, "kernel.json"),
+                Path.Combine(staging, "kernel.json"),
                 JsonSerializer.Serialize(new
                 {
-                    version = release.Version,
+                    version,
                     name = "UnityModManager",
                     upstream = release.Upstream,
                     note = release.Notes,
                 }, WriteOptions),
                 ct);
 
+            ct.ThrowIfCancellationRequested();
+            CommitKernel(staging, targetDir);
+            staging = null;
             return (new KernelInfo
             {
-                Version = release.Version,
+                Version = version,
                 Directory = targetDir,
                 Source = "downloaded",
                 Notes = release.Notes,
-            }, $"内核 {release.Version} 已下载。");
+            }, $"内核 {version} 已下载。");
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            return (null, "已取消导入内核。");
+        }
+        catch (OperationCanceledException)
+        {
+            return (null, "下载内核超时，请稍后重试。");
         }
         catch (Exception ex)
         {
@@ -310,17 +334,75 @@ public sealed class KernelService
         }
         finally
         {
+            if (staging != null) RemoveTemporaryDirectory(staging);
             try
             {
-                if (tempZip is not null && File.Exists(tempZip))
-                {
-                    File.Delete(tempZip);
-                }
+                if (tempZip != null) File.Delete(tempZip);
             }
-            catch
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
-                // 忽略
+                AppPaths.AppendDebugLog($"[kernel] 无法清理临时包：{ex.Message}");
             }
+        }
+    }
+
+    private static void ExtractKernel(string zipPath, string staging, CancellationToken ct)
+    {
+        // 某些 Windows 压缩工具使用反斜杠。Linux 会把它当作文件名的一部分，
+        // 因此先统一分隔符，再检查每个文件的目标是否位于暂存目录内。
+        var root = Path.GetFullPath(staging) + Path.DirectorySeparatorChar;
+        using var archive = ZipFile.OpenRead(zipPath);
+        foreach (var entry in archive.Entries)
+        {
+            ct.ThrowIfCancellationRequested();
+            var name = entry.FullName.Replace('\\', '/');
+            if (name.EndsWith('/')) continue;
+            if (Path.IsPathRooted(name) || name.Split('/').Contains(".."))
+                throw new InvalidDataException("内核包包含无效路径。");
+            var path = Path.GetFullPath(Path.Combine(root, name));
+            if (!path.StartsWith(root, StringComparison.Ordinal))
+                throw new InvalidDataException("内核文件超出暂存目录。");
+
+            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+            entry.ExtractToFile(path);
+        }
+    }
+
+    private void CommitKernel(string staging, string target)
+    {
+        if (new DirectoryInfo(target).LinkTarget != null)
+            throw new IOException($"内核目录是符号链接，请先检查：{target}");
+
+        if (!Directory.Exists(target))
+        {
+            Directory.Move(staging, target);
+            return;
+        }
+
+        // 改名失败时恢复原目录。即使还原失败，也要保留备份，不能在 finally 中清掉它。
+        var backup = Path.Combine(KernelsRoot, $".aurora-old-{Guid.NewGuid():N}");
+        Directory.Move(target, backup);
+        try
+        {
+            Directory.Move(staging, target);
+        }
+        catch
+        {
+            Directory.Move(backup, target);
+            throw;
+        }
+        RemoveTemporaryDirectory(backup);
+    }
+
+    private static void RemoveTemporaryDirectory(string path)
+    {
+        try
+        {
+            if (Directory.Exists(path)) Directory.Delete(path, true);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            AppPaths.AppendDebugLog($"[kernel] 无法清理临时目录：{ex.Message}");
         }
     }
 
@@ -348,74 +430,8 @@ public sealed class KernelService
             Notes = "本地导入 / 手动指定",
         };
 
-        var (kernel, message) = await DownloadAsync(release, ct, allowLocalFile);
-        if (kernel is null)
-        {
-            return (null, message);
-        }
-
-        // 用 DLL 里的真实版本号重命名，便于与更新通道对齐
-        var realVersion = ReadKernelDllVersion(kernel.Directory);
-        if (!string.IsNullOrWhiteSpace(realVersion) &&
-            !string.Equals(realVersion, kernel.Version, StringComparison.OrdinalIgnoreCase))
-        {
-            try
-            {
-                var target = Path.Combine(KernelsRoot, Sanitize(realVersion));
-                if (Directory.Exists(target))
-                {
-                    Directory.Delete(target, true);
-                }
-
-                Directory.Move(kernel.Directory, target);
-                await File.WriteAllTextAsync(
-                    Path.Combine(target, "kernel.json"),
-                    JsonSerializer.Serialize(
-                        new { version = realVersion, name = "UnityModManager", note = "本地导入" }, WriteOptions),
-                    ct);
-
-                kernel = new KernelInfo
-                {
-                    Version = realVersion,
-                    Directory = target,
-                    Source = "downloaded",
-                    Notes = "本地导入",
-                };
-            }
-            catch
-            {
-                // 重命名失败就沿用原版本号
-            }
-        }
-
-        return (kernel, $"内核 {kernel.Version} 已就绪。");
-    }
-
-    private static string? ReadKernelAssemblyName(string directory)
-    {
-        try
-        {
-            return System.Reflection.AssemblyName.GetAssemblyName(Path.Combine(directory, "UnityModManager.dll")).Name;
-        }
-        catch
-        {
-            return null;
-        }
-    }
-
-    private static string? ReadKernelDllVersion(string directory)
-    {
-        try
-        {
-            var dll = Path.Combine(directory, "UnityModManager.dll");
-            return File.Exists(dll)
-                ? System.Reflection.AssemblyName.GetAssemblyName(dll).Version?.ToString()
-                : null;
-        }
-        catch
-        {
-            return null;
-        }
+        var (kernel, message) = await PrepareKernelAsync(release, ct, allowLocalFile, useAssemblyVersion: true);
+        return kernel == null ? (null, message) : (kernel, $"内核 {kernel.Version} 已就绪。");
     }
 
     public static int CompareVersions(string? a, string? b)
@@ -576,6 +592,12 @@ public sealed class KernelService
 
     private static string Sanitize(string version)
     {
+        // 内核版本来自资源站或 ZIP，不能让“.”、“..”把目标目录指向内核根目录或其父目录。
+        if (version.Trim() is "." or ".." || version.StartsWith(".aurora-", StringComparison.OrdinalIgnoreCase))
+        {
+            throw new InvalidDataException("内核版本不能是相对目录或保留目录。");
+        }
+
         var invalid = Path.GetInvalidFileNameChars();
         return new string(version.Select(c => invalid.Contains(c) ? '_' : c).ToArray());
     }
