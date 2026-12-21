@@ -171,12 +171,10 @@ public partial class FavoritesPage : Page
                 Report(false, $"在 {source.DisplayName} 上找不到这个 Mod。");
                 return;
             }
-            var version = remoteDetail.Versions.FirstOrDefault(v =>
-                              string.Equals(v.VersionId, favorite.VersionLabel, StringComparison.OrdinalIgnoreCase))
-                          ?? remoteDetail.Versions.FirstOrDefault();
+            var version = remoteDetail.FindVersion(favorite.VersionLabel);
             if (version is null)
             {
-                Report(false, "这个 Mod 没有可安装的版本。");
+                Report(false, "收藏时的版本已不可用，请在「在线 Mod」中重新选择版本。");
                 return;
             }
             var result = await new RemoteInstaller(source, service).InstallAsync(remoteDetail.Mod, version);

@@ -782,7 +782,7 @@ public sealed class UpdateCenter
     /// 以 main 为主结果，并保留资源站信息作为下载兜底
     /// （主来源是 GitHub 时，只有资源站那边确实有更新才值得兜底）。
     /// </summary>
-    private static UpdateCheckResult Combine(UpdateCheckResult main, UpdateCheckResult? other, string? note)
+    internal static UpdateCheckResult Combine(UpdateCheckResult main, UpdateCheckResult? other, string? note)
     {
         var fallback = main.SiteSlug is not null
             ? main
@@ -804,6 +804,7 @@ public sealed class UpdateCenter
             VersionSchemeMismatch = main.VersionSchemeMismatch,
             SiteSlug = fallback?.SiteSlug,
             SiteResourceType = fallback?.SiteResourceType,
+            SiteVersion = fallback?.RemoteVersion,
         };
     }
 

@@ -53,6 +53,9 @@ public sealed class UpdateCheckResult
 
     public string? SiteResourceType { get; set; }
 
+    /// <summary>GitHub 发布更快时，资源站兜底包的版本可能低于 RemoteVersion。</summary>
+    public string? SiteVersion { get; init; }
+
     /// <summary>第三方源标识（tuf / modlist）+ 该源上的 slug（若更新来自第三方源）</summary>
     public string? RemoteSourceId { get; set; }
 

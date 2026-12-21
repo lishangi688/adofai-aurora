@@ -188,35 +188,26 @@ public sealed class TufSource : IRemoteSource
         string platform,
         CancellationToken ct = default)
     {
+        ct.ThrowIfCancellationRequested();
+        var isLatest = false;
         // 细节：platformDownloadUrls 里可能有按平台分的链接，优先用它
         try
         {
             using var doc = await SourceHttp.GetJsonCachedAsync(
                 _http, $"{BaseUrl}/v2/mods/{Uri.EscapeDataString(slug)}", SourceHttp.DetailTtl, ct);
-            if (doc.RootElement.TryGetProperty("mod", out var mod)
-                && mod.TryGetProperty("versions", out var list)
-                && list.ValueKind == JsonValueKind.Array)
+            if (doc.RootElement.TryGetProperty("mod", out var mod) && mod.ValueKind == JsonValueKind.Object)
             {
-                foreach (var item in list.EnumerateArray())
-                {
-                    if (!string.Equals(Json.Text(item, "version"), version.VersionId, StringComparison.OrdinalIgnoreCase))
-                    {
-                        continue;
-                    }
-
-                    if (item.TryGetProperty("platformDownloadUrls", out var platforms)
-                        && platforms.ValueKind == JsonValueKind.Object
-                        && platforms.TryGetProperty(platform, out var platformUrl)
-                        && platformUrl.ValueKind == JsonValueKind.String)
-                    {
-                        return RemoteDownload.Unverified(platformUrl.GetString()!, $"{slug}-{version.VersionId}.zip");
-                    }
-                }
+                var latest = LatestVersionOf(mod);
+                isLatest = latest.Length > 0 && string.Equals(latest, version.VersionId, StringComparison.OrdinalIgnoreCase);
+                var url = PlatformUrl(mod, version.VersionId, platform);
+                if (!string.IsNullOrWhiteSpace(url))
+                    return RemoteDownload.Unverified(url, $"{slug}-{version.VersionId}.zip");
             }
         }
-        catch
+        catch (Exception ex) when (ex is HttpRequestException or JsonException or OperationCanceledException)
         {
-            // 拿不到就退回下面的 downloadUrl / 下载端点
+            ct.ThrowIfCancellationRequested();
+            AppPaths.AppendDebugLog($"[tuf] 无法读取平台下载地址：{ex.Message}");
         }
 
         if (!string.IsNullOrWhiteSpace(version.DirectUrl))
@@ -224,10 +215,38 @@ public sealed class TufSource : IRemoteSource
             return RemoteDownload.Unverified(version.DirectUrl, $"{slug}-{version.VersionId}.zip");
         }
 
-        // 走官方的下载端点（TUF 会 302 到真实文件，并统计下载量）
+        // 通用下载端点只有平台参数，旧版缺少直链时不能用最新版替代。
+        if (!isLatest) return null;
         return RemoteDownload.Unverified(
             $"{BaseUrl}/v2/mods/{Uri.EscapeDataString(slug)}/download?platform={Uri.EscapeDataString(platform)}",
             $"{slug}-{version.VersionId}.zip");
+    }
+
+    private static string? PlatformUrl(JsonElement mod, string versionId, string platform)
+    {
+        if (mod.TryGetProperty("versions", out var list) && list.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var item in list.EnumerateArray())
+            {
+                if (Match(item) is { Length: > 0 } url) return url;
+            }
+        }
+        return mod.TryGetProperty("latestVersion", out var latest) ? Match(latest) : null;
+
+        string? Match(JsonElement item) =>
+            item.ValueKind == JsonValueKind.Object
+            && string.Equals(Json.Text(item, "version"), versionId, StringComparison.OrdinalIgnoreCase)
+            && item.TryGetProperty("platformDownloadUrls", out var platforms)
+            && platforms.ValueKind == JsonValueKind.Object
+            && platforms.TryGetProperty(platform, out var value)
+            && value.ValueKind == JsonValueKind.String ? value.GetString() : null;
+    }
+
+    private static string LatestVersionOf(JsonElement mod)
+    {
+        var version = Json.Text(mod, "version");
+        return version.Length == 0 && mod.TryGetProperty("latestVersion", out var latest) && latest.ValueKind == JsonValueKind.Object
+            ? Json.Text(latest, "version") : version;
     }
 
     private static RemoteMod MapMod(JsonElement mod, string sourceId)
@@ -244,7 +263,7 @@ public sealed class TufSource : IRemoteSource
             Summary: Json.FirstLine(description),
             IconUrl: Json.Text(mod, "imageUrl"),
             Categories: Json.Strings(mod, "tags", "name"),
-            LatestVersion: Json.Text(mod, "version"),
+            LatestVersion: LatestVersionOf(mod),
             GameVersion: null,
             Downloads: Json.Long(mod, "downloadCount"),
             Likes: Json.Long(mod, "likes"),

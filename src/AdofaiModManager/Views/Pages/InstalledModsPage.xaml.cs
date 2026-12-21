@@ -617,19 +617,11 @@ public partial class InstalledModsPage : Page
 
         var detail = await client.GetModDetailAsync(result.SiteResourceType ?? "MOD", result.SiteSlug!);
 
-        var version = detail.Versions.FirstOrDefault(v =>
-                          string.Equals(v.VersionId, result.RemoteVersion, StringComparison.OrdinalIgnoreCase))
-                      ?? detail.Versions.FirstOrDefault();
-
-        var files = version?.Files ?? [];
-        if (files.Count == 0)
+        var version = detail.FindVersion(result.SiteVersion ?? result.RemoteVersion);
+        var files = version?.Files.Where(f => f.CanInstall).ToList() ?? [];
+        if (version is null || files.Count == 0)
         {
-            // 旧数据 / 没有版本文件列表：沿用原来的默认文件
-            var fallback = detail.PreferredFile;
-            return fallback is null
-                ? new InstallResult(false, "该 mod 没有可下载的文件。")
-                : await new SiteInstaller(client, service)
-                    .InstallAsync(detail, fallback, version?.VersionId, progress, expectedId: expectedId);
+            return new InstallResult(false, "目标版本没有可用的 UMM 安装包，请重新检查更新。");
         }
 
         var settings = AppServices.Settings.Settings;
@@ -645,7 +637,7 @@ public partial class InstalledModsPage : Page
         {
             var dialog = new ModFileChoiceDialog(
                 modName: expectedId,
-                version: version?.VersionId,
+                version: version.VersionId,
                 files: files,
                 preferredKey: preferredKey)
             {
@@ -661,11 +653,11 @@ public partial class InstalledModsPage : Page
         }
 
         // 记住这次选择（去掉版本号的文件名），下次同名变体默认选中
-        settings.ModFileChoices[expectedId] = ModFileChoiceDialog.VariantKey(file.Name, version?.VersionId);
+        settings.ModFileChoices[expectedId] = ModFileChoiceDialog.VariantKey(file.Name, version.VersionId);
         AppServices.Settings.Save();
 
         return await new SiteInstaller(client, service)
-            .InstallAsync(detail, file, version?.VersionId, progress, expectedId: expectedId);
+            .InstallAsync(detail, file, version.VersionId, progress, expectedId: expectedId);
     }
 
     /// <summary>按第三方源（TUF / modlist）的信息安装更新（返回 null 表示解析不到）。expectedId：被更新 mod 的 Id。</summary>
@@ -687,13 +679,11 @@ public partial class InstalledModsPage : Page
             return null;
         }
 
-        var version = detail.Versions.FirstOrDefault(v =>
-                          string.Equals(v.VersionId, result.RemoteVersion, StringComparison.OrdinalIgnoreCase))
-                      ?? detail.Versions.FirstOrDefault();
+        var version = detail.FindVersion(result.RemoteVersion);
 
         if (version is null)
         {
-            return null;
+            return new InstallResult(false, "目标版本已不可用，请重新检查更新。");
         }
 
         return await new RemoteInstaller(source, service).InstallAsync(detail.Mod, version, progress, expectedId: expectedId);
@@ -730,8 +720,9 @@ public partial class InstalledModsPage : Page
 
         try
         {
+            var targetVersion = result.RemoteVersion;
             var progress = new InlineProgress<int>(percent =>
-                StatusBar.Message = $"{mod.DisplayName} → {result.RemoteVersion}　下载中 {percent}%", Dispatcher);
+                StatusBar.Message = $"{mod.DisplayName} → {targetVersion}　下载中 {percent}%", Dispatcher);
 
             InstallResult install;
             var usedSiteFallback = false;
@@ -759,6 +750,7 @@ public partial class InstalledModsPage : Page
                 // GitHub 下载失败（代理挂了 / 被墙）→ 自动改用资源站那一版，别让用户卡住
                 if (!install.Success && result.HasSiteFallback)
                 {
+                    targetVersion = result.SiteVersion;
                     var fallback = await InstallFromSiteAsync(service, result, progress, mod.Id);
                     if (fallback is not null)
                     {
@@ -789,7 +781,7 @@ public partial class InstalledModsPage : Page
                 Report(
                     install.Success,
                     install.Success
-                        ? $"{install.Message}\n（GitHub 下载失败，已改用 {AppServices.SiteDisplayName} 版本 {result.RemoteVersion}）"
+                        ? $"{install.Message}\n（GitHub 下载失败，已改用 {AppServices.SiteDisplayName} 版本 {result.SiteVersion}）"
                         : install.Message);
             }
             else
@@ -797,7 +789,7 @@ public partial class InstalledModsPage : Page
                 Report(install.Success, install.Message);
             }
 
-            AppServices.Updates.Clear(mod);
+            if (install.Success) AppServices.Updates.Clear(mod);
         }
         catch (AdofaiToolsException ex)
         {

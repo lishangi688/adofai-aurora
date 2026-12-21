@@ -1,0 +1,148 @@
+using System.Net;
+using System.Net.Http;
+using AdofaiModManager.Models;
+using AdofaiModManager.Services;
+using AdofaiModManager.Services.Sources;
+using Xunit;
+
+namespace AdofaiModManager.Tests;
+
+public sealed class PackageSelectionTests
+{
+    private sealed class Reply(string body) : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+            => Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(body) });
+    }
+
+    [Fact]
+    public async Task TufGenericEndpointIsOnlyUsedForTheLatestVersion()
+    {
+        using var http = new HttpClient(new Reply("""
+            {"mod":{"version":"3.0","versions":[
+              {"version":"1.0"},
+              {"version":"2.0","platformDownloadUrls":{"windows":"https://example.invalid/2.zip"}},
+              {"version":"3.0"}]}}
+            """));
+        var source = new TufSource(http);
+        var slug = Guid.NewGuid().ToString("N");
+        var ct = TestContext.Current.CancellationToken;
+        var detail = await source.GetModDetailAsync(slug, ct);
+        Assert.NotNull(detail);
+        var old = detail.FindVersion("1.0")!;
+        Assert.Null(await source.ResolveDownloadAsync(slug, old, "windows", ct));
+        var direct = old with { DirectUrl = "https://example.invalid/1.zip" };
+        Assert.Equal(direct.DirectUrl, (await source.ResolveDownloadAsync(slug, direct, "windows", ct))?.Url);
+        var second = await source.ResolveDownloadAsync(slug, detail.FindVersion("2.0")!, "windows", ct);
+        Assert.Equal("https://example.invalid/2.zip", second?.Url);
+        var current = await source.ResolveDownloadAsync(slug, detail.FindVersion()!, "windows", ct);
+        Assert.EndsWith("/download?platform=windows", current?.Url);
+    }
+
+    [Fact]
+    public async Task InvalidJsonCannotReplaceThePreviousCatalog()
+    {
+        using var http = new HttpClient(new Reply("<html>temporary failure</html>"));
+        var key = $"https://example.invalid/{Guid.NewGuid():N}";
+        SourceCache.Set(key, """{"version":"1.0"}""", TimeSpan.FromSeconds(-1));
+        using var doc = await SourceHttp.GetJsonCachedAsync(http, key, TimeSpan.FromMinutes(10),
+            TestContext.Current.CancellationToken);
+        Assert.Equal("1.0", doc.RootElement.GetProperty("version").GetString());
+        Assert.True(SourceCache.TryGetStale(key, out var cached));
+        Assert.Equal("""{"version":"1.0"}""", cached);
+    }
+
+    private static ModVersionFile Package(string name, params string[] loaders) =>
+        new() { Id = name, Name = name, Loaders = [.. loaders] };
+
+    private static ModDetail Detail(params ModVersionFile[] stableFiles) => new()
+    {
+        LatestVersion = new ModLatestVersion { VersionId = "2.0" },
+        Versions =
+        [
+            new ModVersion { VersionId = "3.0-beta", Files = [Package("beta.zip", "unitymodmanager")] },
+            new ModVersion { VersionId = "2.0", Files = [.. stableFiles] },
+        ],
+    };
+
+    [Fact]
+    public void AuthorSelectedReleaseTakesPriorityOverFirstVersion()
+    {
+        var stable = Package("stable.zip", "unitymodmanager");
+        Assert.Same(stable, Detail(stable).PreferredFile);
+    }
+
+    [Fact]
+    public void MissingReleaseOrEmptyFileListNeverFallsBackToBeta()
+    {
+        var detail = Detail();
+        Assert.Null(detail.PreferredFile);
+        detail.Versions.RemoveAt(1);
+        Assert.Null(detail.PreferredFile);
+    }
+
+    [Fact]
+    public void UntaggedLegacyFilesWorkButExplicitUmmWinsWithinTheRelease()
+    {
+        var legacy = Package("legacy.zip");
+        var umm = Package("umm.zip", "UMM");
+        var detail = Detail(legacy, umm);
+        detail.Versions.RemoveAt(0);
+        Assert.Same(umm, detail.PreferredFile);
+        detail.LatestVersion = null;
+        detail.Versions[0].Files.Remove(umm);
+        Assert.Same(legacy, detail.PreferredFile);
+    }
+
+    [Theory]
+    [InlineData("Demo_ML.zip", "unitymodmanager")]
+    [InlineData("Demo.zip", "melonloader")]
+    [InlineData("Demo.zip", "bepinex")]
+    public void IncompatiblePackageIsNotSelected(string name, string loader)
+    {
+        var detail = Detail(Package(name, loader));
+        detail.Versions.RemoveAt(0);
+        Assert.Null(detail.PreferredFile);
+    }
+
+    [Fact]
+    public void ExplicitVersionDoesNotSilentlySwitchToLatestOnEitherSource()
+    {
+        var detail = Detail(Package("stable.zip"));
+        Assert.Equal("beta.zip", detail.FindVersion("3.0-BETA")?.PreferredFile?.Name);
+        Assert.Null(detail.FindVersion("1.0"));
+
+        var remote = new RemoteModDetail(
+            new RemoteMod("test", "mod", "mod", "Mod", null, null, null, [], "2.0", null, 0, 0, null, null, ModLoader.Umm),
+            null, [new("3.0-beta", null, null, true, [], null), new("2.0", null, null, false, [], null)]);
+        Assert.Equal("2.0", remote.FindVersion()?.VersionId);
+        Assert.Equal("3.0-beta", remote.FindVersion("3.0-BETA")?.VersionId);
+        Assert.Null(remote.FindVersion("1.0"));
+    }
+
+    [Fact]
+    public async Task InstallerRejectsFileFromAnotherVersionBeforeRequestingDownload()
+    {
+        using var game = new TestGame();
+        var detail = Detail(Package("stable.zip"));
+        var installer = new SiteInstaller(new AdofaiToolsClient("https://example.invalid", null), game.Mods());
+        var result = await installer.InstallAsync(detail, detail.Versions[0].Files[0], "2.0",
+            ct: TestContext.Current.CancellationToken);
+        Assert.False(result.Success);
+        Assert.Contains("版本", result.Message);
+        Assert.Empty(game.Mods().Scan());
+    }
+
+    [Theory]
+    [InlineData(true, "2.0")]
+    [InlineData(false, null)]
+    public void GitHubFallbackCarriesOnlyAnAvailableSiteUpdate(bool available, string? expected)
+    {
+        var gitHub = new UpdateCheckResult { UpdateAvailable = true, RemoteVersion = "3.0" };
+        var site = new UpdateCheckResult { UpdateAvailable = available, SiteSlug = "example", RemoteVersion = "2.0" };
+        var result = UpdateCenter.Combine(gitHub, site, null);
+        Assert.Equal("3.0", result.RemoteVersion);
+        Assert.Equal(available, result.HasSiteFallback);
+        Assert.Equal(expected, result.SiteVersion);
+    }
+}
