@@ -7,6 +7,19 @@ namespace AdofaiModManager.Tests;
 public sealed class WindowsStorageTests
 {
     [Fact]
+    public void ReleasingAnOperationTwiceDoesNotUnlockAnotherOperation()
+    {
+        using var first = AppServices.HoldInstance();
+        using (AppServices.HoldInstance())
+        {
+            first.Dispose();
+            first.Dispose();
+            Assert.True(AppServices.InstanceBusy);
+        }
+        Assert.False(AppServices.InstanceBusy);
+    }
+
+    [Fact]
     public void SteamDetectionIgnoresStaleManifestsButRejectsAmbiguousInstallations()
     {
         using var first = new TestGame();

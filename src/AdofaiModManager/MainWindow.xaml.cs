@@ -341,13 +341,10 @@ public partial class MainWindow : FluentWindow
             if (!InstanceCatalog.Valid(gamePath)) return "请先重新定位游戏目录";
             var mods = await Task.Run(() => new ModService(gamePath).Scan());
             if (updates != AppServices.Updates) return "游戏目录已更改";
-            if (mods.Count == 0)
-            {
-                return "尚未安装 Mod";
-            }
-
+            // 空列表也需要提交，否则从外部移除最后一个 Mod 后首页仍会显示旧角标。
             await updates.CheckAllAsync(mods, forceRefresh: manual);
             if (updates != AppServices.Updates) return "游戏目录已更改";
+            if (mods.Count == 0) return "尚未安装 Mod";
             var failed = mods.Count(m => updates.Get(m.UpdateKey)?.Success != true);
             return failed == 0 ? "检查完成" : $"{failed} 个 Mod 未能检查更新";
         }

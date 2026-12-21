@@ -17,6 +17,7 @@ public partial class InstalledModsPage : Page
     private readonly ObservableCollection<InstalledMod> _mods = [];
 
     private bool _busy;
+    private int _refreshPending;
     private int _revision;
     private int _feedbackRevision;
     private string? _displayedPath;
@@ -31,12 +32,12 @@ public partial class InstalledModsPage : Page
         {
             // 更新检查（含启动时的后台检查）完成后，列表同步刷新。
             // 在 Loaded 里订阅（而不是构造函数）：页面被导航缓存后再次显示时也要重新挂上
-            AppServices.Updates.Changed -= OnUpdatesChanged;
-            AppServices.Updates.Changed += OnUpdatesChanged;
+            AppServices.Updates.Changed -= QueueRefresh;
+            AppServices.Updates.Changed += QueueRefresh;
 
             PageScrollFix.DisableOuterPageScrolling(this);
 
-            RefreshInBackground();
+            QueueRefresh();
 
             // 拉一次资源站映射，用于显示"更新源：资源站"和同步图标；
             // 完成后会触发 Changed → 本页自动再刷新一次
@@ -49,7 +50,7 @@ public partial class InstalledModsPage : Page
             ++_feedbackRevision;
             RefreshFeedback.Text = string.Empty;
             RefreshButton.IsEnabled = true;
-            AppServices.Updates.Changed -= OnUpdatesChanged;
+            AppServices.Updates.Changed -= QueueRefresh;
         };
     }
 
@@ -62,12 +63,16 @@ public partial class InstalledModsPage : Page
         }
     }
 
-    private void OnUpdatesChanged()
+    private void QueueRefresh()
     {
-        _ = Dispatcher.BeginInvoke(new Action(RefreshInBackground), System.Windows.Threading.DispatcherPriority.Background);
+        // 安装完成清除更新角标时会同时触发 Changed 和 Reload，合并同一轮界面消息里的磁盘扫描。
+        if (Interlocked.Exchange(ref _refreshPending, 1) != 0) return;
+        Dispatcher.InvokeAsync(() =>
+        {
+            Interlocked.Exchange(ref _refreshPending, 0);
+            _ = ScanAsync();
+        }, System.Windows.Threading.DispatcherPriority.Background);
     }
-
-    private void RefreshInBackground() => _ = ScanAsync();
 
     private async Task<string> ScanAsync()
     {
@@ -112,10 +117,10 @@ public partial class InstalledModsPage : Page
     private void Reload()
     {
         ++_revision;
-        ApplyScan(null);
+        QueueRefresh();
     }
 
-    private void ApplyScan(IReadOnlyList<InstalledMod>? snapshot)
+    private void ApplyScan(IReadOnlyList<InstalledMod> scanned)
     {
         var service = CreateService();
         if (service is null)
@@ -138,9 +143,7 @@ public partial class InstalledModsPage : Page
         var gameVersion = AppServices.GameVersion;
         var hasCompatibilityInfo = false;
 
-        var scanned = new List<InstalledMod>();
-
-        foreach (var mod in snapshot ?? service.Scan())
+        foreach (var mod in scanned)
         {
             try
             {
@@ -150,8 +153,6 @@ public partial class InstalledModsPage : Page
             {
                 AppPaths.AppendDebugLog($"[reload] {mod.Id} 处理失败：{ex}");
             }
-
-            scanned.Add(mod);
         }
 
         // 检测"重复安装"：同一个 Id 出现在多个文件夹（历史遗留，例如文件夹名与 Id 不一致）。
@@ -179,7 +180,7 @@ public partial class InstalledModsPage : Page
             }
         }
 
-        // 保留未变化的卡片和滚动位置；手动操作后强制重新绑定以还原复选框状态。
+        // 只替换发生变化的卡片，保留滚动位置。
         var sorted = scanned.OrderByDescending(m => m.HasUpdate).ToList();
         if (!_mods.Select(m => m.FolderPath).SequenceEqual(sorted.Select(m => m.FolderPath), StringComparer.OrdinalIgnoreCase))
             AnimateChanges();
@@ -188,7 +189,7 @@ public partial class InstalledModsPage : Page
         {
             var mod = sorted[i];
             if (i == _mods.Count) _mods.Add(mod);
-            else if (snapshot == null || !SameCard(_mods[i], mod)) _mods[i] = mod;
+            else if (!SameCard(_mods[i], mod)) _mods[i] = mod;
         }
         var enabled = _mods.Count(m => m.IsEnabled);
         var updatable = _mods.Count(m => m.HasUpdate);
@@ -443,9 +444,9 @@ public partial class InstalledModsPage : Page
         }
     }
 
-    private void Uninstall_Click(object sender, RoutedEventArgs e)
+    private async void Uninstall_Click(object sender, RoutedEventArgs e)
     {
-        if ((sender as FrameworkElement)?.DataContext is not InstalledMod mod)
+        if (_busy || (sender as FrameworkElement)?.DataContext is not InstalledMod mod)
         {
             return;
         }
@@ -462,10 +463,23 @@ public partial class InstalledModsPage : Page
             return;
         }
 
-        var result = service.Uninstall(mod);
-        Report(result.Success, result.Message);
-        AppServices.Updates.Clear(mod);
-        Reload();
+        using var lease = AppServices.HoldInstance();
+        _busy = true;
+        try
+        {
+            var result = await Task.Run(() => service.Uninstall(mod));
+            Report(result.Success, result.Message);
+            if (result.Success) AppServices.Updates.Clear(mod);
+        }
+        catch (Exception ex)
+        {
+            Report(false, $"卸载失败：{ex.Message}");
+        }
+        finally
+        {
+            _busy = false;
+            Reload();
+        }
     }
 
     private void ToggleEnabled_Click(object sender, RoutedEventArgs e)
@@ -476,13 +490,15 @@ public partial class InstalledModsPage : Page
         }
 
         var service = CreateService();
-        if (service is null)
+        if (_busy || service is null)
         {
+            checkBox.GetBindingExpression(CheckBox.IsCheckedProperty)?.UpdateTarget();
             return;
         }
 
         var result = service.SetEnabled(mod, checkBox.IsChecked == true);
         Report(result.Success, result.Message);
+        if (!result.Success) checkBox.GetBindingExpression(CheckBox.IsCheckedProperty)?.UpdateTarget();
         Reload();
     }
 
@@ -533,16 +549,17 @@ public partial class InstalledModsPage : Page
             return;
         }
 
+        var updates = AppServices.Updates;
         _busy = true;
         try
         {
             // 单条检查也走"资源站 + GitHub 双来源"，与整体检查保持一致
-            var result = await AppServices.Updates.CheckOneAsync(mod, forceRefresh: true);
-            Report(result.Success, result.Message);
+            var result = await updates.CheckOneAsync(mod, forceRefresh: true);
+            if (updates == AppServices.Updates) Report(result.Success, result.Message);
         }
         catch (Exception ex)
         {
-            Report(false, $"检查更新失败：{ex.Message}");
+            if (updates == AppServices.Updates) Report(false, $"检查更新失败：{ex.Message}");
         }
         finally
         {
@@ -565,29 +582,32 @@ public partial class InstalledModsPage : Page
             return;
         }
 
-        var mods = service.Scan();
-
+        var updates = AppServices.Updates;
         _busy = true;
         CheckAllButton.IsEnabled = false;
 
         try
         {
+            var mods = await Task.Run(service.Scan);
+            if (updates != AppServices.Updates) return;
             var progress = new InlineProgress<string>(name =>
             {
+                if (updates != AppServices.Updates) return;
                 StatusBar.Severity = InfoBarSeverity.Informational;
                 StatusBar.Title = "正在检查更新";
                 StatusBar.Message = name;
                 StatusBar.IsOpen = true;
             }, Dispatcher);
 
-            await AppServices.Updates.CheckAllAsync(mods, progress, forceRefresh: true);
+            await updates.CheckAllAsync(mods, progress, forceRefresh: true);
+            if (updates != AppServices.Updates) return;
 
-            var updatable = mods.Count(m => AppServices.Updates.Get(m) is { Success: true, UpdateAvailable: true });
+            var updatable = mods.Count(m => updates.Get(m) is { Success: true, UpdateAvailable: true });
             Report(true, $"检查完成：{mods.Count} 个 mod，{updatable} 个可更新。");
         }
         catch (Exception ex)
         {
-            Report(false, $"检查更新失败：{ex.Message}");
+            if (updates == AppServices.Updates) Report(false, $"检查更新失败：{ex.Message}");
         }
         finally
         {

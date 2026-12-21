@@ -284,8 +284,6 @@ public partial class OnlineModsPage : Page
         catch (Exception ex) { AppPaths.AppendDebugLog($"[online] 刷新本地状态失败：{ex.Message}"); }
     }
 
-    private void LoadInstalled() => SetInstalled(BuildModService()?.Scan());
-
     private void SetInstalled(IReadOnlyList<InstalledMod>? mods)
     {
         _installedIds.Clear();
@@ -1301,7 +1299,7 @@ public partial class OnlineModsPage : Page
 
             if (result.Success)
             {
-                LoadInstalled();
+                SetInstalled(await Task.Run(service.Scan));
 
                 foreach (var mod in _mods)
                 {
@@ -1508,7 +1506,7 @@ public partial class OnlineModsPage : Page
             Report(result.Success, result.Message);
             InstallStatusText.Text = result.Message;
 
-            LoadInstalled();
+            SetInstalled(await Task.Run(service.Scan));
             foreach (var item in _mods)
             {
                 ApplyLocalState(item);
