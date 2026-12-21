@@ -89,6 +89,8 @@ public sealed class LoaderService
             // 忽略
         }
 
+        // 恢复其它加载器后代理仍在磁盘上。用与卸载相同的判断，避免把它误报为 UMM 残留。
+        var configIsOurs = File.Exists(DoorstopConfigPath) && DoorstopConfigLooksLikeOurs();
         return new LoaderStatus
         {
             GameExists = File.Exists(ExecutablePath),
@@ -96,8 +98,8 @@ public sealed class LoaderService
             LoaderDllExists = File.Exists(loaderDll),
             HasManagedComponents = LoaderFiles.Any(name => File.Exists(Path.Combine(LoaderPath, name))),
             LoaderVersion = ReadLoaderVersion(loaderDll),
-            WinhttpExists = File.Exists(WinhttpPath),
-            DoorstopConfigExists = File.Exists(DoorstopConfigPath) && DoorstopConfigLooksLikeOurs(),
+            WinhttpExists = File.Exists(WinhttpPath) && WinhttpLooksLikeOurs(configIsOurs),
+            DoorstopConfigExists = configIsOurs,
             Is64BitGame = Is64BitExecutable(ExecutablePath),
             LegacyBackups = legacy,
         };

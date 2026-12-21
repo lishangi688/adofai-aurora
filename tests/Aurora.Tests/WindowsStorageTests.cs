@@ -7,6 +7,34 @@ namespace AdofaiModManager.Tests;
 public sealed class WindowsStorageTests
 {
     [Fact]
+    public void RestoredThirdPartyLoaderDoesNotTriggerUmmRepair()
+    {
+        using var game = new TestGame();
+        var loader = new LoaderService(game.Root);
+        File.WriteAllText(loader.WinhttpPath, "foreign proxy");
+        File.WriteAllText(loader.DoorstopConfigPath, "[General]\ntarget_assembly=BepInEx/core/BepInEx.Preloader.dll\n");
+        var kernel = new KernelService(loader, Path.Combine(game.Root, "kernels")).GetBundled()!;
+        Assert.True(loader.DeployFromDirectory(kernel.Directory).Success);
+        Assert.True(loader.Detect().IsInstalled);
+        Assert.True(loader.Uninstall().Success);
+        Assert.Equal("foreign proxy", File.ReadAllText(loader.WinhttpPath));
+        Assert.False(loader.Detect().IsPartial);
+    }
+
+    [Fact]
+    public void ReplacedProxyDoesNotReportAWorkingUmmInstallation()
+    {
+        using var game = new TestGame();
+        var loader = new LoaderService(game.Root);
+        var kernel = new KernelService(loader, Path.Combine(game.Root, "kernels")).GetBundled()!;
+        Assert.True(loader.DeployFromDirectory(kernel.Directory).Success);
+        File.WriteAllText(loader.WinhttpPath, "replacement");
+        var status = loader.Detect();
+        Assert.False(status.IsInstalled);
+        Assert.True(status.IsPartial);
+    }
+
+    [Fact]
     public void ReleasingAnOperationTwiceDoesNotUnlockAnotherOperation()
     {
         using var first = AppServices.HoldInstance();
