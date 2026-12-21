@@ -111,7 +111,17 @@ foreach (var source in sources)
             continue;
         }
 
-        var download = await source.ResolveDownloadAsync(candidate.Slug, latest, "windows");
+        RemoteDownload? download;
+        try
+        {
+            download = await source.ResolveDownloadAsync(candidate.Slug, latest, "windows");
+        }
+        catch (Exception ex)
+        {
+            Console.WriteLine($"        ❌ v{latest.VersionId} 下载地址解析失败：{ex.Message}");
+            problems++;
+            continue;
+        }
         if (download is null)
         {
             Console.WriteLine($"        ❌ v{latest.VersionId} 解析不到下载地址");

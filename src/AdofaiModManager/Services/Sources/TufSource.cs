@@ -190,6 +190,7 @@ public sealed class TufSource : IRemoteSource
     {
         ct.ThrowIfCancellationRequested();
         var isLatest = false;
+        string? platformUrl = null;
         // 细节：platformDownloadUrls 里可能有按平台分的链接，优先用它
         try
         {
@@ -199,9 +200,7 @@ public sealed class TufSource : IRemoteSource
             {
                 var latest = LatestVersionOf(mod);
                 isLatest = latest.Length > 0 && string.Equals(latest, version.VersionId, StringComparison.OrdinalIgnoreCase);
-                var url = PlatformUrl(mod, version.VersionId, platform);
-                if (!string.IsNullOrWhiteSpace(url))
-                    return RemoteDownload.Unverified(url, $"{slug}-{version.VersionId}.zip");
+                platformUrl = PlatformUrl(mod, version.VersionId, platform);
             }
         }
         catch (Exception ex) when (ex is HttpRequestException or JsonException or OperationCanceledException)
@@ -210,9 +209,19 @@ public sealed class TufSource : IRemoteSource
             AppPaths.AppendDebugLog($"[tuf] 无法读取平台下载地址：{ex.Message}");
         }
 
-        if (!string.IsNullOrWhiteSpace(version.DirectUrl))
+        var url = string.IsNullOrWhiteSpace(platformUrl) ? version.DirectUrl : platformUrl;
+        if (!string.IsNullOrWhiteSpace(url))
         {
-            return RemoteDownload.Unverified(version.DirectUrl, $"{slug}-{version.VersionId}.zip");
+            // 有的作者填写的是发布页（例如 TUFHelper），必须解析该标签的附件，不能改用 latest。
+            if (GitHubReleaseAssets.TagPage(url) is { } page)
+            {
+                using var release = await SourceHttp.GetJsonCachedAsync(_http, page.ApiUrl, SourceHttp.DetailTtl, ct);
+                if (Json.Text(release.RootElement, "tag_name") != page.Tag ||
+                    GitHubReleaseAssets.SelectZip(release.RootElement, slug, platform) is not { } file)
+                    throw new InvalidDataException($"发布页没有唯一匹配当前平台的 UMM 压缩包，请手动选择：{url}");
+                return RemoteDownload.Unverified(file.Url, file.Name);
+            }
+            return RemoteDownload.Unverified(url, $"{slug}-{version.VersionId}.zip");
         }
 
         // 通用下载端点只有平台参数，旧版缺少直链时不能用最新版替代。

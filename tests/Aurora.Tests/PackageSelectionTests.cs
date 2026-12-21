@@ -1,5 +1,6 @@
 using System.Net;
 using System.Net.Http;
+using System.Text.Json;
 using AdofaiModManager.Models;
 using AdofaiModManager.Services;
 using AdofaiModManager.Services.Sources;
@@ -13,6 +14,66 @@ public sealed class PackageSelectionTests
     {
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
             => Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(body) });
+    }
+
+    [Theory]
+    [InlineData("windows", "Demo_3.2.0.Windows.zip")]
+    [InlineData("linux", "Demo_3.2.0.Linux.zip")]
+    public async Task TufTagPageResolvesOnlyTheMatchingPlatform(string platform, string expected)
+    {
+        using var http = new HttpClient(new Reply("""
+            {"tag_name":"v3.2.0","assets":[
+              {"name":"Demo_3.2.0.Linux.zip","browser_download_url":"https://example.invalid/linux.zip"},
+              {"name":"Demo_3.2.0.OSX.zip","browser_download_url":"https://example.invalid/osx.zip"},
+              {"name":"Demo_3.2.0.Windows.zip","browser_download_url":"https://example.invalid/windows.zip"},
+              {"name":"Demo_ML_win.zip","browser_download_url":"https://example.invalid/ml.zip"}]}
+            """));
+        var slug = Guid.NewGuid().ToString("N");
+        var page = $"https://github.com/example/{slug}/releases/tag/v3.2.0";
+        var parsed = GitHubReleaseAssets.TagPage(page);
+        Assert.Equal($"https://api.github.com/repos/example/{slug}/releases/tags/v3.2.0", parsed?.ApiUrl);
+        var version = new RemoteVersion("3.2.0", null, null, false, [], page);
+        var download = await new TufSource(http).ResolveDownloadAsync(slug, version, platform, TestContext.Current.CancellationToken);
+        Assert.NotNull(download);
+        Assert.Equal(expected, download.FileName);
+        Assert.Equal($"https://example.invalid/{platform}.zip", download.Url);
+    }
+
+    [Theory]
+    [InlineData("https://github.com/a/b/releases/latest")]
+    [InlineData("https://github.com/a/b/releases/download/v2/example.zip")]
+    [InlineData("https://example.invalid/a/b/releases/tag/v2")]
+    public void NonTagLinksAreNotRewritten(string url) => Assert.Null(GitHubReleaseAssets.TagPage(url));
+
+    [Theory]
+    [InlineData("Demo.Windows.Lite.zip", "Demo.Windows.Full.zip", null)]
+    [InlineData("Demo_ML_win.zip", "Demo.Linux.zip", null)]
+    [InlineData("Demo.zip", "Demo.Windows.zip", "Demo.Windows.zip")]
+    [InlineData("Other.zip", "Demo.zip", "Demo.zip")]
+    [InlineData("Demo.MacOS.zip", "Demo.zip", "Demo.zip")]
+    public void SelectZipDeclinesAmbiguousOrIncompatibleFiles(string first, string second, string? expected)
+    {
+        var release = JsonSerializer.SerializeToElement(new
+        {
+            assets = new[] { first, second }.Select(name => new { name, browser_download_url = $"https://example.invalid/{name}" }),
+        });
+        Assert.Equal(expected, GitHubReleaseAssets.SelectZip(release, "Demo", "windows")?.Name);
+    }
+
+    [Fact]
+    public async Task ManualRefreshAndPlatformSwitchDoNotReuseCachedGitHubResults()
+    {
+        using var game = new TestGame();
+        var store = new UpdateSourceStore(System.IO.Path.Combine(game.Root, "sources.json"));
+        var github = new GitHubUpdateService(store);
+        var source = new UpdateSource { Kind = UpdateSourceKind.None };
+        var ct = TestContext.Current.CancellationToken;
+        var id = Guid.NewGuid().ToString("N");
+        var first = await github.CheckAsync(source, id, "1.0", ct);
+        Assert.Same(first, await github.CheckAsync(source, id, "1.0", ct));
+        Assert.NotSame(first, await new GitHubUpdateService(store, "linux").CheckAsync(source, id, "1.0", ct));
+        GitHubUpdateService.InvalidateProbe();
+        Assert.NotSame(first, await github.CheckAsync(source, id, "1.0", ct));
     }
 
     [Fact]
