@@ -1,17 +1,18 @@
-using System.Windows;
-using System.Windows.Controls;
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
 using AdofaiModManager.Models;
 using AdofaiModManager.Services;
 using AdofaiModManager.Views.Dialogs;
 using CommunityToolkit.Mvvm.ComponentModel;
-using Microsoft.Win32;
 
 namespace AdofaiModManager.Views.Pages;
 
-public partial class InstancesPage : Page
+public sealed partial class InstancesPage : Page
 {
-    private sealed class Card(GameInstance item, bool current) : ObservableObject
+    public sealed class Card(GameInstance item, bool current) : ObservableObject
     {
+        public override string ToString() => item.Name;
+
         public GameInstance Item => item;
         public Visibility Current => current ? Visibility.Visible : Visibility.Collapsed;
         public Visibility Inactive => current ? Visibility.Collapsed : Visibility.Visible;
@@ -70,17 +71,17 @@ public partial class InstancesPage : Page
         return false;
     }
 
-    private void Add_Click(object sender, RoutedEventArgs e) => Choose(null);
-    private void Relocate_Click(object sender, RoutedEventArgs e) => Choose(Item(sender));
+    private async void Add_Click(object sender, RoutedEventArgs e) => await ChooseAsync(null);
+    private async void Relocate_Click(object sender, RoutedEventArgs e) => await ChooseAsync(Item(sender));
 
-    private void Choose(GameInstance? relocate)
+    private async Task ChooseAsync(GameInstance? relocate)
     {
         if (!CanChange()) return;
-        var dialog = new OpenFolderDialog { Title = "选择已有的《冰与火之舞》游戏目录" };
-        if (dialog.ShowDialog(Window.GetWindow(this)) != true || !CanChange()) return;
+        var directory = await FilePicker.FolderAsync();
+        if (directory == null || !IsLoaded || !CanChange()) return;
         try
         {
-            var item = Catalog.Register(dialog.FolderName, relocate);
+            var item = Catalog.Register(directory, relocate);
             AppServices.SaveInstance(item == Catalog.Active);
             Refresh();
         }
@@ -101,7 +102,7 @@ public partial class InstancesPage : Page
     private void Select_Click(object sender, RoutedEventArgs e) => Select(Item(sender));
     private void Home_Click(object sender, RoutedEventArgs e)
     {
-        if (Select(Item(sender))) ((MainWindow)Window.GetWindow(this)).Navigate(nameof(LaunchPage));
+        if (Select(Item(sender))) App.Shell.Navigate(nameof(LaunchPage));
     }
 
     private void Open_Click(object sender, RoutedEventArgs e)
@@ -110,11 +111,11 @@ public partial class InstancesPage : Page
         catch (Exception ex) { Hint.Text = $"无法打开目录：{ex.Message}"; }
     }
 
-    private void Rename_Click(object sender, RoutedEventArgs e)
+    private async void Rename_Click(object sender, RoutedEventArgs e)
     {
         var item = Item(sender);
-        var dialog = new TextInputDialog("重命名实例", "实例名称", item.Name) { Owner = Window.GetWindow(this) };
-        if (dialog.ShowDialog() != true) return;
+        var dialog = new TextInputDialog("重命名实例", "实例名称", item.Name);
+        if (!await dialog.ShowAsync(this) || !IsLoaded || !Catalog.Items.Contains(item)) return;
         var name = dialog.InputText.Trim();
         if (name.Length is 0 or > 64) { Hint.Text = "请输入 1 至 64 个字符的名称。"; return; }
         item.Name = name;
@@ -122,12 +123,13 @@ public partial class InstancesPage : Page
         Refresh();
     }
 
-    private void Remove_Click(object sender, RoutedEventArgs e)
+    private async void Remove_Click(object sender, RoutedEventArgs e)
     {
         var item = Item(sender);
         if (!CanChange()) return;
         var note = Catalog.Items.Count == 1 ? "这是最后一个实例。移除后需要重新添加目录才能启动。" : "";
-        if (!ConfirmDialog.Confirm(this, "移除实例记录", $"将从列表移除「{item.Name}」。游戏、Mod 和配置文件都会保留。{note}\n\n{item.Path}", "移除记录")) return;
+        if (!await ConfirmDialog.ConfirmAsync(this, "移除实例记录", $"将从列表移除「{item.Name}」。游戏、Mod 和配置文件都会保留。{note}\n\n{item.Path}", "移除记录")) return;
+        if (!IsLoaded || !CanChange() || !Catalog.Items.Contains(item)) return;
         var active = Catalog.Active == item;
         Catalog.Remove(item);
         AppServices.SaveInstance(active);

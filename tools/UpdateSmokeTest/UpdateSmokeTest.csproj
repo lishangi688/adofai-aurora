@@ -8,8 +8,6 @@
     <RootNamespace>UpdateSmokeTest</RootNamespace>
     <AssemblyName>UpdateSmokeTest</AssemblyName>
     <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
-    <!-- InstalledMod 现在带图标（ImageSource），需要 WPF 引用 -->
-    <UseWPF>true</UseWPF>
   </PropertyGroup>
 
   <ItemGroup>
@@ -29,6 +27,7 @@
     <Compile Include="..\..\src\AdofaiModManager\Services\UpdateSourceStore.cs" />
     <Compile Include="..\..\src\AdofaiModManager\Services\VersionScheme.cs" />
     <Compile Include="..\..\src\AdofaiModManager\Models\InstalledMod.cs" />
+    <Compile Include="..\..\src\AdofaiModManager\Models\PixelImage.cs" />
     <Compile Include="..\..\src\AdofaiModManager\Models\ModInfoJson.cs" />
     <Compile Include="..\..\src\AdofaiModManager\Models\KernelManifest.cs" />
     <Compile Include="..\..\src\AdofaiModManager\Models\UpdateModels.cs" />

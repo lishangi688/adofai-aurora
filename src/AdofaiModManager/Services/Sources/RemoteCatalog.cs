@@ -9,6 +9,7 @@ namespace AdofaiModManager.Services.Sources;
 /// <summary>下拉框里的一个来源选项（Source 为 null 表示走原有资源站通道）。</summary>
 public sealed record SourceChoice(string Title, IRemoteSource? Source)
 {
+    internal string Id => Source?.Id ?? RemoteSources.SiteId;
     public override string ToString() => Title;
 }
 

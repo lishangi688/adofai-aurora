@@ -1,5 +1,4 @@
 using System.ComponentModel;
-using System.Windows.Media;
 
 namespace AdofaiModManager.Models;
 
@@ -8,7 +7,9 @@ namespace AdofaiModManager.Models;
 /// </summary>
 public sealed class InstalledMod : INotifyPropertyChanged
 {
-    private ImageSource? _iconSource;
+    public override string ToString() => string.IsNullOrWhiteSpace(DisplayName) ? Id : DisplayName;
+
+    private PixelImage? _iconSource;
 
     public required string Id { get; init; }
 
@@ -69,7 +70,7 @@ public sealed class InstalledMod : INotifyPropertyChanged
     public string? DuplicateWarning { get; set; }
 
     /// <summary>图标（与资源站同步后填入）</summary>
-    public ImageSource? IconSource
+    public PixelImage? IconSource
     {
         get => _iconSource;
         set

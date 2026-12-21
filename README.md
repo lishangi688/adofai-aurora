@@ -1,6 +1,6 @@
 # Aurora
 
-《冰与火之舞》（A Dance of Fire and Ice）的 Windows 启动器和 Mod 管理器。
+《冰与火之舞》（A Dance of Fire and Ice）的 Windows 启动器和 Mod 管理器，使用 WinUI 3。
 
 Aurora 将多个来源的 Mod 集中到同一个界面，方便浏览、搜索、安装和检查更新，同时提供本地 Mod 管理和 UnityModManager 加载器维护功能。界面以中文为主，默认连接 ADOFAI Tools，也支持 modrift、TUF、modlist 和兼容接口的自定义站点。
 
@@ -22,6 +22,7 @@ Aurora 将多个来源的 Mod 集中到同一个界面，方便浏览、搜索�
 
 ### 已安装 Mod
 
+- 按名称、ID 或作者搜索，筛选已启用、已停用或可更新的 Mod
 - 启用、禁用、更新、卸载和打开 Mod 文件夹
 - 从本地 ZIP 安装尚未收录到资源站、自己制作或从其他渠道获得的 Mod
 - 手动绑定 GitHub 仓库，在软件内检查和获取更新
@@ -46,10 +47,10 @@ Aurora 将多个来源的 Mod 集中到同一个界面，方便浏览、搜索�
 
 ## 系统要求
 
-- Windows 10 / 11（x64）
+- Windows 10 1809（内部版本 17763）及以上，或 Windows 11（x64）
 - Steam 版《冰与火之舞》
 
-发布包已包含 .NET 运行时，无需另行安装。
+绿色版和安装包都包含 .NET 10 与 Windows App SDK 的运行时。请保留与 `Aurora.exe` 同目录的 DLL、`Aurora.pri` 和资源子目录。WebP 支持依赖 x64 Visual C++ 运行库，详见[启动页背景](docs/launch-backgrounds.md)。
 
 ## 下载与升级
 
@@ -62,7 +63,7 @@ Aurora 将多个来源的 Mod 集中到同一个界面，方便浏览、搜索�
 
 配置、日志和缓存保存在用户目录中，不写入程序安装目录，安装到 `Program Files` 也可以正常使用。
 
-从旧版 AMM 升级时，安装版可直接覆盖安装，绿色版可解压覆盖原目录。原有设置、收藏和日志会保留，GitHub 旧地址也会自动重定向到新地址。
+从旧版 AMM 升级时，安装版可直接覆盖安装，绿色版建议解压到新的空目录，避免混入旧版运行时文件。原有设置、收藏和日志会保留，GitHub 旧地址也会自动重定向到新地址。
 
 ## 第一次使用
 
@@ -94,7 +95,7 @@ Aurora 将多个来源的 Mod 集中到同一个界面，方便浏览、搜索�
 | [modrift](https://modrift.org) | 无需 API key，提供公开 API |
 | [TUF（The Universal Forums）](https://tuforums.com/mods) | 无需 API key，提供 Mod 目录和下载服务 |
 | [modlist](https://modlist.org) | 无需 API key，提供公开 API |
-| 自定义站点 | 实现兼容接口后，可在“设置 → 自定义站点”中添加 |
+| 自定义站点 | 实现兼容接口后，可在“设置 → Mod 来源 → 自定义站点”中添加 |
 
 Aurora 不绑定单一资源站。来自各站点的内容会注明出处，并提供对应的原站页面链接。
 
@@ -119,20 +120,20 @@ Aurora 内置了一个 Aurora 专用的公共 API key，默认站点开箱即用
 
 ## 开发
 
-需要 .NET 10 SDK。
+在 Windows x64 上使用支持 .NET 10 的 SDK。WinUI 3 及 Windows SDK 构建工具会通过 NuGet 还原。详见 [WinUI 3 开发与测试说明](docs/winui.md)。
 
-调试运行：
+### 构建、测试与调试
 
 ```powershell
+dotnet build AdofaiModManager.slnx -c Release -warnaserror
+dotnet test --project tests/Aurora.Tests -c Release --no-build
 dotnet run --project src/AdofaiModManager
 ```
 
-构建发布包：
+### 构建绿色版 ZIP
 
 ```powershell
-powershell -ExecutionPolicy Bypass `
-  -File installer/build-installer.ps1 `
-  -Version <版本号> -Installer
+powershell -NoProfile -ExecutionPolicy Bypass -File installer/build-installer.ps1
 ```
 
 默认只生成绿色版 ZIP，发布目录为 `dist\Aurora\`。加上 `-Installer` 参数会同时生成安装包、资源站用的合并包和 `SHA256SUMS.txt`。

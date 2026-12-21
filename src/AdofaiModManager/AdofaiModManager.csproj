@@ -2,22 +2,29 @@
 
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
-    <TargetFramework>net10.0-windows</TargetFramework>
+    <TargetFramework>net10.0-windows10.0.19041.0</TargetFramework>
+    <TargetPlatformMinVersion>10.0.17763.0</TargetPlatformMinVersion>
+    <SupportedOSPlatformVersion>10.0.17763.0</SupportedOSPlatformVersion>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
-    <UseWPF>true</UseWPF>
+    <PlatformTarget>x64</PlatformTarget>
+    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+    <WindowsPackageType>None</WindowsPackageType>
+    <WindowsAppSDKSelfContained>true</WindowsAppSDKSelfContained>
     <AssemblyTitle>Aurora</AssemblyTitle>
     <Product>Aurora</Product>
     <AssemblyName>Aurora</AssemblyName>
     <RootNamespace>AdofaiModManager</RootNamespace>
     <Version>0.2.1</Version>
+    <UseWinUI>true</UseWinUI>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
     <ApplicationIcon>Assets\app.ico</ApplicationIcon>
   </PropertyGroup>
 
   <ItemGroup>
-    <Resource Include="Assets\app.ico" />
-    <Resource Include="Assets\app-128.png" />
-    <Resource Include="Assets\aurora.jpg" />
+    <Content CopyToOutputDirectory="PreserveNewest" Include="Assets\app.ico" />
+    <Content CopyToOutputDirectory="PreserveNewest" Include="Assets\app-128.png" />
+    <Content CopyToOutputDirectory="PreserveNewest" Include="Assets\aurora.jpg" />
     <InternalsVisibleTo Include="Aurora.Tests" />
   </ItemGroup>
 
@@ -25,15 +32,26 @@
     <PackageReference Include="CommunityToolkit.Mvvm" Version="8.4.2" />
     <PackageReference Include="Imazen.WebP.NativeRuntime.win-x64" Version="1.6.1" />
     <PackageReference Include="Markdig" Version="1.4.1" />
-    <PackageReference Include="WPF-UI" Version="4.3.0" />
+    <PackageReference Include="Microsoft.WindowsAppSDK.WinUI" Version="2.7.2" />
   </ItemGroup>
 
   <!-- 随程序分发的 UMM 加载器组件与第三方许可证 -->
   <ItemGroup>
+    <None Include="..\..\LICENSE" Link="LICENSE" CopyToPublishDirectory="PreserveNewest" />
     <Content Include="Resources\UmmLoader\**\*">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </Content>
     <Content Include="Resources\WebP\*.txt" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
+
+  <!-- 非打包模式下，WinUI 的 XAML 编译资源会生成在 TargetDir，
+       .NET 的普通发布目标不会自动带上它。缺失时应让构建失败，避免发布无法启动的包。 -->
+  <Target Name="PublishAuroraResources" AfterTargets="ComputeFilesToPublish">
+    <Error Condition="!Exists('$(ProjectPriFullPath)')" Text="未找到 WinUI 资源文件 $(ProjectPriFullPath)。" />
+    <ItemGroup>
+      <ResolvedFileToPublish Include="$(ProjectPriFullPath)" RelativePath="$(ProjectPriFileName)"
+                             CopyToPublishDirectory="PreserveNewest" />
+    </ItemGroup>
+  </Target>
 
 </Project>

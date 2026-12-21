@@ -1,13 +1,14 @@
 using System.ComponentModel;
 using System.Text.Json.Serialization;
-using System.Windows.Media;
 
 namespace AdofaiModManager.Models;
 
 /// <summary>收藏的（在线）mod。</summary>
 public sealed class FavoriteMod : INotifyPropertyChanged
 {
-    private ImageSource? _iconSource;
+    public override string ToString() => DisplayName;
+
+    private PixelImage? _iconSource;
 
     public string SiteId { get; set; } = string.Empty;
 
@@ -62,7 +63,7 @@ public sealed class FavoriteMod : INotifyPropertyChanged
         : $"{VersionLabel}  ·  {AuthorsLabel}";
 
     [JsonIgnore]
-    public ImageSource? IconSource
+    public PixelImage? IconSource
     {
         get => _iconSource;
         set

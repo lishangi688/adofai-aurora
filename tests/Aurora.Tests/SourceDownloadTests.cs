@@ -28,7 +28,7 @@ public class SourceDownloadTests
         }, TestContext.Current.CancellationToken);
 
         Assert.Equal([1, 2, 3], calls);
-        Assert.Equal(["A", "B", "C", "D"], items.Select(m => m.Id));
+        Assert.Equal((string[])["A", "B", "C", "D"], items.Select(m => m.Id));
     }
 
     [Fact]
@@ -38,7 +38,7 @@ public class SourceDownloadTests
         var items = await UpdateCenter.ReadCatalogAsync((_, _) =>
         {
             calls++;
-            return Task.FromResult(new RemoteModPage([Item("A")], int.MaxValue, 1, 1));
+            return Task.FromResult(new RemoteModPage((RemoteMod[])[Item("A")], int.MaxValue, 1, 1));
         }, TestContext.Current.CancellationToken);
 
         Assert.Equal(2, calls);
@@ -52,7 +52,7 @@ public class SourceDownloadTests
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => UpdateCenter.ReadCatalogAsync((query, _) =>
         {
             cancel.Cancel();
-            return Task.FromResult(new RemoteModPage([Item("A")], 1, query.Page, 1));
+            return Task.FromResult(new RemoteModPage((RemoteMod[])[Item("A")], 1, query.Page, 1));
         }, cancel.Token));
     }
 

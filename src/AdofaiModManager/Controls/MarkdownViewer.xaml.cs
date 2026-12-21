@@ -1,61 +1,35 @@
-using System.Windows;
-using System.Windows.Controls;
-using System.Windows.Documents;
-using System.Windows.Media;
-using System.Windows.Navigation;
 using AdofaiModManager.Services;
 using Markdig;
 using Markdig.Extensions.Tables;
 using Markdig.Syntax;
 using Markdig.Syntax.Inlines;
+using Microsoft.UI.Text;
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Documents;
+using Microsoft.UI.Xaml.Media;
+using Windows.UI;
+using Windows.UI.Text;
+using MdBlock = Markdig.Syntax.Block;
 using MdTable = Markdig.Extensions.Tables.Table;
-using MdTableRow = Markdig.Extensions.Tables.TableRow;
-using MdTableCell = Markdig.Extensions.Tables.TableCell;
-using WpfTable = System.Windows.Documents.Table;
-using WpfTableRow = System.Windows.Documents.TableRow;
-using WpfTableCell = System.Windows.Documents.TableCell;
+using XamlSpan = Microsoft.UI.Xaml.Documents.Span;
 
 namespace AdofaiModManager.Controls;
 
-/// <summary>
-/// 轻量 Markdown 显示控件：把 Markdig AST 转成 WPF FlowDocument。
-/// 用于在线 Mod 的介绍 / 更新说明，支持标题、段落、粗斜体、代码、链接、
-/// 列表、引用、分隔线和表格；图片会异步加载。
-/// </summary>
-public partial class MarkdownViewer : UserControl
+/// <summary>用 WinUI 文本、图片与网格呈现 Markdig 语法树。站点提供的 HTML 和脚本不执行。</summary>
+public sealed partial class MarkdownViewer : UserControl
 {
     private static readonly MarkdownPipeline Pipeline = new MarkdownPipelineBuilder()
         .UseAdvancedExtensions()
         .UseSoftlineBreakAsHardlineBreak()
         .Build();
 
-    private static readonly Brush LinkBrush = new SolidColorBrush(Color.FromRgb(0x2B, 0x88, 0xD8));
-    private static readonly Brush CodeBackground = new SolidColorBrush(Color.FromArgb(0x22, 0x80, 0x80, 0x80));
-    private static readonly Brush QuoteBorder = new SolidColorBrush(Color.FromArgb(0x55, 0x80, 0x80, 0x80));
-
     public static readonly DependencyProperty MarkdownProperty = DependencyProperty.Register(
-        nameof(Markdown),
-        typeof(string),
-        typeof(MarkdownViewer),
-        new PropertyMetadata(null, OnMarkdownChanged));
-
+        nameof(Markdown), typeof(string), typeof(MarkdownViewer), new PropertyMetadata(null, OnMarkdownChanged));
     public static readonly DependencyProperty EmptyTextProperty = DependencyProperty.Register(
-        nameof(EmptyText),
-        typeof(string),
-        typeof(MarkdownViewer),
-        new PropertyMetadata("暂无介绍。", OnMarkdownChanged));
-
+        nameof(EmptyText), typeof(string), typeof(MarkdownViewer), new PropertyMetadata("暂无介绍", OnMarkdownChanged));
     public static readonly DependencyProperty DocumentFontSizeProperty = DependencyProperty.Register(
-        nameof(DocumentFontSize),
-        typeof(double),
-        typeof(MarkdownViewer),
-        new PropertyMetadata(14.0, OnMarkdownChanged));
-
-    public double DocumentFontSize
-    {
-        get => (double)GetValue(DocumentFontSizeProperty);
-        set => SetValue(DocumentFontSizeProperty, value);
-    }
+        nameof(DocumentFontSize), typeof(double), typeof(MarkdownViewer), new PropertyMetadata(14d, OnMarkdownChanged));
 
     public string? Markdown
     {
@@ -69,378 +43,205 @@ public partial class MarkdownViewer : UserControl
         set => SetValue(EmptyTextProperty, value);
     }
 
+    public double DocumentFontSize
+    {
+        get => (double)GetValue(DocumentFontSizeProperty);
+        set => SetValue(DocumentFontSizeProperty, value);
+    }
+
+    private int _revision;
+    private bool _pending;
+
     public MarkdownViewer()
     {
         InitializeComponent();
-        LinkBrush.Freeze();
-        CodeBackground.Freeze();
-        QuoteBorder.Freeze();
-        Render();
+        Loaded += (_, _) => ScheduleRender();
     }
 
-    private static void OnMarkdownChanged(DependencyObject d, DependencyPropertyChangedEventArgs e)
+    private static void OnMarkdownChanged(DependencyObject sender, DependencyPropertyChangedEventArgs args) =>
+        ((MarkdownViewer)sender).ScheduleRender();
+
+    private void ScheduleRender()
     {
-        if (d is MarkdownViewer viewer)
+        // 同一轮绑定可能同时修改字体、占位文字和正文，最后统一排版一次。
+        ++_revision;
+        if (_pending || !IsLoaded) return;
+        _pending = DispatcherQueue.TryEnqueue(() =>
         {
-            viewer.Render();
-        }
+            _pending = false;
+            if (IsLoaded) Render();
+        });
     }
 
     private void Render()
     {
-        // 继承外层字体：原来写死 "Segoe UI"，中文会回退到非 UI 变体的字体，比界面其它文字细一号。
-        var inheritedFont = FontFamily;
-
-        var document = new FlowDocument
-        {
-            FontFamily = inheritedFont,
-            FontSize = DocumentFontSize,
-            Foreground = TryFindBrush("TextFillColorPrimaryBrush", Brushes.Black),
-            PagePadding = new Thickness(0),
-            IsColumnWidthFlexible = true,
-            TextAlignment = TextAlignment.Left,
-
-            // FlowDocument 默认会按"最高行"排版，中文回退字体的行高很大，
-            // 结果 14px 的文字行距被撑到接近 1.8 倍，看着又稀又散。
-            // 明确给一个行高（1.45 倍），排版就紧凑自然了。
-            LineStackingStrategy = LineStackingStrategy.BlockLineHeight,
-            LineHeight = Math.Round(DocumentFontSize * 1.45),
-        };
-
-        // 和界面其它文字一致：Display 排版模式更锐利（默认 Ideal 会显得发虚）
-        TextOptions.SetTextFormattingMode(document, TextFormattingMode.Display);
-        TextOptions.SetTextRenderingMode(document, TextRenderingMode.ClearType);
-
-        // FlowDocumentScrollViewer 背景透明时 WPF 会关掉 ClearType（文字发灰、发细）。
-        // 这里给它一个和页面一致的底色；找不到主题资源时保持透明（只影响观感，不影响功能）。
-        if (Viewer.Background is null || Viewer.Background is SolidColorBrush { Color.A: 0 })
-        {
-            if (TryFindResource("ApplicationBackgroundBrush") is Brush pageBackground)
-            {
-                Viewer.Background = pageBackground;
-            }
-        }
-
+        Document.Children.Clear();
         var text = Markdown;
         if (string.IsNullOrWhiteSpace(text))
         {
             if (!string.IsNullOrWhiteSpace(EmptyText))
-            {
-                document.Blocks.Add(new Paragraph(new Run(EmptyText))
-                {
-                    Foreground = TryFindBrush("TextFillColorTertiaryBrush", Brushes.Gray),
-                });
-            }
-
-            Viewer.Document = document;
+                Document.Children.Add(PlainText(EmptyText));
             return;
         }
 
-        // 个别 mod 的 readme 有几十 KB（devmode 就是 80 KB），整篇渲染会卡；
-        // 截断到 20 KB 足够看正文了
-        const int MaxLength = 20_000;
-        if (text.Length > MaxLength)
-        {
-            text = text[..MaxLength] + "\n\n（内容过长，已截断）";
-        }
-
+        const int limit = 20_000;
+        if (text.Length > limit) text = text[..limit] + "\n\n（内容过长，已截断）";
         try
         {
-            var root = Markdig.Markdown.Parse(text, Pipeline);
-            AddBlocks(root, document.Blocks);
+            AddBlocks(Markdig.Markdown.Parse(text, Pipeline), Document);
+            if (Document.Children.Count == 0) Document.Children.Add(PlainText(text));
         }
         catch (Exception ex)
         {
-            AppPaths.AppendDebugLog($"[markdown] 解析失败：{ex.Message}");
-            document.Blocks.Add(new Paragraph(new Run(text)));
+            AppPaths.AppendDebugLog($"[markdown] 无法排版，改用纯文本：{ex.Message}");
+            Document.Children.Clear();
+            Document.Children.Add(PlainText(text));
         }
-
-        if (document.Blocks.Count == 0)
-        {
-            // 纯 HTML 的描述（例如 <div align="center"><img ...>）会被 Markdig 当成 HTML 块，
-            // 这里不渲染 HTML —— 与其显示"暂无介绍"，不如把原文摆出来
-            if (!string.IsNullOrWhiteSpace(text))
-            {
-                document.Blocks.Add(new Paragraph(new Run(text)));
-            }
-            else if (!string.IsNullOrWhiteSpace(EmptyText))
-            {
-                document.Blocks.Add(new Paragraph(new Run(EmptyText))
-                {
-                    Foreground = TryFindBrush("TextFillColorTertiaryBrush", Brushes.Gray),
-                });
-            }
-        }
-
-        Viewer.Document = document;
     }
 
-    private void AddBlocks(IEnumerable<Markdig.Syntax.Block> blocks, BlockCollection target)
+    private TextBlock PlainText(string text) => new()
+    {
+        Text = text, FontSize = DocumentFontSize, TextWrapping = TextWrapping.Wrap,
+        IsTextSelectionEnabled = true
+    };
+
+    private static SolidColorBrush Neutral(byte alpha) => new(Color.FromArgb(alpha, 128, 128, 128));
+
+    private void AddBlocks(IEnumerable<MdBlock> blocks, Panel target)
     {
         foreach (var block in blocks)
         {
             switch (block)
             {
                 case HeadingBlock heading:
-                {
-                    var paragraph = new Paragraph
-                    {
-                        FontWeight = FontWeights.SemiBold,
-                        FontSize = heading.Level switch
-                        {
-                            1 => 22,
-                            2 => 19,
-                            3 => 17,
-                            _ => 15,
-                        },
-                        Margin = new Thickness(0, heading.Level <= 2 ? 16 : 12, 0, 7),
-                    };
-                    AddInlines(heading.Inline, paragraph.Inlines);
-                    target.Add(paragraph);
+                    var size = heading.Level switch { 1 => 22, 2 => 19, 3 => 17, _ => 15 };
+                    target.Children.Add(Text(heading.Inline, size, true));
                     break;
-                }
-
-                case ParagraphBlock paragraphBlock:
-                {
-                    var paragraph = new Paragraph
-                    {
-                        Margin = new Thickness(0, 0, 0, 8),
-                    };
-                    AddInlines(paragraphBlock.Inline, paragraph.Inlines);
-                    target.Add(paragraph);
+                case ParagraphBlock paragraph:
+                    target.Children.Add(Text(paragraph.Inline, DocumentFontSize, false));
                     break;
-                }
-
-                case ListBlock listBlock:
-                {
-                    var list = new System.Windows.Documents.List
+                case ListBlock list:
+                    var index = int.TryParse(list.OrderedStart, out var start) ? start : 1;
+                    foreach (var item in list.OfType<ListItemBlock>())
                     {
-                        MarkerStyle = listBlock.IsOrdered ? TextMarkerStyle.Decimal : TextMarkerStyle.Disc,
-                        Margin = new Thickness(20, 0, 0, 8),
-                        Padding = new Thickness(0),
-                    };
-
-                    foreach (var child in listBlock)
-                    {
-                        if (child is not ListItemBlock item)
-                        {
-                            continue;
-                        }
-
-                        var listItem = new ListItem();
-                        AddBlocks(item, listItem.Blocks);
-                        list.ListItems.Add(listItem);
+                        var row = new Grid { ColumnSpacing = 7 };
+                        row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+                        row.ColumnDefinitions.Add(new ColumnDefinition());
+                        var marker = PlainText(list.IsOrdered ? $"{index++}." : "•");
+                        marker.MinWidth = 14;
+                        row.Children.Add(marker);
+                        var body = new StackPanel { Spacing = 5 };
+                        Grid.SetColumn(body, 1);
+                        AddBlocks(item, body);
+                        row.Children.Add(body);
+                        target.Children.Add(row);
                     }
-
-                    target.Add(list);
                     break;
-                }
-
                 case QuoteBlock quote:
-                {
-                    var section = new Section
+                    var quoted = new StackPanel { Spacing = 6 };
+                    AddBlocks(quote, quoted);
+                    target.Children.Add(new Border
                     {
-                        BorderBrush = QuoteBorder,
-                        BorderThickness = new Thickness(3, 0, 0, 0),
-                        Padding = new Thickness(10, 0, 0, 0),
-                        Margin = new Thickness(0, 2, 0, 8),
-                        FontStyle = FontStyles.Italic,
-                    };
-                    AddBlocks(quote, section.Blocks);
-                    target.Add(section);
-                    break;
-                }
-
-                case CodeBlock codeBlock:
-                {
-                    var code = codeBlock.Lines.ToString().TrimEnd('\r', '\n');
-                    var paragraph = new Paragraph
-                    {
-                        FontFamily = new FontFamily("Consolas"),
-                        FontSize = 12.5,
-                        Background = CodeBackground,
-                        Padding = new Thickness(10, 8, 10, 8),
-                        Margin = new Thickness(0, 2, 0, 10),
-                    };
-                    paragraph.Inlines.Add(new Run(string.IsNullOrEmpty(code) ? " " : code));
-                    target.Add(paragraph);
-                    break;
-                }
-
-                case ThematicBreakBlock:
-                {
-                    target.Add(new Paragraph
-                    {
-                        BorderBrush = QuoteBorder,
-                        BorderThickness = new Thickness(0, 0, 0, 1),
-                        Margin = new Thickness(0, 8, 0, 12),
-                        FontSize = 1,
+                        BorderThickness = new Thickness(3, 0, 0, 0), BorderBrush = Neutral(115),
+                        Padding = new Thickness(12, 2, 0, 2), Child = quoted
                     });
                     break;
-                }
-
-                case MdTable table:
-                {
-                    target.Add(BuildTable(table));
+                case CodeBlock code:
+                    var sample = PlainText(code.Lines.ToString().TrimEnd('\r', '\n'));
+                    sample.FontFamily = new FontFamily("Consolas");
+                    sample.FontSize = 13;
+                    target.Children.Add(new Border
+                    {
+                        Child = sample, Background = Neutral(32), Padding = new Thickness(10),
+                        CornerRadius = new CornerRadius(6)
+                    });
                     break;
-                }
-
+                case ThematicBreakBlock:
+                    target.Children.Add(new Border { Height = 1, Background = Neutral(96) });
+                    break;
+                case MdTable table:
+                    target.Children.Add(BuildTable(table));
+                    break;
                 case ContainerBlock container:
-                {
                     AddBlocks(container, target);
                     break;
-                }
             }
         }
     }
 
-    private WpfTable BuildTable(MdTable source)
+    private RichTextBlock Text(ContainerInline? inline, double size, bool heading)
     {
-        var table = new WpfTable
+        var body = new RichTextBlock
         {
-            CellSpacing = 0,
-            Margin = new Thickness(0, 2, 0, 10),
+            FontSize = size, TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true,
+            LineHeight = Math.Round(size * 1.5)
         };
+        if (heading) body.FontWeight = FontWeights.SemiBold;
+        var paragraph = new Paragraph();
+        AddInlines(inline, paragraph.Inlines);
+        body.Blocks.Add(paragraph);
+        return body;
+    }
 
-        var columnCount = source.ColumnDefinitions?.Count ?? 1;
-        for (var i = 0; i < columnCount; i++)
+    private Grid BuildTable(MdTable source)
+    {
+        var table = new Grid();
+        var rows = source.OfType<TableRow>().ToList();
+        var columns = rows.Count == 0 ? 0 : rows.Max(row => row.Count);
+        for (var col = 0; col < columns; col++) table.ColumnDefinitions.Add(new ColumnDefinition());
+        for (var i = 0; i < rows.Count; i++)
         {
-            table.Columns.Add(new TableColumn());
-        }
-
-        var rowGroup = new TableRowGroup();
-        table.RowGroups.Add(rowGroup);
-
-        foreach (var child in source)
-        {
-            if (child is not MdTableRow sourceRow)
+            table.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            var column = 0;
+            foreach (var cell in rows[i].OfType<TableCell>())
             {
-                continue;
-            }
-
-            var row = new WpfTableRow
-            {
-                Background = sourceRow.IsHeader
-                    ? new SolidColorBrush(Color.FromArgb(0x18, 0x80, 0x80, 0x80))
-                    : Brushes.Transparent,
-            };
-
-            foreach (var cellChild in sourceRow)
-            {
-                if (cellChild is not MdTableCell sourceCell)
+                var body = new StackPanel { Spacing = 4 };
+                AddBlocks(cell, body);
+                var item = new Border
                 {
-                    continue;
-                }
-
-                var cell = new WpfTableCell
-                {
-                    BorderBrush = QuoteBorder,
-                    BorderThickness = new Thickness(0, 0, 1, 1),
-                    Padding = new Thickness(7, 4, 7, 4),
+                    Child = body, BorderThickness = new Thickness(0.5), Padding = new Thickness(7),
+                    BorderBrush = Neutral(85), Background = rows[i].IsHeader ? Neutral(32) : null
                 };
-
-                if (sourceRow.IsHeader)
-                {
-                    cell.FontWeight = FontWeights.SemiBold;
-                }
-
-                AddBlocks(sourceCell, cell.Blocks);
-                if (cell.Blocks.Count == 0)
-                {
-                    cell.Blocks.Add(new Paragraph());
-                }
-
-                row.Cells.Add(cell);
+                Grid.SetColumn(item, column++);
+                Grid.SetRow(item, i);
+                table.Children.Add(item);
             }
-
-            rowGroup.Rows.Add(row);
         }
-
         return table;
     }
 
-    private void AddInlines(ContainerInline? container, InlineCollection target)
+    private void AddInlines(ContainerInline? content, InlineCollection target)
     {
-        if (container is null)
-        {
-            return;
-        }
-
-        foreach (var inline in container)
+        if (content == null) return;
+        foreach (var inline in content)
         {
             switch (inline)
             {
                 case LiteralInline literal:
-                    target.Add(new Run(literal.Content.ToString()));
+                    target.Add(new Run { Text = literal.Content.ToString() });
                     break;
-
                 case CodeInline code:
-                    target.Add(new Run(code.Content)
-                    {
-                        FontFamily = new FontFamily("Consolas"),
-                        Background = CodeBackground,
-                    });
+                    target.Add(new Run { Text = code.Content, FontFamily = new FontFamily("Consolas") });
                     break;
-
                 case LineBreakInline:
                     target.Add(new LineBreak());
                     break;
-
                 case EmphasisInline emphasis:
-                {
-                    Span span = emphasis.DelimiterChar == '~'
-                        ? new Span { TextDecorations = TextDecorations.Strikethrough }
-                        : emphasis.DelimiterCount >= 2
-                            ? new Bold()
-                            : new Italic();
-
+                    XamlSpan span = emphasis.DelimiterChar == '~'
+                        ? new XamlSpan { TextDecorations = TextDecorations.Strikethrough }
+                        : emphasis.DelimiterCount >= 2 ? new Bold() : new Italic();
                     AddInlines(emphasis, span.Inlines);
                     target.Add(span);
                     break;
-                }
-
+                case LinkInline { IsImage: true } image:
+                    AddImage(image, target);
+                    break;
                 case LinkInline link:
-                {
-                    if (link.IsImage)
-                    {
-                        AddImage(link, target);
-                        break;
-                    }
-
-                    var hyperlink = new Hyperlink();
-                    if (Uri.TryCreate(link.Url, UriKind.Absolute, out var uri) && ExternalLinks.IsAllowed(uri))
-                    {
-                        hyperlink.NavigateUri = uri;
-                        hyperlink.RequestNavigate += OnRequestNavigate;
-                    }
-
-                    hyperlink.Foreground = LinkBrush;
-                    AddInlines(link, hyperlink.Inlines);
-                    if (hyperlink.Inlines.Count == 0)
-                    {
-                        hyperlink.Inlines.Add(new Run(link.Url ?? link.Label ?? "链接"));
-                    }
-
-                    target.Add(hyperlink);
+                    AddLink(target, link.Url, link);
                     break;
-                }
-
-                case AutolinkInline autoLink:
-                {
-                    var hyperlink = new Hyperlink { Foreground = LinkBrush };
-
-                    // <scheme:...> 形式的自动链接可以是任意协议（file:、search-ms: …），和普通链接一样只放行网页 / 邮件
-                    if (Uri.TryCreate(autoLink.Url, UriKind.Absolute, out var uri) && ExternalLinks.IsAllowed(uri))
-                    {
-                        hyperlink.NavigateUri = uri;
-                        hyperlink.RequestNavigate += OnRequestNavigate;
-                    }
-
-                    hyperlink.Inlines.Add(new Run(autoLink.Url));
-                    target.Add(hyperlink);
+                case AutolinkInline automatic:
+                    AddLink(target, automatic.IsEmail ? $"mailto:{automatic.Url}" : automatic.Url, null);
                     break;
-                }
-
                 case ContainerInline nested:
                     AddInlines(nested, target);
                     break;
@@ -448,59 +249,56 @@ public partial class MarkdownViewer : UserControl
         }
     }
 
-    private void AddImage(LinkInline link, InlineCollection target)
+    private void AddLink(InlineCollection target, string? url, LinkInline? label)
     {
-        var url = link.Url;
-        if (string.IsNullOrWhiteSpace(url) || !Uri.TryCreate(url, UriKind.Absolute, out _))
+        if (!ExternalLinks.IsAllowed(url))
         {
-            target.Add(new Run(link.Label ?? "[图片]"));
+            if (label != null) AddInlines(label, target);
+            else target.Add(new Run { Text = url ?? "" });
             return;
         }
 
-        var image = new Image
+        // WinUI 的 Hyperlink 不能包含 InlineUIContainer，图片链接单独显示图片与回链。
+        if (label != null && label.OfType<LinkInline>().Any(link => link.IsImage))
         {
-            MaxWidth = 760,
-            MaxHeight = 480,
-            Stretch = Stretch.Uniform,
-            Margin = new Thickness(0, 4, 0, 8),
+            AddInlines(label, target);
+            label = null;
+        }
+        var hyperlink = new Hyperlink();
+        AddInlines(label, hyperlink.Inlines);
+        if (hyperlink.Inlines.Count == 0) hyperlink.Inlines.Add(new Run { Text = url! });
+        hyperlink.Click += (_, _) =>
+        {
+            try { ExternalLinks.Open(url); }
+            catch (Exception ex) { AppPaths.AppendDebugLog($"[markdown] 无法打开链接：{ex.Message}"); }
         };
-
-        var container = new InlineUIContainer(image);
-        target.Add(container);
-
-        _ = LoadImageAsync(image, url);
+        target.Add(hyperlink);
     }
 
-    private static async Task LoadImageAsync(Image image, string url)
+    private void AddImage(LinkInline link, InlineCollection target)
     {
-        try
+        if (!Uri.TryCreate(link.Url, UriKind.Absolute, out var uri) || uri.Scheme is not ("http" or "https"))
         {
-            var source = await ImageLoader.LoadArticleAsync(url);
-            if (source is not null)
-            {
-                image.Source = source;
-            }
+            AddInlines(link, target);
+            return;
         }
-        catch
-        {
-            // 图片失败不影响文字
-        }
+
+        var image = new Image { Stretch = Stretch.Uniform, MaxHeight = 480 };
+        var box = new InlineUIContainer { Child = image };
+        target.Add(box);
+        _ = LoadImageAsync(image, uri.AbsoluteUri, _revision);
     }
 
-    private static void OnRequestNavigate(object sender, RequestNavigateEventArgs e)
+    private async Task LoadImageAsync(Image image, string url, int revision)
     {
-        e.Handled = true;
-        try
-        {
-            // 再统一检查一次协议：不依赖每种 Inline 各自过滤
-            ExternalLinks.Open(e.Uri.AbsoluteUri);
-        }
-        catch
-        {
-            // 忽略
-        }
+        var pixels = await ImageLoader.LoadArticleAsync(url);
+        if (pixels == null || revision != _revision) return;
+        // InlineUIContainer 不会主动约束网络图片宽度，按可用栏宽等比缩放。
+        void Fit() => image.Width = Math.Min(pixels.PixelWidth, Math.Clamp(ActualWidth - 10, 1, 760));
+        Fit();
+        image.Source = PixelImageConverter.ToBitmap(pixels);
+        void Resize(object sender, SizeChangedEventArgs e) => Fit();
+        SizeChanged += Resize;
+        image.Unloaded += (_, _) => SizeChanged -= Resize;
     }
-
-    private Brush TryFindBrush(string key, Brush fallback) =>
-        TryFindResource(key) as Brush ?? fallback;
 }

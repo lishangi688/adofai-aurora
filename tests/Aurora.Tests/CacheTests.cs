@@ -1,6 +1,5 @@
 using System.IO;
-using System.Windows.Media;
-using System.Windows.Media.Imaging;
+using AdofaiModManager.Models;
 using AdofaiModManager.Services;
 using AdofaiModManager.Services.Sources;
 using Xunit;
@@ -14,22 +13,24 @@ public class CacheTests
     [InlineData(512, 1024, 192, 96, 192)]
     [InlineData(32, 32, 192, 32, 32)]
     [InlineData(1024, 512, 1520, 1024, 512)]
-    public void DecodePreservesAspectAndDoesNotUpscale(int w, int h, int edge, int expectedWidth, int expectedHeight)
+    public async Task DecodePreservesAspectAndDoesNotUpscale(int w, int h, int edge, int expectedWidth, int expectedHeight)
     {
-        var image = BitmapSource.Create(w, h, 96, 96, PixelFormats.Bgra32, null, new byte[w * h * 4], w * 4);
-        var encoder = new PngBitmapEncoder();
-        encoder.Frames.Add(BitmapFrame.Create(image));
+        var image = new PixelImage(w, h, new byte[w * h * 4]);
         using var stream = new MemoryStream();
-        encoder.Save(stream);
-        var decoded = ImageLoader.Decode(stream.ToArray(), edge);
+        await ImageCodec.WritePosterAsync(stream, image, null);
+        var encoded = stream.ToArray();
+        var decoded = await ImageLoader.DecodeAsync(encoded, edge);
         Assert.NotNull(decoded);
-        Assert.True(decoded.IsFrozen);
+        // 缓存只保存独立的只读像素，清除压缩输入后仍可从另一线程读取。
+        Array.Clear(encoded);
+        var pixels = await Task.Run(() => decoded.Pixels.ToArray(), TestContext.Current.CancellationToken);
+        Assert.Equal(new byte[expectedWidth * expectedHeight * 4], pixels);
         Assert.Equal(expectedWidth, decoded.PixelWidth);
         Assert.Equal(expectedHeight, decoded.PixelHeight);
     }
 
     [Fact]
-    public void InvalidImageDoesNotBreakList() => Assert.Null(ImageLoader.Decode([1, 2, 3], 192));
+    public async Task InvalidImageDoesNotBreakList() => Assert.Null(await ImageLoader.DecodeAsync([1, 2, 3], 192));
 
     [Fact]
     public void ExpiredResponsesAreAvailableUntilEvicted()

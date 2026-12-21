@@ -1,11 +1,13 @@
-using System.ComponentModel;
+using System.Runtime.InteropServices.WindowsRuntime;
+using AdofaiModManager.Services;
+using Microsoft.UI.Dispatching;
+using Microsoft.UI.Windowing;
 using System.Diagnostics;
 using System.IO;
-using System.Windows;
-using System.Windows.Controls;
-using System.Windows.Media;
-using System.Windows.Media.Imaging;
-using System.Windows.Threading;
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Media;
+using Microsoft.UI.Xaml.Media.Imaging;
 using Aurora.Motion;
 
 namespace AdofaiModManager.Views;
@@ -15,28 +17,42 @@ internal sealed class BackgroundPlayback
 {
     private static readonly SemaphoreSlim ImageDecoder = new(1, 1);
     private readonly Border _target;
-    private Window? _window;
+    private AppWindow? _window;
+    private readonly DispatcherQueue _queue;
+    private readonly DispatcherQueueTimer? _motionPoll;
     private CancellationTokenSource? _session;
     private bool _enabled;
 
     internal BackgroundPlayback(Border target)
     {
         _target = target;
+        _queue = target.DispatcherQueue;
+        if (!OperatingSystem.IsWindowsVersionAtLeast(10, 0, 19041))
+        {
+            // 1809 和 1909 支持读取动画开关，但没有变更事件。仅在动图可见时检查，
+            // 缩到任务栏、离开页面或启动游戏后都停止计时。
+            _motionPoll = _queue.CreateTimer();
+            _motionPoll.Interval = TimeSpan.FromSeconds(1);
+            _motionPoll.Tick += (_, _) => Update();
+        }
         target.Background = LaunchBackground.Current;
         target.Loaded += (_, _) =>
         {
-            _window = Window.GetWindow(target);
-            if (_window != null) _window.StateChanged += StateChanged;
-            SystemParameters.StaticPropertyChanged += SystemChanged;
+            _window = App.Shell.AppWindow;
+            _window.Changed += StateChanged;
+            if (OperatingSystem.IsWindowsVersionAtLeast(10, 0, 19041))
+                SpringMotion.Settings.AnimationsEnabledChanged += SystemChanged;
+            SpringMotion.Accessibility.Changed += SystemChanged;
             LaunchBackground.Changed += Refresh;
             Refresh();
         };
-        target.IsVisibleChanged += (_, _) => Update();
         target.Unloaded += (_, _) =>
         {
-            if (_window != null) _window.StateChanged -= StateChanged;
+            if (_window != null) _window.Changed -= StateChanged;
             _window = null;
-            SystemParameters.StaticPropertyChanged -= SystemChanged;
+            if (OperatingSystem.IsWindowsVersionAtLeast(10, 0, 19041))
+                SpringMotion.Settings.AnimationsEnabledChanged -= SystemChanged;
+            SpringMotion.Accessibility.Changed -= SystemChanged;
             LaunchBackground.Changed -= Refresh;
             Enabled = false;
         };
@@ -48,8 +64,8 @@ internal sealed class BackgroundPlayback
         set { _enabled = value; Update(); }
     }
 
-    private void StateChanged(object? sender, EventArgs e) => Update();
-    private void SystemChanged(object? sender, PropertyChangedEventArgs e) => Update();
+    private void StateChanged(AppWindow sender, AppWindowChangedEventArgs e) => Update();
+    private void SystemChanged(object sender, object e) => _queue.TryEnqueue(Update);
 
     private void Refresh()
     {
@@ -60,13 +76,17 @@ internal sealed class BackgroundPlayback
     private void Update()
     {
         var asset = LaunchBackground.Asset;
-        if (!Enabled || _window == null || !_target.IsVisible || _window.WindowState == WindowState.Minimized ||
-            !SpringMotion.Enabled || LaunchBackground.PlaybackFailed || asset?.MotionPath == null)
+        if (!Enabled || _window == null || !_target.IsLoaded ||
+            _window.Presenter is OverlappedPresenter { State: OverlappedPresenterState.Minimized } ||
+            LaunchBackground.PlaybackFailed || asset?.MotionPath == null)
         {
+            _motionPoll?.Stop();
             Stop();
             return;
         }
-        if (_session == null) _ = StartAsync(asset.MotionPath);
+        if (_motionPoll is { IsRunning: false }) _motionPoll.Start();
+        if (!SpringMotion.Enabled) Stop();
+        else if (_session == null) _ = StartAsync(asset.MotionPath);
     }
 
     private void Stop()
@@ -119,34 +139,19 @@ internal sealed class BackgroundPlayback
             if (!frame.Animated) throw new InvalidDataException("动态背景缺少后续帧。");
             if (timing.WaitForFrame(clock.Elapsed, frame.Delay) is not { } wait) continue;
             if (wait > TimeSpan.Zero && token.WaitHandle.WaitOne((int)Math.Ceiling(wait.TotalMilliseconds))) return;
-            _target.Dispatcher.Invoke(() =>
+            _queue.InvokeOnUI(() =>
             {
                 if (token.IsCancellationRequested) return;
                 if (surface == null)
                 {
-                    surface = new WriteableBitmap(frame.Width, frame.Height, 96, 96, PixelFormats.Pbgra32, null);
-                    _target.Background = new ImageBrush(surface) { Stretch = Stretch.UniformToFill };
+                    surface = new WriteableBitmap(frame.Width, frame.Height);
+                    _target.Background = new ImageBrush { ImageSource = surface, Stretch = Stretch.UniformToFill };
                 }
-                surface.WritePixels(new Int32Rect(0, 0, frame.Width, frame.Height), frame.Pixels, frame.Width * 4, 0);
-            }, DispatcherPriority.Background, token);
+                using var output = surface.PixelBuffer.AsStream();
+                output.Write(frame.Pixels);
+                surface.Invalidate();
+            }, token);
             clock.Start();
         }
-    }
-}
-
-internal sealed class FrameTiming
-{
-    private TimeSpan _due, _nextDisplay;
-
-    internal TimeSpan? WaitForFrame(TimeSpan elapsed, TimeSpan delay)
-    {
-        // 保留文件的时间轴。60 Hz 刷新窗口内完全过去的短帧只合成、不显示，
-        // 否则例如 10 ms 后跟 500 ms 的两帧动画会永远跳过第二帧。
-        if (elapsed - _due > TimeSpan.FromMilliseconds(100)) _due = elapsed;
-        var displayAt = _due > _nextDisplay ? _due : _nextDisplay;
-        _due += delay > TimeSpan.Zero ? delay : TimeSpan.FromMilliseconds(100);
-        if (_due <= displayAt) return null;
-        _nextDisplay = displayAt + TimeSpan.FromSeconds(1d / 60);
-        return displayAt - elapsed;
     }
 }

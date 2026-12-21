@@ -1,64 +1,27 @@
-<ui:FluentWindow x:Class="AdofaiModManager.Views.Dialogs.KernelSourceDialog"
-                xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
-                xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-                xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml"
-                Title="安装 / 修复加载器"
-                Icon="pack://application:,,,/Assets/app.ico"
-                Width="590" Background="{DynamicResource CanvasBrush}"
-                SizeToContent="Height"
-                ResizeMode="NoResize"
-                ShowInTaskbar="False"
-                WindowStartupLocation="CenterOwner"
-                ExtendsContentIntoTitleBar="True"
-                Foreground="{DynamicResource TextFillColorPrimaryBrush}"
-                WindowBackdropType="Mica"
-                WindowCornerPreference="Round">
-    <Grid>
-        <Grid.RowDefinitions>
-            <RowDefinition Height="Auto" />
-            <RowDefinition Height="*" />
-            <RowDefinition Height="Auto" />
-        </Grid.RowDefinitions>
-
-        <ui:TitleBar x:Name="TitleBarControl" Grid.Row="0" Title="安装 / 修复加载器">
-            <ui:TitleBar.Icon>
-                <ui:ImageIcon Source="pack://application:,,,/Assets/app-128.png" />
-            </ui:TitleBar.Icon>
-        </ui:TitleBar>
-
-        <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
-        <StackPanel Margin="24,8,24,0">
-            <TextBlock x:Name="HeadlineText" FontSize="20" FontWeight="SemiBold" TextWrapping="Wrap" Text="选择 UnityModManager 内核来源" />
-            <TextBlock Style="{StaticResource Caption}" Margin="0,6,0,16" Text="选择来源后开始安装或修复加载器。" />
-            <Border Style="{StaticResource Surface}" Padding="16">
-                <DockPanel>
-                    <ui:Button x:Name="FetchButton" DockPanel.Dock="Right" Appearance="Primary" Width="150" VerticalAlignment="Center" Click="Fetch_Click" Content="从站点获取" />
-                    <StackPanel Margin="0,0,16,0">
-                        <TextBlock FontWeight="SemiBold" Text="ADOFAITools · 推荐" Foreground="{DynamicResource SignalBrush}" />
-                        <TextBlock Style="{StaticResource Caption}" Margin="0,4,0,0" TextWrapping="Wrap" Text="按站点标注的推荐版本安装。站点不可用时，自动改用内置内核。" />
-                    </StackPanel>
-                </DockPanel>
-            </Border>
-            <Border Style="{StaticResource Surface}" Padding="16" Margin="0,10,0,0">
-                <DockPanel>
-                    <ui:Button x:Name="BundledButton" DockPanel.Dock="Right" Width="150" VerticalAlignment="Center" Click="Bundled_Click" Content="使用内置内核" />
-                    <StackPanel Margin="0,0,16,0">
-                        <TextBlock FontWeight="SemiBold" Text="离线安装" />
-                        <TextBlock Style="{StaticResource Caption}" Margin="0,4,0,0" TextWrapping="Wrap" Text="使用随 Aurora 提供的版本，无需联网。" />
-                    </StackPanel>
-                </DockPanel>
-            </Border>
-            <Border Style="{StaticResource Surface}" Padding="16" Margin="0,10,0,0">
-                <DockPanel>
-                    <ui:Button x:Name="ImportButton" DockPanel.Dock="Right" Width="150" VerticalAlignment="Center" Click="Import_Click" Content="导入本地 ZIP" />
-                    <StackPanel Margin="0,0,16,0">
-                        <TextBlock FontWeight="SemiBold" Text="本地压缩包" />
-                        <TextBlock Style="{StaticResource Caption}" Margin="0,4,0,0" TextWrapping="Wrap" Text="选择已下载的 UnityModManager 原版压缩包。" />
-                    </StackPanel>
-                </DockPanel>
-            </Border>
-        </StackPanel>
-        </ScrollViewer>
-        <ui:Button Grid.Row="2" x:Name="CancelButton" Margin="0,18,24,20" MinWidth="88" HorizontalAlignment="Right" IsCancel="True" IsDefault="True" Click="Cancel_Click" Content="取消" />
-    </Grid>
-</ui:FluentWindow>
+<ContentDialog x:Class="AdofaiModManager.Views.Dialogs.KernelSourceDialog"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    Title="选择内核来源" CloseButtonText="取消" DefaultButton="Close"
+    Style="{StaticResource DefaultContentDialogStyle}">
+    <StackPanel Spacing="10">
+        <TextBlock x:Name="HeadlineText" Style="{StaticResource Caption}" Text="选择来源后，将安装或修复 UnityModManager 加载器。" />
+        <Button Click="Fetch_Click" Style="{StaticResource TileButton}">
+            <StackPanel Spacing="4">
+                <TextBlock Style="{StaticResource Label}" Foreground="{ThemeResource SignalBrush}" Text="从 ADOFAITools 获取（推荐）"/>
+                <TextBlock Style="{StaticResource Caption}" Text="安装站点标注的推荐版本。站点不可用时会尝试内置内核。"/>
+            </StackPanel>
+        </Button>
+        <Button Click="Bundled_Click" Style="{StaticResource TileButton}">
+            <StackPanel Spacing="4">
+                <TextBlock Style="{StaticResource Label}" Text="使用内置内核"/>
+                <TextBlock Style="{StaticResource Caption}" Text="离线安装 Aurora 随附的版本。"/>
+            </StackPanel>
+        </Button>
+        <Button Click="Import_Click" Style="{StaticResource TileButton}">
+            <StackPanel Spacing="4">
+                <TextBlock Style="{StaticResource Label}" Text="导入本地 ZIP"/>
+                <TextBlock Style="{StaticResource Caption}" Text="选择已下载的 UnityModManager 原版压缩包。"/>
+            </StackPanel>
+        </Button>
+    </StackPanel>
+</ContentDialog>

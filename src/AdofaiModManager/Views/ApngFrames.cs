@@ -1,6 +1,6 @@
 using System.IO;
 using System.Text;
-using System.Windows.Media.Imaging;
+using AdofaiModManager.Services;
 using static System.Buffers.Binary.BinaryPrimitives;
 
 namespace AdofaiModManager.Views;
@@ -158,7 +158,7 @@ internal sealed class ApngFrames
         int size = frame.Data.Sum(block => block.Length);
         int start = 33 + _palette.Length + _transparency.Length;
         int length = checked(start + size + 24);
-        // OnLoad 在返回前已读完本帧。按 64 KiB 取整，复用大对象堆上的压缩缓冲区。
+        // 解码返回前已读完本帧。按 64 KiB 取整，复用大对象堆上的压缩缓冲区。
         if (_scratch.Length < length)
             _scratch = GC.AllocateUninitializedArray<byte>(checked((length + 65535) & ~65535));
         var bytes = _scratch;
@@ -187,9 +187,7 @@ internal sealed class ApngFrames
         WriteUInt32BigEndian(idat[^4..], frame.IdatCrc ??= Crc32(idat[4..^4]));
 
         using var png = new MemoryStream(bytes, 0, length, writable: false);
-        var decoder = new PngBitmapDecoder(png, BitmapCreateOptions.IgnoreColorProfile, BitmapCacheOption.OnLoad);
-        var image = decoder.Frames[0];
-        image.Freeze();
+        var image = ImageCodec.DecodeAsync(png, int.MaxValue).GetAwaiter().GetResult();
         return new ImagePatch(image, frame.X, frame.Y, frame.Delay, frame.Blend, frame.Disposal);
     }
 

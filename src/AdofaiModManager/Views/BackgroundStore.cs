@@ -1,15 +1,14 @@
 using System.IO;
-using System.Windows.Media.Imaging;
+using AdofaiModManager.Models;
 using AdofaiModManager.Services;
 
 namespace AdofaiModManager.Views;
 
-internal sealed record BackgroundAsset(BitmapSource Poster, string? MotionPath);
+internal sealed record BackgroundAsset(PixelImage Poster, string? MotionPath);
 
 /// <summary>沿用旧版静态 PNG 作为预览和回退图。动态原件用独立文件名，最后原子替换 PNG 才生效。</summary>
 internal sealed class BackgroundStore(string directory)
 {
-    private const string MotionKey = "/tEXt/{str=AuroraMotion}";
     private const string Prefix = "launch-background-";
     private string PosterPath => Path.Combine(directory, "launch-background.png");
 
@@ -62,11 +61,14 @@ internal sealed class BackgroundStore(string directory)
         var frames = BackgroundFrames.Open(stream);
         if (frames == null)
         {
-            // BitmapImage 会保留 StreamSource，避免让静态背景长期引用压缩文件的整个字节数组。
+            // 静态图单独解码，避免让背景长期引用压缩文件的整个字节数组。
             stream.Position = 0;
             return new(DecodeStill(stream, out _), null);
         }
-        var first = frames.First();
+        // GIF 解码器持有源流，复制动态原件之后才释放枚举器。
+        using var reader = frames.GetEnumerator();
+        if (!reader.MoveNext()) throw new InvalidDataException("没有可读取的图片帧。");
+        var first = reader.Current;
         if (first.Animated)
         {
             stream.Position = 0;
@@ -81,11 +83,8 @@ internal sealed class BackgroundStore(string directory)
         var temp = PosterPath + $".{Guid.NewGuid():N}.tmp";
         try
         {
-            var metadata = new BitmapMetadata("png");
-            if (asset.MotionPath != null) metadata.SetQuery(MotionKey, Path.GetFileName(asset.MotionPath));
-            var encoder = new PngBitmapEncoder();
-            encoder.Frames.Add(BitmapFrame.Create(asset.Poster, null, metadata, null));
-            using (var stream = File.Create(temp)) encoder.Save(stream);
+            using (var stream = File.Create(temp))
+                ImageCodec.WritePosterAsync(stream, asset.Poster, Path.GetFileName(asset.MotionPath)).GetAwaiter().GetResult();
             File.Move(temp, PosterPath, overwrite: true);
         }
         finally { File.Delete(temp); }
@@ -122,30 +121,11 @@ internal sealed class BackgroundStore(string directory)
         return bytes;
     }
 
-    private static BitmapImage DecodeStill(Stream stream, out string? motionName)
+    private static PixelImage DecodeStill(Stream stream, out string? motionName)
     {
         CheckImageSize(stream);
-        var decoder = BitmapDecoder.Create(stream, BitmapCreateOptions.DelayCreation | BitmapCreateOptions.IgnoreColorProfile,
-            BitmapCacheOption.None);
-        if (decoder is not (PngBitmapDecoder or JpegBitmapDecoder or BmpBitmapDecoder))
-            throw new InvalidDataException("请选择 PNG、JPEG、BMP、GIF、APNG 或 WebP 图片。");
-        var frame = decoder.Frames[0];
-        motionName = decoder is PngBitmapDecoder && frame.Metadata is BitmapMetadata metadata
-            ? metadata.GetQuery(MotionKey) as string : null;
-        var width = frame.PixelWidth;
-        var height = frame.PixelHeight;
-        if (width <= 0 || height <= 0 || (long)width * height > 64_000_000)
-            throw new InvalidDataException("图片尺寸无效或超过 6400 万像素。");
-        stream.Position = 0;
-        var image = new BitmapImage();
-        image.BeginInit();
-        image.CacheOption = BitmapCacheOption.OnLoad;
-        image.CreateOptions = BitmapCreateOptions.IgnoreColorProfile;
-        image.StreamSource = stream;
-        if (width >= height && width > 2560) image.DecodePixelWidth = 2560;
-        else if (height > 2560) image.DecodePixelHeight = 2560;
-        image.EndInit();
-        image.Freeze();
-        return image;
+        var result = ImageCodec.ReadPosterAsync(stream).GetAwaiter().GetResult();
+        motionName = result.MotionName;
+        return result.Image;
     }
 }

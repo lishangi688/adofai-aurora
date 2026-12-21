@@ -1,17 +1,16 @@
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
 using AdofaiModManager.Models;
 using System.IO;
-using System.Windows;
-using System.Windows.Controls;
-using System.Windows.Threading;
 using AdofaiModManager.Services;
 
 namespace AdofaiModManager.Views.Pages;
 
-public partial class LaunchPage : Page
+public sealed partial class LaunchPage : Page
 {
     private readonly DispatcherTimer _timer = new() { Interval = TimeSpan.FromSeconds(3) };
     private readonly BackgroundPlayback _background;
-    private MainWindow Shell => (MainWindow)Window.GetWindow(this);
+    private MainWindow Shell => App.Shell;
     private LoaderService? _loader;
     private int _generation;
     private bool _steam;
@@ -32,20 +31,20 @@ public partial class LaunchPage : Page
         }
         AppServices.Instances.Activate(item);
         AppServices.SaveInstance(true);
-        LoadState(this, new RoutedEventArgs());
+        Reload();
     }
 
     public LaunchPage()
     {
         InitializeComponent();
         _background = new BackgroundPlayback(Hero);
-        SizeChanged += (_, _) => Hero.Height = Math.Max(288, ActualHeight - 290);
-        Loaded += (sender, e) =>
+        SizeChanged += (_, _) => Hero.Height = Math.Max(268, ActualHeight - 255);
+        Loaded += (_, _) =>
         {
             LaunchBackground.Changed += RefreshBackground;
             Shade.Visibility = LaunchBackground.IsCustom ? Visibility.Visible : Visibility.Collapsed;
             _ = LaunchBackground.InitializeAsync();
-            LoadState(sender, e);
+            Reload();
         };
         Unloaded += (_, _) =>
         {
@@ -74,7 +73,7 @@ public partial class LaunchPage : Page
         _timer.Start();
     }
 
-    private async void LoadState(object sender, RoutedEventArgs e)
+    internal async void Reload()
     {
         var generation = ++_generation;
         _timer.Stop();
@@ -90,8 +89,8 @@ public partial class LaunchPage : Page
         Mode.Visibility = Visibility.Collapsed;
         Feedback.Text = "";
         Mods.Text = Kernel.Text = Updates.Text = "—";
-        Instance.Text = path ?? "";
-        Instance.ToolTip = path;
+        Instance.Text = path ?? "A Dance of Fire and Ice";
+        ToolTipService.SetToolTip(Instance, path);
         GameVersion.Text = "正在读取游戏版本…";
         try
         {
@@ -124,7 +123,7 @@ public partial class LaunchPage : Page
             GameVersion.Text = details.Item1 is { } version ? $"游戏版本   {version}" : "游戏版本未知";
             var status = details.Item2;
             Kernel.Text = status.IsInstalled ? status.LoaderVersion is { } v ? KernelService.ToDisplayVersion(v) : "已安装"
-                : status.IsPartial ? "去修复 ›" : "去安装 ›";
+                : status.IsPartial ? "去修复" : "去安装";
             Feedback.Text = status.IsInstalled ? "" : status.IsPartial ? "加载器不完整" : "加载器未安装";
             var count = await Task.Run(() => new ModService(loader.GamePath).Scan().Count);
             if (generation == _generation) Mods.Text = count.ToString();
@@ -155,8 +154,7 @@ public partial class LaunchPage : Page
         Mode.Visibility = Visibility.Visible;
         Mode.IsEnabled = available;
         ModeText.Text = steam ? "Steam 启动" : "直接启动";
-        Mode.ToolTip = available ? "选择启动方式" : "未确认此目录为 Steam 安装目录，仅可直接启动";
-        ToolTipService.SetShowOnDisabled(Mode, true);
+        ToolTipService.SetToolTip(Mode, available ? "选择启动方式" : "未确认此目录为 Steam 安装目录，仅可直接启动");
     }
 
     private void Remember(bool steam)
@@ -165,12 +163,6 @@ public partial class LaunchPage : Page
         active.PreferSteam = steam;
         AppServices.Settings.Save();
         SetMode(steam, true);
-    }
-
-    private void Mode_Click(object sender, RoutedEventArgs e)
-    {
-        Mode.ContextMenu.PlacementTarget = Mode;
-        Mode.ContextMenu.IsOpen = true;
     }
 
     private void Steam_Click(object sender, RoutedEventArgs e) => Remember(true);

@@ -1,18 +1,16 @@
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
 using AdofaiModManager.Models;
 using AdofaiModManager.Services;
 using AdofaiModManager.Views.Dialogs;
-using System.Diagnostics;
 using System.IO;
-using System.Windows;
-using System.Windows.Controls;
-using Wpf.Ui.Controls;
 
 namespace AdofaiModManager.Views.Pages;
 
-public partial class LoaderPage : Page
+public sealed partial class LoaderPage : Page
 {
     private bool _busy;
-    private readonly System.Windows.Threading.DispatcherTimer _launchTimer = new() { Interval = TimeSpan.FromSeconds(3) };
+    private readonly DispatcherTimer _launchTimer = new() { Interval = TimeSpan.FromSeconds(3) };
     private int _launchGeneration;
     private bool _steamAvailable;
 
@@ -25,9 +23,9 @@ public partial class LoaderPage : Page
     public LoaderPage()
     {
         InitializeComponent();
+        ThemeService.TrackNoticeTheme(StatusBar);
         Loaded += (_, _) =>
         {
-            PageScrollFix.DisableOuterPageScrolling(this);
             Refresh();
             RefreshLaunch(true);
         };
@@ -49,6 +47,8 @@ public partial class LoaderPage : Page
     private void Refresh()
     {
         var loader = CreateLoader();
+        GameFolderButton.IsEnabled = loader != null;
+        KernelUpdateBar.Visibility = Visibility.Collapsed;
         if (loader is null)
         {
             StateText.Text = "⚠ 尚未设置游戏目录";
@@ -163,13 +163,12 @@ public partial class LoaderPage : Page
                 return;
             }
 
-            _kernelRecommendation = await new KernelBootstrapper(loader).GetRecommendationAsync(client);
-            ApplyKernelUpdateBanner(deployed);
+            var recommendation = await new KernelBootstrapper(loader).GetRecommendationAsync(client);
+            if (!IsCurrent(loader) || _busy) return;
+            _kernelRecommendation = recommendation;
+            ApplyKernelUpdateBanner(new KernelService(loader).GetDeployedVersion());
         }
-        catch
-        {
-            // 联网失败就保持当前状态，不打扰用户
-        }
+        catch (Exception ex) { AppPaths.AppendDebugLog($"查询 UMM 版本失败：{ex.Message}"); }
     }
 
     /// <summary>按缓存的推荐版本刷新顶部提示条。</summary>
@@ -219,8 +218,9 @@ public partial class LoaderPage : Page
             return;
         }
 
-        var choice = new KernelSourceDialog { Owner = Window.GetWindow(this) };
-        if (choice.ShowDialog() != true)
+        var choice = new KernelSourceDialog();
+        await DialogHost.ShowAsync(this, choice);
+        if (choice.Choice == KernelSourceChoice.Cancel || !IsCurrent(loader))
         {
             return;
         }
@@ -234,7 +234,7 @@ public partial class LoaderPage : Page
             SetBusy(true);
             try
             {
-                var result = new KernelBootstrapper(loader).InstallBundled();
+                var result = await Task.Run(() => new KernelBootstrapper(loader).InstallBundled());
                 Report(result.Success, result.Message);
             }
             finally
@@ -257,7 +257,7 @@ public partial class LoaderPage : Page
         {
             // 优先用资源站上更新的内核，否则用内置内核
             var client = BuildClient(out _);
-            var progress = new InlineProgress<string>(message => Report(true, message), Dispatcher);
+            var progress = new InlineProgress<string>(message => Report(true, message), DispatcherQueue);
 
             var result = await new KernelBootstrapper(loader).InstallBestAsync(client, progress);
             Report(result.Success, result.Message);
@@ -312,7 +312,7 @@ public partial class LoaderPage : Page
                 return;
             }
 
-            if (!ConfirmDialog.Confirm(this, "更新内核",
+            if (!await ConfirmDialog.ConfirmAsync(this, "更新内核",
                 $"{source}推荐的内核版本是 {recommendation.Version}（当前：{current ?? "未部署"}）。\n\n更新前会自动备份当前内核，方便回滚。", "更新内核"))
             {
                 return;
@@ -348,13 +348,13 @@ public partial class LoaderPage : Page
         try
         {
             var client = BuildClient(out _);
-            var progress = new Progress<string>(text =>
+            var progress = new InlineProgress<string>(text =>
             {
                 StatusBar.Severity = InfoBarSeverity.Informational;
                 StatusBar.Title = "正在更新内核";
                 StatusBar.Message = text;
                 StatusBar.IsOpen = true;
-            });
+            }, DispatcherQueue);
 
             Report(await new KernelBootstrapper(loader).InstallBestAsync(client, progress));
         }
@@ -372,7 +372,7 @@ public partial class LoaderPage : Page
         }
     }
 
-    private void Rollback_Click(object sender, RoutedEventArgs e)
+    private async void Rollback_Click(object sender, RoutedEventArgs e)
     {
         var loader = CreateLoader();
         if (loader is null)
@@ -383,14 +383,13 @@ public partial class LoaderPage : Page
         var kernel = new KernelService(loader);
         var current = kernel.GetDeployedVersion();
 
-        if (!ConfirmDialog.Confirm(this, "回滚内核",
+        if (!await ConfirmDialog.ConfirmAsync(this, "回滚内核",
             $"当前已部署：{current ?? "未部署"}\n\n将先备份当前版本，再切换到本地保存的上一个内核版本。", "确认回滚"))
         {
             return;
         }
 
-        Report(kernel.Rollback());
-        Refresh();
+        await ChangeLoaderAsync(loader, kernel.Rollback);
     }
 
     private void Report(bool success, string message)
@@ -417,16 +416,8 @@ public partial class LoaderPage : Page
     /// <summary>导入本地 UnityModManager 压缩包（例如从 Nexus Mods 下载的）。</summary>
     private async Task ImportKernelZipAsync(LoaderService loader)
     {
-        var dialog = new Microsoft.Win32.OpenFileDialog
-        {
-            Title = "选择 UnityModManager 压缩包（可从 Nexus Mods 下载）",
-            Filter = "压缩包 (*.zip)|*.zip|所有文件 (*.*)|*.*",
-        };
-
-        if (dialog.ShowDialog() != true)
-        {
-            return;
-        }
+        var zip = await FilePicker.OpenAsync("导入内核", ".zip");
+        if (zip == null || !IsCurrent(loader)) return;
 
         var kernel = new KernelService(loader);
         SetBusy(true);
@@ -434,14 +425,14 @@ public partial class LoaderPage : Page
         try
         {
             Report(true, "正在导入内核…");
-            var (imported, message) = await kernel.ImportAsync(dialog.FileName, allowLocalFile: true);
+            var (imported, message) = await kernel.ImportAsync(zip, allowLocalFile: true);
             if (imported is null)
             {
                 Report(false, message);
                 return;
             }
 
-            Report(kernel.Deploy(imported));
+            Report(await Task.Run(() => kernel.Deploy(imported)));
         }
         finally
         {
@@ -450,21 +441,37 @@ public partial class LoaderPage : Page
         }
     }
 
-    private void Uninstall_Click(object sender, RoutedEventArgs e)    {
+    private async void Uninstall_Click(object sender, RoutedEventArgs e)
+    {
         var loader = CreateLoader();
         if (loader is null)
         {
             return;
         }
 
-        if (!ConfirmDialog.Confirm(this, "卸载游戏加载器",
+        if (!await ConfirmDialog.ConfirmAsync(this, "卸载游戏加载器",
             "将移除 UMM 代理、启动配置和加载器组件。\n\n已安装的 Mod、启用状态和自定义配置会保留。", "确认卸载"))
         {
             return;
         }
 
-        Report(loader.Uninstall());
-        Refresh();
+        await ChangeLoaderAsync(loader, loader.Uninstall);
+    }
+
+    private bool IsCurrent(LoaderService loader) =>
+        IsLoaded && loader.GamePath == AppServices.Settings.Settings.GamePath;
+
+    private async Task ChangeLoaderAsync(LoaderService loader, Func<InstallResult> change)
+    {
+        if (_busy || !IsCurrent(loader)) return;
+        SetBusy(true);
+        try { Report(await Task.Run(change)); }
+        catch (Exception ex) { Report(false, ex.Message); }
+        finally
+        {
+            SetBusy(false);
+            Refresh();
+        }
     }
 
     private void OpenGameFolder_Click(object sender, RoutedEventArgs e)

@@ -1,23 +1,19 @@
 using System.Buffers.Binary;
 using System.IO;
-using System.Windows.Media;
-using System.Windows.Media.Imaging;
+using AdofaiModManager.Models;
+using AdofaiModManager.Services;
+using Windows.Graphics.Imaging;
 
 namespace AdofaiModManager.Views;
 
 internal enum FrameDisposal { Keep, Background, Previous }
 
-internal readonly record struct ImagePatch(BitmapSource Image, int X, int Y, TimeSpan Delay, bool Blend, FrameDisposal Disposal);
+internal readonly record struct ImagePatch(PixelImage Image, int X, int Y, TimeSpan Delay, bool Blend, FrameDisposal Disposal);
 
 // Pixels 由解码器复用，下一次 MoveNext 前必须完成显示或复制。
 internal readonly record struct BackgroundFrame(int Width, int Height, byte[] Pixels, TimeSpan Delay, bool Animated)
 {
-    internal BitmapSource Snapshot()
-    {
-        var bitmap = BitmapSource.Create(Width, Height, 96, 96, PixelFormats.Pbgra32, null, Pixels, Width * 4);
-        bitmap.Freeze();
-        return bitmap;
-    }
+    internal PixelImage Snapshot() => new(Width, Height, Pixels.ToArray());
 }
 
 internal static class BackgroundFrames
@@ -49,23 +45,27 @@ internal static class BackgroundFrames
         int width = BinaryPrimitives.ReadUInt16LittleEndian(bytes.AsSpan(6));
         int height = BinaryPrimitives.ReadUInt16LittleEndian(bytes.AsSpan(8));
         CheckSize(width, height);
-        var decoder = new GifBitmapDecoder(stream, BitmapCreateOptions.IgnoreColorProfile, BitmapCacheOption.None);
+        using var input = stream.AsRandomAccessStream();
+        var decoder = BitmapDecoder.CreateAsync(BitmapDecoder.GifDecoderId, input).AsTask().GetAwaiter().GetResult();
         ImagePatch Decode(int index)
         {
-            var frame = decoder.Frames[index];
-            var metadata = (BitmapMetadata)frame.Metadata;
-            int Read(string key) => Convert.ToInt32(metadata.GetQuery(key));
+            var frame = decoder.GetFrameAsync((uint)index).AsTask().GetAwaiter().GetResult();
+            var metadata = frame.BitmapProperties.GetPropertiesAsync(
+                (string[])["/imgdesc/Left", "/imgdesc/Top", "/grctlext/Disposal", "/grctlext/Delay"])
+                .AsTask().GetAwaiter().GetResult();
+            int Read(string key) => metadata.TryGetValue(key, out var value) ? Convert.ToInt32(value.Value) : 0;
             var disposal = Read("/grctlext/Disposal") switch
             {
                 2 => FrameDisposal.Background,
                 3 => FrameDisposal.Previous,
                 _ => FrameDisposal.Keep
             };
-            return new(frame, Read("/imgdesc/Left"), Read("/imgdesc/Top"),
+            var pixels = ImageCodec.PixelsAsync(frame, int.MaxValue, (long)width * height).GetAwaiter().GetResult();
+            return new(pixels, Read("/imgdesc/Left"), Read("/imgdesc/Top"),
                 TimeSpan.FromMilliseconds(10 * Read("/grctlext/Delay")), true, disposal);
         }
 
-        foreach (var frame in Compose(width, height, decoder.Frames.Count, Decode))
+        foreach (var frame in Compose(width, height, checked((int)decoder.FrameCount), Decode))
             yield return frame;
     }
 
@@ -74,7 +74,6 @@ internal static class BackgroundFrames
         CheckSize(width, height);
         if (count is < 1 or > 10000) throw new InvalidDataException("动图帧数无效或超过 10000 帧。");
         var canvas = new byte[width * height * 4];
-        byte[]? patch = null;
         byte[]? previous = null;
         do
         {
@@ -86,23 +85,19 @@ internal static class BackgroundFrames
                 int w = image.PixelWidth, h = image.PixelHeight;
                 if (w <= 0 || h <= 0 || frame.X < 0 || frame.Y < 0 || frame.X > width - w || frame.Y > height - h)
                     throw new InvalidDataException("动图帧超出画布范围。");
-                if (image.Format != PixelFormats.Pbgra32)
-                    image = new FormatConvertedBitmap(image, PixelFormats.Pbgra32, null, 0);
                 if (frame.Disposal == FrameDisposal.Previous)
                     canvas.CopyTo(previous ??= new byte[canvas.Length], 0);
 
                 int offset = (frame.Y * width + frame.X) * 4;
                 if ((!frame.Blend || i == 0) && w == width && h == height)
                 {
-                    image.CopyPixels(canvas, width * 4, 0);
+                    image.Pixels.CopyTo(canvas);
                 }
                 else
                 {
-                    patch ??= new byte[canvas.Length];
-                    image.CopyPixels(patch, w * 4, 0);
                     for (int y = 0; y < h; y++)
                     {
-                        var src = patch.AsSpan(y * w * 4, w * 4);
+                        var src = image.Pixels.Slice(y * w * 4, w * 4);
                         var dst = canvas.AsSpan(offset + y * width * 4, w * 4);
                         if (frame.Blend && i != 0) BlendOver(src, dst);
                         else src.CopyTo(dst);

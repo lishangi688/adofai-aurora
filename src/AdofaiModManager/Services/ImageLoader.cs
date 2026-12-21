@@ -1,8 +1,7 @@
 using System.Collections.Concurrent;
 using System.IO;
 using System.Net.Http;
-using System.Windows.Media;
-using System.Windows.Media.Imaging;
+using AdofaiModManager.Models;
 
 namespace AdofaiModManager.Services;
 
@@ -21,9 +20,9 @@ public static class ImageLoader
     private static readonly HttpClient Http = CreateHttpClient();
 
     private readonly record struct Key(string Url, int Edge);
-    private static readonly ConcurrentDictionary<Key, Lazy<Task<ImageSource?>>> Pending = new();
+    private static readonly ConcurrentDictionary<Key, Lazy<Task<PixelImage?>>> Pending = new();
     private static readonly SemaphoreSlim Slots = new(4);
-    private static readonly Dictionary<Key, (BitmapSource Image, long Cost, DateTime Expires)> Memory = [];
+    private static readonly Dictionary<Key, (PixelImage Image, long Cost, DateTime Expires)> Memory = [];
     private static long _bytes;
     private const long Budget = 32 * 1024 * 1024;
 
@@ -31,11 +30,11 @@ public static class ImageLoader
 
     private static readonly TimeSpan FailureRetryDelay = TimeSpan.FromMinutes(3);
 
-    public static Task<ImageSource?> LoadAsync(string? url, CancellationToken ct = default) => LoadAsync(url, 192, ct);
+    public static Task<PixelImage?> LoadAsync(string? url, CancellationToken ct = default) => LoadAsync(url, 192, ct);
 
-    internal static Task<ImageSource?> LoadArticleAsync(string? url) => LoadAsync(url, 1520, default);
+    internal static Task<PixelImage?> LoadArticleAsync(string? url) => LoadAsync(url, 1520, default);
 
-    private static async Task<ImageSource?> LoadAsync(string? url, int edge, CancellationToken ct)
+    private static async Task<PixelImage?> LoadAsync(string? url, int edge, CancellationToken ct)
     {
         if (string.IsNullOrWhiteSpace(url) ||
             !Uri.TryCreate(url, UriKind.Absolute, out var uri) ||
@@ -57,18 +56,18 @@ public static class ImageLoader
             return null;
         }
 
-        var work = Pending.GetOrAdd(key, k => new Lazy<Task<ImageSource?>>(() => LoadSharedAsync(k, uri)));
+        var work = Pending.GetOrAdd(key, k => new Lazy<Task<PixelImage?>>(() => LoadSharedAsync(k, uri)));
         // 取消只影响当前等待者，其他页面仍可复用同一请求。
         try { return await work.Value.WaitAsync(ct).ConfigureAwait(false); }
         catch (OperationCanceledException) { return null; }
     }
 
-    private static async Task<ImageSource?> LoadSharedAsync(Key key, Uri uri)
+    private static async Task<PixelImage?> LoadSharedAsync(Key key, Uri uri)
     {
         await Task.CompletedTask.ConfigureAwait(ConfigureAwaitOptions.ForceYielding);
         await Slots.WaitAsync().ConfigureAwait(false);
         try { return await ReadAsync(key, uri); }
-        catch (Exception) { return null; }
+        catch (Exception ex) { AppPaths.AppendDebugLog($"图标读取失败：{ex.Message}"); return null; }
         finally
         {
             Pending.TryRemove(key, out _);
@@ -76,9 +75,9 @@ public static class ImageLoader
         }
     }
 
-    private static BitmapSource Remember(Key key, BitmapSource image, DateTime expires)
+    private static PixelImage Remember(Key key, PixelImage image, DateTime expires)
     {
-        var cost = (long)image.PixelWidth * image.PixelHeight * Math.Max(4, (image.Format.BitsPerPixel + 7) / 8);
+        var cost = (long)image.PixelWidth * image.PixelHeight * 4;
         lock (Memory)
         {
             if (Memory.Remove(key, out var previous)) _bytes -= previous.Cost;
@@ -97,7 +96,7 @@ public static class ImageLoader
         return image;
     }
 
-    private static async Task<ImageSource?> ReadAsync(Key key, Uri uri)
+    private static async Task<PixelImage?> ReadAsync(Key key, Uri uri)
     {
         var url = key.Url;
         var ct = CancellationToken.None;
@@ -110,7 +109,7 @@ public static class ImageLoader
             var bytes = await TryReadAsync(file, ct);
             if (bytes is not null)
             {
-                var fromDisk = Decode(bytes, key.Edge);
+                var fromDisk = await DecodeAsync(bytes, key.Edge);
                 if (fromDisk is not null)
                 {
                     return Remember(key, fromDisk, expires);
@@ -122,7 +121,7 @@ public static class ImageLoader
         try
         {
             var data = await Http.GetByteArrayAsync(uri, ct);
-            var image = Decode(data, key.Edge);
+            var image = await DecodeAsync(data, key.Edge);
             if (image is not null)
             {
                 await TryWriteAsync(file, data, ct);
@@ -138,7 +137,7 @@ public static class ImageLoader
         if (File.Exists(file))
         {
             var bytes = await TryReadAsync(file, ct);
-            if (bytes is not null && Decode(bytes, key.Edge) is { } stale)
+            if (bytes is not null && await DecodeAsync(bytes, key.Edge) is { } stale)
             {
                 return Remember(key, stale, DateTime.UtcNow + FailureRetryDelay);
             }
@@ -187,33 +186,16 @@ public static class ImageLoader
         }
     }
 
-    internal static BitmapSource? Decode(byte[] bytes, int edge)
+    internal static async Task<PixelImage?> DecodeAsync(byte[] bytes, int edge)
     {
         try
         {
-            using var stream = new MemoryStream(bytes);
-            var frame = BitmapDecoder.Create(stream, BitmapCreateOptions.DelayCreation | BitmapCreateOptions.IgnoreColorProfile,
-                BitmapCacheOption.None).Frames[0];
-            var width = frame.PixelWidth;
-            var height = frame.PixelHeight;
-            if (width <= 0 || height <= 0 || (long)width * height > 64_000_000) return null;
-            stream.Position = 0;
-            var bitmap = new BitmapImage();
-            bitmap.BeginInit();
-            if (width >= height && width > edge) bitmap.DecodePixelWidth = edge;
-            else if (height > edge) bitmap.DecodePixelHeight = edge;
-            bitmap.CacheOption = BitmapCacheOption.OnLoad;
-            // 忽略颜色配置，避免个别图片在取 ColorContexts 时抛异常
-            bitmap.CreateOptions = BitmapCreateOptions.IgnoreColorProfile;
-            bitmap.StreamSource = stream;
-            bitmap.EndInit();
-            // BitmapImage.StreamSource 会保留原始文件；只缓存独立的像素副本。
-            var pixels = new WriteableBitmap(bitmap);
-            pixels.Freeze();
-            return pixels;
+            using var stream = new MemoryStream(bytes, writable: false);
+            return await ImageCodec.DecodeAsync(stream, edge).ConfigureAwait(false);
         }
-        catch
+        catch (Exception ex) when (ex is not OutOfMemoryException)
         {
+            AppPaths.AppendDebugLog($"图标解码失败：{ex.Message}");
             return null;
         }
     }

@@ -32,7 +32,7 @@ public class OnlineDateTests
         RemoteVersion old = new("0", null, null, false, [], null);
         var current = old with { VersionId = "1", PublishedAt = source == "tuf" ? Time : null,
             CreatedAt = source == "tuf" ? null : Time };
-        var versions = RemoteCatalog.ToDetail(new(mod, null, [current, old])).Versions;
+        var versions = RemoteCatalog.ToDetail(new(mod, null, (RemoteVersion[])[current, old])).Versions;
         Assert.Equal(new ModDate(versionAction, Time), versions[0].VersionDate);
         Assert.Null(versions[1].VersionDate);
     }

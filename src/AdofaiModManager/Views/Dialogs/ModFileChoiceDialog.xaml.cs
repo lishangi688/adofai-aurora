@@ -1,8 +1,8 @@
 using System.Linq;
 using System.Text.RegularExpressions;
-using System.Windows;
+using Microsoft.UI.Xaml;
 using AdofaiModManager.Models;
-using Wpf.Ui.Controls;
+using Microsoft.UI.Xaml.Controls;
 
 namespace AdofaiModManager.Views.Dialogs;
 
@@ -10,7 +10,7 @@ namespace AdofaiModManager.Views.Dialogs;
 /// 更新一个已有 Mod 时，如果目标版本提供多个文件（例如 AETC 的基础包 / 完整包），
 /// 让用户选择实际要装的那一个。选择会按“去掉版本号的文件名”记住。
 /// </summary>
-public partial class ModFileChoiceDialog : FluentWindow
+public sealed partial class ModFileChoiceDialog : ContentDialog
 {
     public ModFileChoiceDialog(
         string modName,
@@ -19,8 +19,6 @@ public partial class ModFileChoiceDialog : FluentWindow
         string? preferredKey)
     {
         InitializeComponent();
-        MaxHeight = SystemParameters.WorkArea.Height;
-        AuroraMotion.Dialog(this);
 
         ModNameText.Text = modName;
         HeadlineText.Text = string.IsNullOrWhiteSpace(version)
@@ -34,6 +32,8 @@ public partial class ModFileChoiceDialog : FluentWindow
                        ?? files.FirstOrDefault();
 
         FileList.SelectedItem = selected;
+        IsPrimaryButtonEnabled = selected != null;
+        FileList.SelectionChanged += (_, _) => IsPrimaryButtonEnabled = Selected != null;
         if (selected is not null) Loaded += (_, _) => FileList.ScrollIntoView(selected);
     }
 
@@ -59,7 +59,7 @@ public partial class ModFileChoiceDialog : FluentWindow
     /// 调试用：不联网、直接弹出这个窗口看样式。
     /// 启动时设置环境变量 AURORA_PREVIEW_FILE_CHOICE=1 即可自动打开。
     /// </summary>
-    public static void ShowPreview(Window? owner = null)
+    public static async Task ShowPreviewAsync(FrameworkElement owner)
     {
         var files = new List<ModVersionFile>
         {
@@ -67,24 +67,8 @@ public partial class ModFileChoiceDialog : FluentWindow
             new() { Id = "preview-2", Name = "ADOFAI.EditorTweaks.ChartRendering-1.1.1-Full.zip", Size = 88_080_000 },
         };
 
-        var dialog = new ModFileChoiceDialog("ADOFAI.EditorTweaks.ChartRendering", "1.1.1", files, null)
-        {
-            Owner = owner ?? Application.Current?.MainWindow,
-        };
-
-        dialog.ShowDialog();
+        var dialog = new ModFileChoiceDialog("ADOFAI.EditorTweaks.ChartRendering", "1.1.1", files, null);
+        await DialogHost.ShowAsync(owner, dialog);
     }
 #endif
-
-    private void Ok_Click(object sender, RoutedEventArgs e)
-    {
-        if (Selected is null)
-        {
-            return;
-        }
-
-        DialogResult = true;
-    }
-
-    private void Cancel_Click(object sender, RoutedEventArgs e) => DialogResult = false;
 }

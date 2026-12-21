@@ -39,7 +39,7 @@ public sealed class TufSource : IRemoteSource
 
     /// <summary>TUF 的标签（用来填界面上的「类型」筛选）。</summary>
     public IReadOnlyList<string> Categories { get; } =
-        ["Gameplay", "Quality Of Life", "Editor", "Jokes", "Overlay", "Dependency"];
+        (string[])["Gameplay", "Quality Of Life", "Editor", "Jokes", "Overlay", "Dependency"];
 
     public async Task<RemoteModPage> GetModsAsync(RemoteModQuery query, CancellationToken ct = default)
     {

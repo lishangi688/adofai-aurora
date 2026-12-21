@@ -50,13 +50,20 @@ public static class AppPaths
     /// </summary>
     public static bool DiagnosticLogEnabled { get; set; } = true;
 
+    // 联调和 UI 回归使用独立的绝对路径，避免写入日常使用的配置、日志或缓存。
+    private static string ResolveDirectory(Environment.SpecialFolder folder)
+    {
+        var root = Environment.GetEnvironmentVariable("AURORA_DATA_ROOT");
+        if (!string.IsNullOrWhiteSpace(root) && Path.IsPathFullyQualified(root))
+            return Path.Combine(root, folder == Environment.SpecialFolder.ApplicationData ? "Roaming" : "Local");
+        return Path.Combine(Environment.GetFolderPath(folder), FolderName);
+    }
+
     /// <summary>漫游数据目录（配置、收藏、更新源、内核缓存）</summary>
-    public static string DataDirectory { get; } = Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), FolderName);
+    public static string DataDirectory { get; } = ResolveDirectory(Environment.SpecialFolder.ApplicationData);
 
     /// <summary>本机数据目录（日志）</summary>
-    public static string LocalDirectory { get; } = Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), FolderName);
+    public static string LocalDirectory { get; } = ResolveDirectory(Environment.SpecialFolder.LocalApplicationData);
 
     public static string LogDirectory { get; } = Path.Combine(LocalDirectory, "logs");
 

@@ -1,242 +1,77 @@
-<ui:FluentWindow x:Class="AdofaiModManager.Views.Dialogs.FirstRunWizard"
-                xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
-                xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-                xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml"
-                Title="Aurora · 首次使用向导"
-                Icon="pack://application:,,,/Assets/app.ico"
-                Width="800" MinWidth="600"
-                Height="610" MinHeight="420"
-                MaxHeight="{Binding Height, Source={x:Static SystemParameters.WorkArea}}"
-                Background="{DynamicResource CanvasBrush}"
-                ShowInTaskbar="True"
-                WindowStartupLocation="CenterScreen"
-                ExtendsContentIntoTitleBar="True"
-                Foreground="{DynamicResource TextFillColorPrimaryBrush}"
-                WindowBackdropType="Mica"
-                WindowCornerPreference="Round">
-    <ui:FluentWindow.Resources>
-        <Style x:Key="StepLabel" TargetType="TextBlock">
-            <Setter Property="Padding" Value="12,9" />
-            <Setter Property="TextAlignment" Value="Center" />
-            <Setter Property="Foreground" Value="{DynamicResource MutedBrush}" />
-            <Style.Triggers>
-                <Trigger Property="FontWeight" Value="SemiBold">
-                    <Setter Property="Foreground" Value="{DynamicResource SignalBrush}" />
-                    <Setter Property="Background" Value="{DynamicResource SelectionBrush}" />
-                </Trigger>
-            </Style.Triggers>
-        </Style>
-    </ui:FluentWindow.Resources>
-    <Grid>
-        <Grid.RowDefinitions>
-            <RowDefinition Height="Auto" />
-            <RowDefinition Height="Auto" />
-            <RowDefinition Height="*" />
-            <RowDefinition Height="Auto" />
-            <RowDefinition Height="Auto" />
-        </Grid.RowDefinitions>
-
-        <ui:TitleBar x:Name="TitleBarControl" Grid.Row="0" Title="Aurora · 首次使用向导">
-            <ui:TitleBar.Icon>
-                <ui:ImageIcon Source="pack://application:,,,/Assets/app-128.png" />
-            </ui:TitleBar.Icon>
-        </ui:TitleBar>
-
-        <!-- 步骤指示 -->
-        <UniformGrid Grid.Row="1" Margin="28,10,28,16" Rows="1">
-            <TextBlock x:Name="Step1Label" Style="{StaticResource StepLabel}" Text="01　游戏目录" />
-            <TextBlock x:Name="Step2Label" Style="{StaticResource StepLabel}" Text="02　UMM 加载器" />
-            <TextBlock x:Name="Step3Label" Style="{StaticResource StepLabel}" Text="03　Mod 来源" />
-        </UniformGrid>
-
-        <!-- 步骤内容 -->
-        <Border Grid.Row="2" Style="{StaticResource Surface}" Margin="28,0" Padding="22,18,8,18">
-        <ScrollViewer x:Name="StepScroll" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
-        <Grid Margin="0,0,14,0">
-
-            <!-- 第 1 步 -->
-            <StackPanel x:Name="Step1Panel">
-                <TextBlock Style="{StaticResource PageHeading}" Text="找到《冰与火之舞》" />
-                <TextBlock Margin="0,8,0,0"
-                           Opacity="0.75"
-                           TextWrapping="Wrap"
-                           Text="请选择包含 A Dance of Fire and Ice.exe 的文件夹。点击下一步会切换到该目录，尚未登记的目录将添加为新实例。" />
-
-                <ui:TextBox x:Name="GamePathBox"
-                            Margin="0,16,0,0"
-                            PlaceholderText="例如 D:\SteamLibrary\steamapps\common\A Dance of Fire and Ice" />
-                <StackPanel Margin="0,10,0,0" Orientation="Horizontal">
-                    <ui:Button Click="AutoDetect_Click"
-                               Content="自动检测"
-                               Icon="{ui:SymbolIcon Symbol=Search24}" />
-                    <ui:Button Margin="8,0,0,0"
-                               Click="Browse_Click"
-                               Content="浏览…"
-                               Icon="{ui:SymbolIcon Symbol=FolderOpen24}" />
-                </StackPanel>
-                <Border Margin="0,20,0,0" CornerRadius="10" Padding="16" Background="{DynamicResource RailBrush}">
-                    <TextBlock x:Name="GameStatusText" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite" />
-                </Border>
-                <TextBlock Margin="0,14,0,0" Style="{StaticResource Caption}" TextWrapping="Wrap"
-                           Text="还没安装游戏？可以跳过这一步，稍后在「设置 → 外观与游戏」中指定目录。" />
-            </StackPanel>
-
-            <!-- 第 2 步：加载器 -->
-            <StackPanel x:Name="Step2Panel" Visibility="Collapsed">
-                <TextBlock Style="{StaticResource PageHeading}" Text="检查 UMM 加载器" />
-                <TextBlock Margin="0,8,0,0"
-                           Opacity="0.75"
-                           TextWrapping="Wrap"
-                           Text="UnityModManager 负责在游戏中加载 Mod。状态显示「已就绪」时，直接进入下一步即可。" />
-
-                <Border Margin="0,16,0,0"
-                        Padding="16"
-                        Background="{DynamicResource RailBrush}" CornerRadius="10">
-                    <StackPanel>
-                        <TextBlock x:Name="LoaderStatusText" TextWrapping="Wrap" />
-                        <TextBlock x:Name="SiteKernelText"
-                                   Margin="0,8,0,0"
-                                   FontSize="12"
-                                   Opacity="0.8"
-                                   TextWrapping="Wrap" />
-                    </StackPanel>
-                </Border>
-
-                <WrapPanel Margin="0,14,0,0">
-                    <ui:Button x:Name="InstallFromSiteButton"
-                               Click="InstallFromSite_Click"
-                               Content="从 ADOFAITools 获取"
-                               Icon="{ui:SymbolIcon Symbol=CloudArrowDown24}" />
-                    <ui:Button x:Name="InstallBundledButton"
-                               Margin="8,0,0,0"
-                               Click="InstallBundled_Click"
-                               Content="使用内置内核" />
-                    <ui:Button x:Name="ImportKernelButton"
-                               Margin="8,0,0,0"
-                               Click="ImportKernel_Click"
-                               Content="导入本地 ZIP" />
-                </WrapPanel>
-
-                <!-- 推荐用哪个（按版本号 / 有没有填 API key 自动判断） -->
-                <Border x:Name="KernelAdviceBox"
-                        Margin="0,12,0,0"
-                        Padding="12,10"
-                        Visibility="Collapsed"
-                        Background="{DynamicResource SelectionBrush}" CornerRadius="10">
-                    <TextBlock x:Name="KernelAdviceText"
-                               FontWeight="SemiBold"
-                               TextWrapping="Wrap" />
-                </Border>
-                <TextBlock Margin="0,12,0,0"
-                           FontSize="12"
-                           Opacity="0.6"
-                           TextWrapping="Wrap"
-                           Text="也可以稍后在「UMM 环境」中安装或修复加载器。" />
-            </StackPanel>
-
-            <!-- 第 3 步：资源站 -->
-            <StackPanel x:Name="Step3Panel" Visibility="Collapsed">
-                <TextBlock Style="{StaticResource PageHeading}" Text="选择 Mod 来源" />
-                <TextBlock Margin="0,8,0,0"
-                           Opacity="0.75"
-                           TextWrapping="Wrap"
-                           Text="至少保留一个来源。启用的站点会出现在「在线 Mod」，也会参与更新检查。" />
-
-                <Border Margin="0,16,0,0"
-                        Padding="16"
-                        Background="{DynamicResource RailBrush}" CornerRadius="10">
-                    <StackPanel>
-                        <CheckBox x:Name="WizardSiteCheck"
-                                  Checked="WizardSource_Changed"
-                                  Content="ADOFAITools（推荐）"
-                                  Unchecked="WizardSource_Changed" />
-                        <TextBlock Margin="26,4,0,0"
-                                   FontSize="12"
-                                   Opacity="0.65"
-                                   TextWrapping="Wrap"
-                                   Text="ADOFAITools 可使用内置公共密钥，无需登录。设置个人密钥后会优先使用个人密钥。" />
-                        <WrapPanel Margin="0,12,0,0">
-                            <CheckBox x:Name="WizardModriftCheck"
-                                      Margin="0,0,18,8"
-                                      Checked="WizardSource_Changed"
-                                      Content="modrift"
-                                      Unchecked="WizardSource_Changed" />
-                            <CheckBox x:Name="WizardTufCheck"
-                                      Margin="0,0,18,8"
-                                      Checked="WizardSource_Changed"
-                                      Content="TUF"
-                                      Unchecked="WizardSource_Changed" />
-                            <CheckBox x:Name="WizardModlistCheck"
-                                      Margin="0,0,18,8"
-                                      Checked="WizardSource_Changed"
-                                      Content="modlist"
-                                      Unchecked="WizardSource_Changed" />
-                            <CheckBox x:Name="WizardCustomCheck"
-                                      Margin="0,0,18,8"
-                                      Checked="WizardSource_Changed"
-                                      Content="自定义站点"
-                                      Unchecked="WizardSource_Changed"
-                                      Visibility="Collapsed" />
-                        </WrapPanel>
-                        <TextBlock x:Name="WizardSourceHint"
-                                   Margin="0,4,0,0"
-                                   FontSize="12"
-                                   Opacity="0.75"
-                                   TextWrapping="Wrap" />
-                    </StackPanel>
-                </Border>
-
-                <StackPanel Margin="0,14,0,0" Orientation="Horizontal">
-                    <ui:Button Click="TestWizardApi_Click"
-                               Content="测试 ADOFAITools 连接"
-                               Icon="{ui:SymbolIcon Symbol=ArrowSync24}" />
-                    <ui:Button Margin="8,0,0,0" Click="OpenSite_Click" Content="打开 ADOFAITools" />
-                </StackPanel>
-                <TextBlock x:Name="WizardApiStatusText"
-                           Margin="0,10,0,0"
-                           FontSize="12"
-                           Opacity="0.8"
-                           TextWrapping="Wrap" />
-                <TextBlock Margin="0,10,0,0"
-                           FontSize="12"
-                           Opacity="0.55"
-                           TextWrapping="Wrap"
-                           Text="GitHub 仅参与更新检查，可在「设置 → Mod 来源」中单独关闭。" />
-            </StackPanel>
+<ContentDialog x:Class="AdofaiModManager.Views.Dialogs.FirstRunWizard"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    Style="{StaticResource DefaultContentDialogStyle}" Title="欢迎使用 Aurora"
+    Closing="Wizard_Closing">
+    <Grid RowDefinitions="Auto,Auto,*,Auto,Auto" RowSpacing="14">
+        <Grid ColumnDefinitions="*,*,*" ColumnSpacing="8">
+            <TextBlock x:Name="Step1Label" Text="01   游戏目录" />
+            <TextBlock Grid.Column="1" x:Name="Step2Label" Text="02   UMM 加载器" />
+            <TextBlock Grid.Column="2" x:Name="Step3Label" Text="03   Mod 来源" />
         </Grid>
+        <ProgressBar Grid.Row="1" x:Name="Progress" Minimum="0" Maximum="3" Value="1" />
+        <ScrollViewer x:Name="StepScroll" Grid.Row="2" VerticalScrollBarVisibility="Auto" MinHeight="185" MaxHeight="365">
+            <Grid Padding="0,0,12,0">
+                <StackPanel x:Name="Step1Panel" Spacing="14">
+                    <TextBlock Style="{StaticResource Heading}" Text="找到《冰与火之舞》" />
+                    <TextBlock Style="{StaticResource Caption}" Text="请选择包含 A Dance of Fire and Ice.exe 的文件夹。点击下一步会切换到这个目录，并自动登记新实例。" />
+                    <TextBox x:Name="GamePathBox" Header="游戏目录" PlaceholderText="选择或粘贴游戏文件夹路径" />
+                    <StackPanel Orientation="Horizontal" Spacing="8">
+                        <Button Content="自动检测" Click="AutoDetect_Click" />
+                        <Button Content="浏览…" Click="Browse_Click" />
+                    </StackPanel>
+                    <TextBlock x:Name="GameStatusText" TextWrapping="Wrap" />
+                    <TextBlock Style="{StaticResource Caption}" Text="还没安装游戏？可以跳过这一步，稍后在「设置 → 外观与游戏」中指定目录。" />
+                </StackPanel>
+                <StackPanel x:Name="Step2Panel" Visibility="Collapsed" Spacing="10">
+                    <TextBlock Style="{StaticResource Heading}" Text="检查 UMM 加载器" />
+                    <TextBlock Style="{StaticResource Caption}" Text="UnityModManager 负责在游戏中加载 Mod。加载器已就绪时，可直接进入下一步。" />
+                    <TextBlock x:Name="LoaderStatusText" TextWrapping="Wrap" />
+                    <TextBlock x:Name="SiteKernelText" Style="{StaticResource Caption}" />
+                    <Border x:Name="KernelAdviceBox" Visibility="Collapsed" Background="{ThemeResource SurfaceAltBrush}" Padding="10" CornerRadius="6">
+                        <TextBlock x:Name="KernelAdviceText" TextWrapping="Wrap" />
+                    </Border>
+                    <Button x:Name="InstallFromSiteButton" HorizontalAlignment="Stretch" Content="从 ADOFAITools 获取" Click="InstallFromSite_Click"/>
+                    <Grid ColumnDefinitions="*,*" ColumnSpacing="8">
+                        <Button x:Name="InstallBundledButton" HorizontalAlignment="Stretch" Content="使用内置内核" Click="InstallBundled_Click"/>
+                        <Button x:Name="ImportKernelButton" Grid.Column="1" HorizontalAlignment="Stretch" Content="导入本地 ZIP" Click="ImportKernel_Click"/>
+                    </Grid>
+                    <TextBlock Style="{StaticResource Caption}" Text="也可以稍后在「UMM 环境」中安装或修复。" />
+                </StackPanel>
+                <StackPanel x:Name="Step3Panel" Visibility="Collapsed" Spacing="8">
+                    <TextBlock Style="{StaticResource Heading}" Text="选择 Mod 来源" />
+                    <TextBlock Style="{StaticResource Caption}" Text="至少保留一个来源。启用的站点会出现在「在线 Mod」，也会参与更新检查。" />
+                    <CheckBox x:Name="WizardSiteCheck" Click="WizardSource_Changed" Content="ADOFAITools" />
+                    <TextBlock Style="{StaticResource Caption}" Text="ADOFAITools 可使用内置公共密钥。设置个人密钥后会优先使用个人密钥。" />
+                    <Grid ColumnDefinitions="*,*,*" RowDefinitions="Auto,Auto">
+                        <CheckBox x:Name="WizardModriftCheck" Click="WizardSource_Changed" Content="modrift"/>
+                        <CheckBox Grid.Column="1" x:Name="WizardTufCheck" Click="WizardSource_Changed" Content="TUF"/>
+                        <CheckBox Grid.Column="2" x:Name="WizardModlistCheck" Click="WizardSource_Changed" Content="modlist"/>
+                        <CheckBox Grid.Row="1" Grid.ColumnSpan="3" x:Name="WizardCustomCheck" Click="WizardSource_Changed" Content="自定义站点"/>
+                    </Grid>
+                    <TextBlock x:Name="WizardSourceHint" TextWrapping="Wrap" Foreground="{ThemeResource SignalBrush}"/>
+                    <StackPanel Orientation="Horizontal" Spacing="8">
+                        <Button Content="测试 ADOFAITools 连接" Click="TestWizardApi_Click" />
+                        <Button Content="打开站点" Click="OpenSite_Click" />
+                    </StackPanel>
+                    <TextBlock x:Name="WizardApiStatusText" TextWrapping="Wrap"/>
+                    <TextBlock Style="{StaticResource Caption}" Text="GitHub 只参与更新检查，可在「设置 → Mod 来源」中关闭。" />
+                </StackPanel>
+            </Grid>
         </ScrollViewer>
-        </Border>
-
-        <ui:InfoBar x:Name="StatusBar"
-                    Grid.Row="3"
-                    Margin="28,6,28,0"
-                    VerticalAlignment="Bottom"
-                    IsClosable="True"
-                    IsOpen="False" />
-
-        <!-- 底部按钮 -->
-        <Grid Grid.Row="4" Margin="28,16,28,20">
-            <ui:Button x:Name="SkipStepButton"
-                       HorizontalAlignment="Left"
-                       Click="SkipStep_Click"
-                       Content="跳过这步" />
-            <StackPanel HorizontalAlignment="Right" Orientation="Horizontal">
-                <ui:Button x:Name="BackButton"
-                           Margin="0,0,8,0"
-                           Click="Back_Click"
-                           Content="上一步" />
-                <ui:Button x:Name="NextButton"
-                           IsDefault="True"
-                           Appearance="Primary"
-                           Click="Next_Click"
-                           Content="下一步" />
-                <ui:Button x:Name="FinishButton"
-                           IsDefault="True"
-                           Appearance="Primary"
-                           Click="Finish_Click"
-                           Content="完成"
-                           Visibility="Collapsed" />
-            </StackPanel>
+        <InfoBar Grid.Row="3" x:Name="StatusBar" IsOpen="False" />
+        <InfoBar x:Name="LeaveNotice" Grid.Row="3" Severity="Warning" IsOpen="False"
+                 Title="安装仍在进行" Message="关闭向导后会继续安装。等操作完成后再退出 Aurora，以免中断写入。"
+                 Closed="LeaveNotice_Closed">
+            <InfoBar.ActionButton>
+                <Button Content="关闭向导" Click="LeaveWizard_Click"/>
+            </InfoBar.ActionButton>
+        </InfoBar>
+        <Grid Grid.Row="4" ColumnDefinitions="*,Auto,Auto" ColumnSpacing="8" x:Name="StepActions">
+            <Button x:Name="SkipStepButton" Content="跳过这步" Click="SkipStep_Click" Style="{StaticResource SubtleButtonStyle}"/>
+            <Button Grid.Column="1" x:Name="BackButton" MinWidth="88" Content="上一步" Click="Back_Click"/>
+            <Button Grid.Column="2" x:Name="NextButton" MinWidth="88" Content="下一步" Click="Next_Click" Style="{StaticResource AccentButtonStyle}"/>
+            <Button Grid.Column="2" x:Name="FinishButton" MinWidth="88" Content="完成" Click="Finish_Click" Style="{StaticResource AccentButtonStyle}" Visibility="Collapsed"/>
         </Grid>
     </Grid>
-</ui:FluentWindow>
+</ContentDialog>

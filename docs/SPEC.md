@@ -104,8 +104,8 @@
 ## 4. 技术方案
 
 ### 4.1 技术栈
-- **语言/框架**：C# / **.NET（WPF 桌面）**，Windows 11 Fluent 风格
-- **UI 库**：WPF-UI（Fluent 主题，Mica 材质、现代控件）
+- **语言/框架**：C# / **.NET 10（Windows x64 桌面）**，Windows 11 Fluent 风格
+- **UI 库**：WinUI 3（Windows App SDK、Fluent 主题和 Mica 材质），详见 [WinUI 3 开发说明](winui.md)
 - **MVVM**：CommunityToolkit.Mvvm
 - **HTTP**：`HttpClient`（天然支持现代 TLS，顺便修复 UMM 的 TLS 报错）
 - **JSON**：`System.Text.Json`

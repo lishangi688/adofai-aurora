@@ -1,16 +1,13 @@
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
 using System.Collections.ObjectModel;
-using System.IO;
-using System.Windows;
-using System.Windows.Controls;
 using AdofaiModManager.Models;
 using AdofaiModManager.Services;
-using Wpf.Ui.Controls;
-
 using AdofaiModManager.Services.Sources;
 
 namespace AdofaiModManager.Views.Pages;
 
-public partial class FavoritesPage : Page
+public sealed partial class FavoritesPage : Page
 {
     private readonly ObservableCollection<FavoriteMod> _items = [];
 
@@ -20,13 +17,10 @@ public partial class FavoritesPage : Page
     public FavoritesPage()
     {
         InitializeComponent();
+        ThemeService.TrackNoticeTheme(StatusBar);
         FavList.ItemsSource = _items;
         Unloaded += (_, _) => ++_scanRevision;
-        Loaded += (_, _) =>
-        {
-            PageScrollFix.DisableOuterPageScrolling(this);
-            Reload();
-        };
+        Loaded += (_, _) => Reload();
     }
 
     private void Reload()

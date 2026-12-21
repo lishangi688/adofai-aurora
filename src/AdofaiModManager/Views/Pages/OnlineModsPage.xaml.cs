@@ -1,18 +1,18 @@
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
 using System.Collections.ObjectModel;
-using System.Diagnostics;
+using AdofaiModManager.Controls;
+using Microsoft.UI.Xaml.Input;
+using Microsoft.UI.Xaml.Media;
+using Windows.System;
 using System.IO;
-using System.Windows;
-using System.Windows.Controls;
-using System.Windows.Input;
-using System.Windows.Media;
 using AdofaiModManager.Models;
 using AdofaiModManager.Services;
 using AdofaiModManager.Services.Sources;
-using Wpf.Ui.Controls;
 
 namespace AdofaiModManager.Views.Pages;
 
-public partial class OnlineModsPage : Page
+public sealed partial class OnlineModsPage : Page
 {
     private readonly ObservableCollection<ModListItem> _mods = [];
 
@@ -20,7 +20,9 @@ public partial class OnlineModsPage : Page
 
     private readonly Dictionary<string, string> _installedVersions = new(StringComparer.OrdinalIgnoreCase);
 
-    private readonly bool _ready;
+    private bool _ready;
+    private bool _installing;
+    private (string? Site, string? Key, string? CustomSite, string? CustomKey) _endpoints;
 
     private bool _busy;
     private bool _searchPending;
@@ -54,14 +56,14 @@ public partial class OnlineModsPage : Page
     public OnlineModsPage()
     {
         InitializeComponent();
+        ThemeService.TrackNoticeTheme(StatusBar);
 
         ModList.ItemsSource = _mods;
         VersionHistory.ItemsSource = _history;
         SortCombo.SelectedIndex = 0;
 
         // 来源选择：第一项是原有资源站通道（行为不变），后面是第三方源
-        SourceCombo.ItemsSource = RemoteSources.Choices;
-        SourceCombo.SelectedIndex = 0;
+        RefreshSourceChoices();
         _remoteSource = (SourceCombo.SelectedItem as SourceChoice)?.Source;
         if (_remoteSource is { } initialSource) UpdateRemoteTypeFilter(initialSource);
         SubtitleText.Text = "浏览各来源的 mod，一键下载安装。";
@@ -74,34 +76,18 @@ public partial class OnlineModsPage : Page
 
         if (AppPaths.DebugLogEnabled)
         {
-            ModList.PreviewMouseLeftButtonDown += (_, _) => DebugLog("ListBox 收到 PreviewMouseLeftButtonDown");
-            PreviewMouseLeftButtonDown += (_, e) =>
+            ModList.PointerPressed += (_, e) =>
             {
-                var p = e.GetPosition(this);
-                var sp = PointToScreen(p);
-                DebugLog($"Page 点击：页面逻辑=({p.X:0},{p.Y:0}) 屏幕=({sp.X:0},{sp.Y:0}) 源={e.OriginalSource?.GetType().Name}");
+                var point = e.GetCurrentPoint(ModList).Position;
+                DebugLog($"列表坐标 ({point.X:0},{point.Y:0})，尺寸 {ModList.ActualWidth:0} × {ModList.ActualHeight:0}");
             };
-
-            Dispatcher.BeginInvoke(
-                new Action(() =>
-                {
-                    try
-                    {
-                        var tl = ModList.PointToScreen(new Point(0, 0));
-                        DebugLog($"ListBox 屏幕范围 左上=({tl.X:0},{tl.Y:0}) 尺寸={ModList.ActualWidth:0}x{ModList.ActualHeight:0}");
-                    }
-                    catch
-                    {
-                        // 忽略
-                    }
-                }),
-                System.Windows.Threading.DispatcherPriority.Loaded);
         }
 
         Loaded += (_, _) =>
         {
-            PageScrollFix.DisableOuterPageScrolling(this);
+            ModList.ApplyTemplate();
             HookListScroll();
+            if (_installing) return;
             RefreshSourceChoices();
             if (_busy) return;
 
@@ -122,30 +108,24 @@ public partial class OnlineModsPage : Page
     /// </summary>
     private void RefreshSourceChoices()
     {
-        var current = SourceCombo.SelectedItem as SourceChoice;
+        var selectedId = (SourceCombo.SelectedItem as SourceChoice)?.Id;
         var choices = RemoteSources.Choices;
+        var settings = AppServices.Settings.Settings;
+        var endpoints = (settings.ApiBaseUrl, settings.ApiKey, settings.CustomSiteUrl, settings.CustomSiteApiKey);
 
-        var same = SourceCombo.Items.Count == choices.Count;
-        for (var i = 0; same && i < choices.Count; i++)
-        {
-            same = string.Equals(
-                choices[i].ToString(),
-                SourceCombo.Items[i]?.ToString(),
-                StringComparison.Ordinal);
-        }
-
-        if (same)
-        {
+        // 两个来源可能同名，改接口或凭据也未必会改变显示名。用来源标识保留选择，
+        // 并在站点配置改变后重建客户端，不能把旧详情中的文件标识交给另一个站点。
+        var existing = SourceCombo.Items.OfType<SourceChoice>().Select(c => (c.Id, c.Title));
+        if (endpoints == _endpoints && choices.Select(c => (c.Id, c.Title)).SequenceEqual(existing))
             return;
-        }
 
+        _endpoints = endpoints;
+        var wasReady = _ready;
+        _ready = false;
         SourceCombo.ItemsSource = choices;
-
-        var index = current is null
-            ? 0
-            : choices.ToList().FindIndex(c => string.Equals(c.Title, current.Title, StringComparison.Ordinal));
-
-        SourceCombo.SelectedIndex = index >= 0 ? index : 0;
+        SourceCombo.SelectedItem = choices.FirstOrDefault(c => c.Id == selectedId) ?? choices.FirstOrDefault();
+        _ready = wasReady;
+        if (_ready) ResetSource();
     }
 
     /// <summary>
@@ -165,7 +145,7 @@ public partial class OnlineModsPage : Page
             return;
         }
 
-        _listScroller.ScrollChanged += OnListScrollChanged;
+        _listScroller.ViewChanged += OnListScrollChanged;
         _scrollHooked = true;
     }
 
@@ -189,15 +169,15 @@ public partial class OnlineModsPage : Page
         return null;
     }
 
-    private void OnListScrollChanged(object sender, ScrollChangedEventArgs e)
+    private void OnListScrollChanged(object? sender, ScrollViewerViewChangedEventArgs e)
     {
-        if (_busy || _allLoaded || e.ExtentHeight <= 0)
+        if (!IsLoaded || _busy || _allLoaded || sender is not ScrollViewer list || list.ExtentHeight <= 0)
         {
             return;
         }
 
         // 距离底部还剩不到一屏时，提前把下一页拉进来
-        if (e.VerticalOffset + e.ViewportHeight >= e.ExtentHeight - 300)
+        if (list.VerticalOffset + list.ViewportHeight >= list.ExtentHeight - 300)
         {
             _ = LoadMoreAsync();
         }
@@ -393,7 +373,12 @@ public partial class OnlineModsPage : Page
             return;
         }
 
+        _remoteCts?.Cancel();
+        _remoteCts?.Dispose();
+        _remoteCts = new CancellationTokenSource();
+        var token = _remoteCts.Token;
         SetBusy(true);
+        RetryButton.Visibility = Visibility.Collapsed;
 
         if (!append)
         {
@@ -416,7 +401,7 @@ public partial class OnlineModsPage : Page
                 if (path != AppServices.Settings.Settings.GamePath) return;
                 SetInstalled(installed);
             }
-            var result = await Task.Run(() => client.GetModsAsync(page, _pageSize, search, type, null, sort));
+            var result = await Task.Run(() => client.GetModsAsync(page, _pageSize, search, type, null, sort, ct: token), token);
             if (_searchPending || _remoteSource != null) return;
 
             ApplySitePage(result, append, filterKey);
@@ -429,11 +414,17 @@ public partial class OnlineModsPage : Page
             if (!append && !_allLoaded)
             {
                 var fillId = ++_siteFillId;
-                _ = FillRemainingSitePagesAsync(client, filterKey, search, type, sort, fillId);
+                _ = FillRemainingSitePagesAsync(client, filterKey, search, type, sort, fillId, token);
             }
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested)
+        {
+            // 新的筛选请求会在 finally 中接替这一次加载。
         }
         catch (AdofaiToolsException ex)
         {
+            if (token.IsCancellationRequested) return;
+            RetryButton.Visibility = Visibility.Visible;
             Report(false, ex.Message);
             SubtitleText.Text = ex.Message;
         }
@@ -507,7 +498,8 @@ public partial class OnlineModsPage : Page
         string? search,
         string? type,
         string? sort,
-        int fillId)
+        int fillId,
+        CancellationToken token)
     {
         try
         {
@@ -521,7 +513,7 @@ public partial class OnlineModsPage : Page
                 }
 
                 var next = _page + 1;
-                var result = await Task.Run(() => client.GetModsAsync(next, _pageSize, search, type, null, sort));
+                var result = await Task.Run(() => client.GetModsAsync(next, _pageSize, search, type, null, sort, ct: token), token);
 
                 if (fillId != _siteFillId)
                 {
@@ -540,6 +532,10 @@ public partial class OnlineModsPage : Page
                 SubtitleText.Text =
                     $"{AppServices.SiteDisplayName} 共 {_total} 个资源，已加载 {_mods.Count} / {_total}（后台补全中…）";
             }
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested)
+        {
+            // 来源或搜索条件已改变。
         }
         catch (Exception ex)
         {
@@ -641,6 +637,7 @@ public partial class OnlineModsPage : Page
     private void SetBusy(bool busy)
     {
         _busy = busy;
+        LoadingRing.IsActive = busy;
         LoadingRing.Visibility = busy ? Visibility.Visible : Visibility.Collapsed;
         UpdateFooter();
         if (!busy && _searchPending)
@@ -677,36 +674,11 @@ public partial class OnlineModsPage : Page
 
     // ---------------- 第三方来源（TUF / modlist）----------------
 
-    /// <summary>
-    /// 链接一律交给系统浏览器打开。
-    /// 注意：WPF 的 Hyperlink 放在 Page/Frame 里时，默认会让**本窗口的 Frame 跳转**（把网页渲染进应用里）。
-    /// 所以这里拆成两步：RequestNavigate 一律标记 Handled（阻止跳转），真正打开浏览器放在 Click 里。
-    /// </summary>
-    private void WebLink_RequestNavigate(object sender, System.Windows.Navigation.RequestNavigateEventArgs e) =>
-        e.Handled = true;
-
     private void WebLink_Click(object sender, RoutedEventArgs e)
     {
-        var url = sender switch
-        {
-            System.Windows.Documents.Hyperlink { NavigateUri: { } uri } => uri.AbsoluteUri,
-            System.Windows.Documents.Hyperlink { Tag: string tag } => tag,
-            _ => null,
-        };
-
-        if (string.IsNullOrWhiteSpace(url))
-        {
-            return;
-        }
-
-        try
-        {
-            ExternalLinks.Open(url);
-        }
-        catch
-        {
-            // 打不开就算了
-        }
+        if (sender is not HyperlinkButton { Tag: string url }) return;
+        try { ExternalLinks.Open(url); }
+        catch (Exception ex) { Report(false, $"打开链接失败：{ex.Message}"); }
     }
 
     /// <summary>
@@ -725,7 +697,7 @@ public partial class OnlineModsPage : Page
 
             if (string.IsNullOrWhiteSpace(siteUrl))
             {
-                SourceCreditText.Inlines.Clear();
+                SourceCreditText.Tag = null;
                 SourceCreditText.Visibility = Visibility.Collapsed;
                 return;
             }
@@ -737,7 +709,7 @@ public partial class OnlineModsPage : Page
         var remoteSiteUrl = remote.SiteUrl;
         if (string.IsNullOrWhiteSpace(remoteSiteUrl))
         {
-            SourceCreditText.Inlines.Clear();
+            SourceCreditText.Tag = null;
             SourceCreditText.Visibility = Visibility.Collapsed;
             return;
         }
@@ -756,33 +728,17 @@ public partial class OnlineModsPage : Page
     /// <summary>把"谁提供的数据 + 站点链接"写进署名行。</summary>
     private void ShowSourceCredit(string label, string siteUrl)
     {
-        SourceCreditText.Inlines.Clear();
-        SourceCreditText.Inlines.Add(new System.Windows.Documents.Run(label));
-        SourceCreditText.Inlines.Add(new System.Windows.Documents.Run("　·　"));
-
-        var link = new System.Windows.Documents.Hyperlink(new System.Windows.Documents.Run(siteUrl))
-        {
-            NavigateUri = new Uri(siteUrl),
-        };
-
-        SourceCreditText.Inlines.Add(link);
+        SourceCreditText.Content = $"{label}   ·   {siteUrl}";
+        SourceCreditText.Tag = siteUrl;
         SourceCreditText.Visibility = Visibility.Visible;
     }
 
-    /// <summary>详情面板里的「在源站查看」链接（第三方源用于署名/回链；没有就隐藏）。</summary>
     private void SetModPageLink(string? url)
     {
-        ModPageHyperlink.Inlines.Clear();
-
-        if (string.IsNullOrWhiteSpace(url))
-        {
-            ModPageLink.Visibility = Visibility.Collapsed;
-            return;
-        }
-
-        ModPageHyperlink.NavigateUri = new Uri(url);
-        ModPageHyperlink.Inlines.Add(new System.Windows.Documents.Run(url));
-        ModPageLink.Visibility = Visibility.Visible;
+        ModPageLink.Tag = url;
+        ModPageLink.Content = $"在 {_remoteSource?.DisplayName ?? AppServices.SiteDisplayName} 上查看 ↗";
+        ToolTipService.SetToolTip(ModPageLink, url);
+        ModPageLink.Visibility = ExternalLinks.IsAllowed(url) ? Visibility.Visible : Visibility.Collapsed;
     }
 
     /// <summary>把界面上的排序选项翻成与站点无关的排序方式（各适配器再翻成自己的参数）。</summary>
@@ -825,6 +781,12 @@ public partial class OnlineModsPage : Page
             return;
         }
 
+        ResetSource();
+    }
+
+    private void ResetSource()
+    {
+        StatusBar.IsOpen = false;
         _remoteSource = (SourceCombo.SelectedItem as SourceChoice)?.Source;
         UpdateSourceCredit();
         _remoteDetail = null;
@@ -1179,7 +1141,7 @@ public partial class OnlineModsPage : Page
         DetailPanel.DataContext = _detail;
         DetailEmpty.Visibility = Visibility.Collapsed;
         DetailScroll.Visibility = Visibility.Visible;
-        DetailIcon.Source = item.IconSource;
+        ShowDetailIcon(item.IconSource);
 
         // 回链：第三方源优先用它自己的详情页（modlist 的作者希望这样署名），否则用 mod 的主页
         SetModPageLink(source.ModPageUrl(item.Slug) ?? detail.Mod.HomepageUrl);
@@ -1212,11 +1174,17 @@ public partial class OnlineModsPage : Page
 
         // 收藏对所有来源都生效
         FavoriteButton.IsEnabled = true;
-        FavoriteButton.Content = "收藏";
+        UpdateFavoriteButton(FavoriteKey(_detail.Id));
 
         // 图标放在最后异步补：原来先 await 图标再填版本列表，
         // 等图标的这段时间用户切到别的 mod，旧 mod 的版本列表会盖到新 mod 上（安装时就装错了文件）
         await LoadDetailIconAsync(item, detail.Mod.IconUrl, rendered);
+    }
+
+    private void ShowDetailIcon(PixelImage? image)
+    {
+        DetailIcon.Source = PixelImageConverter.ToBitmap(image);
+        DetailPlaceholder.Visibility = image == null ? Visibility.Visible : Visibility.Collapsed;
     }
 
     /// <summary>详情图标：列表里已有就直接用，否则下载；期间换了详情就丢弃结果。</summary>
@@ -1232,13 +1200,10 @@ public partial class OnlineModsPage : Page
             var icon = await ImageLoader.LoadAsync(iconUrl);
             if (ReferenceEquals(_detail, rendered))
             {
-                DetailIcon.Source = icon;
+                ShowDetailIcon(icon);
             }
         }
-        catch
-        {
-            // 图标加载失败不影响详情
-        }
+        catch (Exception ex) { AppPaths.AppendDebugLog($"详情图标加载失败：{ex.Message}"); }
     }
 
     /// <summary>把 modrift 的 resourceType 翻成用户看得懂的字（其它来源只有 mod，用不到）。</summary>
@@ -1289,7 +1254,7 @@ public partial class OnlineModsPage : Page
             {
                 InstallProgress.Value = percent;
                 InstallStatusText.Text = $"正在下载… {percent}%";
-            }, Dispatcher);
+            }, DispatcherQueue);
 
             var installer = new RemoteInstaller(source, service);
             var result = await installer.InstallAsync(_remoteDetail.Mod, version, progress);
@@ -1427,7 +1392,7 @@ public partial class OnlineModsPage : Page
         DetailPanel.DataContext = detail;
         DetailEmpty.Visibility = Visibility.Collapsed;
         DetailScroll.Visibility = Visibility.Visible;
-        DetailIcon.Source = item.IconSource;
+        ShowDetailIcon(item.IconSource);
 
         SetModPageLink(detail.HomepageUrl ?? detail.SourceUrl);
 
@@ -1450,7 +1415,41 @@ public partial class OnlineModsPage : Page
 
     private async void Install_Click(object sender, RoutedEventArgs e)
     {
+        if (_busy)
+        {
+            Report(false, "请等待当前加载完成。");
+            return;
+        }
+        if (_detail == null) return;
+        if (VersionCombo.SelectedItem is not ModVersion)
+        {
+            Report(false, "原版本已不可用，请选择要安装的版本。");
+            return;
+        }
+
         using var lease = AppServices.HoldInstance();
+        // 安装开始后不能让先前的详情请求覆盖进度、按钮状态或所选包。
+        ++_detailRequestId;
+        _installing = true;
+        SetSelectionEnabled(false);
+        try { await InstallSelectionAsync(); }
+        finally
+        {
+            _installing = false;
+            SetSelectionEnabled(true);
+            if (IsLoaded) RefreshSourceChoices();
+        }
+    }
+
+    private void SetSelectionEnabled(bool enabled)
+    {
+        foreach (var control in Filters.Children.OfType<Control>()) control.IsEnabled = enabled;
+        ModList.IsEnabled = VersionCombo.IsEnabled = enabled;
+        FileCombo.IsEnabled = enabled && (FileCombo.Items.Count > 1 || FileCombo.SelectedItem == null);
+    }
+
+    private async Task InstallSelectionAsync()
+    {
         if (_detail is null)
         {
             return;
@@ -1476,11 +1475,12 @@ public partial class OnlineModsPage : Page
             return;
         }
 
-        var selected = VersionCombo.SelectedItem as ModVersion ?? _detail.FindVersion();
-        var file = FileCombo.SelectedItem as ModVersionFile ?? selected?.PreferredFile;
-        if (file is null)
+        var selected = VersionCombo.SelectedItem as ModVersion;
+        if (FileCombo.SelectedItem is not ModVersionFile file)
         {
-            Report(false, "该版本没有可用的 UMM 安装包，请选择其他版本。");
+            Report(false, FileCombo.Items.Count > 0
+                ? "原文件已不可用，请重新选择安装文件。"
+                : "该版本没有可用的 UMM 安装包，请选择其他版本。");
             return;
         }
 
@@ -1497,7 +1497,7 @@ public partial class OnlineModsPage : Page
             {
                 InstallProgress.Value = percent;
                 InstallStatusText.Text = $"正在下载… {percent}%";
-            }, Dispatcher);
+            }, DispatcherQueue);
 
             var installer = new SiteInstaller(client, service);
             var selectedVersion = selected?.VersionId;
@@ -1589,10 +1589,14 @@ public partial class OnlineModsPage : Page
 
     private void PopulateVersions(ModDetail detail)
     {
+        // 读完缓存后可能还有后台网络结果。只对同一资源保留用户刚选的版本及文件。
+        var sameResource = _historyId == detail.Id;
+        var previousVersion = sameResource ? (VersionCombo.SelectedItem as ModVersion)?.VersionId : null;
+        var previousFile = sameResource ? (FileCombo.SelectedItem as ModVersionFile)?.Id : null;
         // 历史记录按需展开，安装下拉框始终保留所有版本。
         if (_historyId != detail.Id)
         {
-            DetailScroll.ScrollToTop();
+            DetailScroll.ChangeView(null, 0, null, true);
             _historyId = detail.Id;
             _history.Clear();
         }
@@ -1614,8 +1618,8 @@ public partial class OnlineModsPage : Page
             .ToList();
 
         VersionCombo.ItemsSource = ordered;
-        VersionCombo.SelectedItem = detail.FindVersion();
-        PopulateFiles(VersionCombo.SelectedItem as ModVersion);
+        VersionCombo.SelectedItem = detail.FindVersion(previousVersion);
+        PopulateFiles(VersionCombo.SelectedItem as ModVersion, previousFile);
     }
 
     private void MoreHistory_Click(object sender, RoutedEventArgs e)
@@ -1642,12 +1646,15 @@ public partial class OnlineModsPage : Page
     /// 同一版本可能提供多个文件（例如 x64 / x86、不同加载器或不同游戏版本）。
     /// 仅显示可供 UMM 安装的文件，保留同一版本的不同变体。
     /// </summary>
-    private void PopulateFiles(ModVersion? version)
+    private void PopulateFiles(ModVersion? version, string? previousId = null)
     {
+        SelectedVersionDate.Text = version?.VersionDate?.Label ?? "";
+        ToolTipService.SetToolTip(SelectedVersionDate, version?.VersionDate?.Tooltip);
+        SelectedVersionDate.Visibility = version?.VersionDate == null ? Visibility.Collapsed : Visibility.Visible;
         var files = version?.Files.Where(f => f.CanInstall).ToList() ?? [];
         FileCombo.ItemsSource = files;
-        FileCombo.SelectedItem = version?.PreferredFile;
-        FileCombo.IsEnabled = files.Count > 1;
+        FileCombo.SelectedItem = version?.SelectFile(previousId);
+        FileCombo.IsEnabled = files.Count > 1 || FileCombo.SelectedItem == null;
         FileRow.Visibility = files.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
     }
 
@@ -1667,9 +1674,9 @@ public partial class OnlineModsPage : Page
         _ = SearchAsync(1);
     }
 
-    private void SearchBox_KeyDown(object sender, KeyEventArgs e)
+    private void SearchBox_KeyDown(object sender, KeyRoutedEventArgs e)
     {
-        if (e.Key == Key.Enter)
+        if (e.Key == VirtualKey.Enter)
         {
             _ = SearchAsync(1);
         }

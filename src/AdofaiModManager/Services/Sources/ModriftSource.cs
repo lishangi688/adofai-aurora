@@ -348,7 +348,7 @@ public sealed class ModriftSource : IRemoteSource
             Changelog: version.Changelog,
             GameVersion: file?.GameConstraint,
             IsBeta: version.IsBeta,
-            Platforms: ["windows"],
+            Platforms: (string[])["windows"],
             // 这里不填直链：一个版本可能对应多个文件，等安装时再按游戏版本挑（接口有缓存）
             DirectUrl: null,
             CreatedAt: version.CreatedAt);

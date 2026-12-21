@@ -63,7 +63,7 @@ public sealed class WindowsStorageTests
         var stale = CreateLibrary(first.Root);
         var live = CreateLibrary(second.Root);
         File.WriteAllText(Path.Combine(live, SteamGameLocator.GameExeName), "");
-        var locator = new SteamGameLocator([first.Root, second.Root, second.Root + "/"]);
+        var locator = new SteamGameLocator((string?[])[first.Root, second.Root, second.Root + "/"]);
         Assert.Equal(live, Assert.Single(locator.FindCandidates()));
         Assert.True(locator.IsSteamInstall(live));
         Assert.False(locator.IsSteamInstall(stale));

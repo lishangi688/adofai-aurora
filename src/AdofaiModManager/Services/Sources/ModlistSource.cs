@@ -41,7 +41,7 @@ public sealed class ModlistSource : IRemoteSource
 
     /// <summary>modlist 的固定分类（用来填界面上的「类型」筛选）。</summary>
     public IReadOnlyList<string> Categories { get; } =
-        ["ui", "gameplay", "utility", "visuals", "library"];
+        (string[])["ui", "gameplay", "utility", "visuals", "library"];
 
     public async Task<RemoteModPage> GetModsAsync(RemoteModQuery query, CancellationToken ct = default)
     {

@@ -69,6 +69,7 @@ dotnet publish 'src\AdofaiModManager\AdofaiModManager.csproj' `
     -p:DebugType=none -p:Version=$Version `
     -o 'dist\Aurora'
 if ($LASTEXITCODE -ne 0) { throw 'dotnet publish 失败' }
+& "$PSScriptRoot\test-portable.ps1" -PublishDirectory (Join-Path $root 'dist\Aurora')
 
 Write-Host "==> 2/3 生成绿色版 zip" -ForegroundColor Cyan
 $zip = "dist\Aurora-v$Version-win-x64.zip"

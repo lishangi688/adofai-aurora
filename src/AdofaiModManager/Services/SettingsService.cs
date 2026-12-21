@@ -22,9 +22,7 @@ public sealed class SettingsService
 
     public SettingsService()
     {
-        ConfigDirectory = Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
-            "AdofaiModManager");
+        ConfigDirectory = AppPaths.DataDirectory;
         ConfigFilePath = Path.Combine(ConfigDirectory, "settings.json");
     }
 

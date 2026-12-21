@@ -1,4 +1,4 @@
-using System.Windows.Threading;
+using Microsoft.UI.Dispatching;
 
 namespace AdofaiModManager.Services;
 
@@ -22,9 +22,9 @@ public sealed class InlineProgress<T> : IProgress<T>
 {
     private readonly Action<T> _handler;
 
-    private readonly Dispatcher? _dispatcher;
+    private readonly DispatcherQueue? _dispatcher;
 
-    public InlineProgress(Action<T> handler, Dispatcher? dispatcher = null)
+    public InlineProgress(Action<T> handler, DispatcherQueue? dispatcher = null)
     {
         _handler = handler;
         _dispatcher = dispatcher;
@@ -32,13 +32,13 @@ public sealed class InlineProgress<T> : IProgress<T>
 
     public void Report(T value)
     {
-        if (_dispatcher is null || _dispatcher.CheckAccess())
+        if (_dispatcher is null || _dispatcher.HasThreadAccess)
         {
             _handler(value);
             return;
         }
 
         // 同步等待 UI 线程执行完，保证顺序不会乱
-        _dispatcher.Invoke(() => _handler(value));
+        _dispatcher.InvokeOnUI(() => _handler(value));
     }
 }

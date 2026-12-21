@@ -1,20 +1,20 @@
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
 using System.Collections.ObjectModel;
-using System.Diagnostics;
+using Microsoft.UI.Dispatching;
 using System.IO;
-using System.Windows;
-using System.Windows.Controls;
 using AdofaiModManager.Models;
 using AdofaiModManager.Services;
 using AdofaiModManager.Views.Dialogs;
-using Microsoft.Win32;
 using AdofaiModManager.Services.Sources;
-using Wpf.Ui.Controls;
 
 namespace AdofaiModManager.Views.Pages;
 
-public partial class InstalledModsPage : Page
+public sealed partial class InstalledModsPage : Page
 {
-    private readonly ObservableCollection<InstalledMod> _mods = [];
+    private readonly List<InstalledMod> _mods = [];
+    private readonly ObservableCollection<InstalledMod> _visible = [];
+    private readonly DispatcherQueue _ui;
 
     private bool _busy;
     private int _refreshPending;
@@ -25,7 +25,9 @@ public partial class InstalledModsPage : Page
     public InstalledModsPage()
     {
         InitializeComponent();
-        ModsList.ItemsSource = _mods;
+        ThemeService.TrackNoticeTheme(StatusBar);
+        _ui = DispatcherQueue;
+        ModsList.ItemsSource = _visible;
         LocalSearch.TextChanged += (_, _) => FilterList();
         StateFilter.SelectionChanged += (_, _) => FilterList();
         Loaded += async (_, _) =>
@@ -34,8 +36,6 @@ public partial class InstalledModsPage : Page
             // 在 Loaded 里订阅（而不是构造函数）：页面被导航缓存后再次显示时也要重新挂上
             AppServices.Updates.Changed -= QueueRefresh;
             AppServices.Updates.Changed += QueueRefresh;
-
-            PageScrollFix.DisableOuterPageScrolling(this);
 
             QueueRefresh();
 
@@ -67,11 +67,11 @@ public partial class InstalledModsPage : Page
     {
         // 安装完成清除更新角标时会同时触发 Changed 和 Reload，合并同一轮界面消息里的磁盘扫描。
         if (Interlocked.Exchange(ref _refreshPending, 1) != 0) return;
-        Dispatcher.InvokeAsync(() =>
+        _ui.TryEnqueue(DispatcherQueuePriority.Low, () =>
         {
             Interlocked.Exchange(ref _refreshPending, 0);
             _ = ScanAsync();
-        }, System.Windows.Threading.DispatcherPriority.Background);
+        });
     }
 
     private async Task<string> ScanAsync()
@@ -82,6 +82,7 @@ public partial class InstalledModsPage : Page
         if (_displayedPath != path)
         {
             _mods.Clear();
+            _visible.Clear();
             _displayedPath = path;
             SummaryText.Text = "正在读取已安装的 Mod…";
             HideHint();
@@ -126,6 +127,7 @@ public partial class InstalledModsPage : Page
         if (service is null)
         {
             _mods.Clear();
+            _visible.Clear();
             SummaryText.Text = "尚未设置游戏目录";
             ShowHint("还没有设置游戏目录。\n请到左侧「设置」里自动检测或手动选择《冰与火之舞》的安装目录。");
             return;
@@ -134,6 +136,7 @@ public partial class InstalledModsPage : Page
         if (!Directory.Exists(service.ModsPath))
         {
             _mods.Clear();
+            _visible.Clear();
             SummaryText.Text = $"没有找到 Mods 文件夹：{service.ModsPath}";
             ShowHint("游戏目录里还没有 Mods 文件夹。\n装过至少一个 mod（或运行过一次游戏）后就会出现。");
             return;
@@ -182,8 +185,6 @@ public partial class InstalledModsPage : Page
 
         // 只替换发生变化的卡片，保留滚动位置。
         var sorted = scanned.OrderByDescending(m => m.HasUpdate).ToList();
-        if (!_mods.Select(m => m.FolderPath).SequenceEqual(sorted.Select(m => m.FolderPath), StringComparer.OrdinalIgnoreCase))
-            AnimateChanges();
         while (_mods.Count > sorted.Count) _mods.RemoveAt(_mods.Count - 1);
         for (var i = 0; i < sorted.Count; i++)
         {
@@ -191,6 +192,7 @@ public partial class InstalledModsPage : Page
             if (i == _mods.Count) _mods.Add(mod);
             else if (!SameCard(_mods[i], mod)) _mods[i] = mod;
         }
+        FilterList();
         var enabled = _mods.Count(m => m.IsEnabled);
         var updatable = _mods.Count(m => m.HasUpdate);
         SummaryText.Text = $"共 {_mods.Count} 个 mod（{enabled} 个已启用"
@@ -202,10 +204,6 @@ public partial class InstalledModsPage : Page
         if (_mods.Count == 0)
         {
             ShowHint("Mods 文件夹是空的。\n点右上角「安装本地 zip」安装一个 mod。");
-        }
-        else
-        {
-            UpdateFilterHint();
         }
 
         if (hasCompatibilityInfo || hasDuplicate)
@@ -240,10 +238,8 @@ public partial class InstalledModsPage : Page
 
         if (AppPaths.DebugLogEnabled)
         {
-            Dispatcher.BeginInvoke(
-                new Action(() => AppPaths.AppendDebugLog(
-                    $"[installed] 列表高度={ModsList.ActualHeight} 条目数={ModsList.Items.Count}")),
-                System.Windows.Threading.DispatcherPriority.Loaded);
+            _ui.TryEnqueue(DispatcherQueuePriority.Low, () => AppPaths.AppendDebugLog(
+                $"[installed] 列表高度={ModsList.ActualHeight} 条目数={ModsList.Items.Count}"));
         }
     }
 
@@ -332,24 +328,22 @@ public partial class InstalledModsPage : Page
 
     private void FilterList()
     {
-        AnimateChanges();
         var query = LocalSearch.Text.Trim();
-        var state = StateFilter.SelectedIndex;
-        ModsList.Items.Filter = value => value is InstalledMod mod && (state switch
+        var state = (InstalledState)StateFilter.SelectedIndex;
+        var rows = _mods.Where(mod => InstalledModFilter.Matches(mod, query, state)).ToList();
+        // 保持 ItemsSource 和未变更行的引用稳定，避免后台更新导致滚动条和键盘焦点跳动。
+        if (!_visible.SequenceEqual(rows))
         {
-            1 => mod.IsEnabled,
-            2 => !mod.IsEnabled,
-            3 => mod.HasUpdate,
-            _ => true,
-        }) && (query.Length == 0 || mod.DisplayName.Contains(query, StringComparison.OrdinalIgnoreCase)
-            || mod.Id.Contains(query, StringComparison.OrdinalIgnoreCase)
-            || mod.Author?.Contains(query, StringComparison.OrdinalIgnoreCase) == true);
-        if (_mods.Count > 0) UpdateFilterHint();
-    }
-
-    private void UpdateFilterHint()
-    {
-        if (ModsList.Items.IsEmpty) ShowHint("没有符合条件的 Mod，试试更换关键词或筛选状态。");
+            AnimateChanges();
+            while (_visible.Count > rows.Count) _visible.RemoveAt(_visible.Count - 1);
+            for (var i = 0; i < rows.Count; i++)
+            {
+                if (_visible.Count == i) _visible.Add(rows[i]);
+                else if (_visible[i] != rows[i]) _visible[i] = rows[i];
+            }
+        }
+        if (_mods.Count == 0) return;
+        if (_visible.Count == 0) ShowHint("没有符合条件的 Mod，试试更换关键词或筛选状态。");
         else HideHint();
     }
 
@@ -397,21 +391,13 @@ public partial class InstalledModsPage : Page
             return;
         }
 
-        var dialog = new OpenFileDialog
-        {
-            Title = "选择 UMM 格式的 mod 压缩包",
-            Filter = "Mod 压缩包 (*.zip)|*.zip|所有文件 (*.*)|*.*",
-        };
-
-        if (dialog.ShowDialog() != true)
-        {
-            return;
-        }
+        var zip = await FilePicker.OpenAsync("安装 Mod", ".zip");
+        if (zip == null || !IsLoaded || service.GamePath != AppServices.Settings.Settings.GamePath || _busy) return;
 
         // 安装可能要处理很大的旧 Mod 目录（硬链接通常很快，但不要阻塞 UI 线程）
         using var lease = AppServices.HoldInstance();
         _busy = true;
-        var button = sender as FrameworkElement;
+        var button = sender as Control;
         if (button is not null)
         {
             button.IsEnabled = false;
@@ -419,12 +405,12 @@ public partial class InstalledModsPage : Page
 
         StatusBar.Severity = InfoBarSeverity.Informational;
         StatusBar.Title = "正在安装";
-        StatusBar.Message = $"{Path.GetFileName(dialog.FileName)}";
+        StatusBar.Message = $"{Path.GetFileName(zip)}";
         StatusBar.IsOpen = true;
 
         try
         {
-            var result = await Task.Run(() => service.InstallFromZip(dialog.FileName));
+            var result = await Task.Run(() => service.InstallFromZip(zip));
             Report(result.Success, result.Message);
         }
         catch (Exception ex)
@@ -457,12 +443,13 @@ public partial class InstalledModsPage : Page
             return;
         }
 
-        if (!ConfirmDialog.Confirm(this, "卸载 Mod",
+        if (!await ConfirmDialog.ConfirmAsync(this, "卸载 Mod",
             $"将删除「{mod.DisplayName}」的整个文件夹，包括其中的配置和预设。\n\n{mod.FolderPath}", "确认卸载"))
         {
             return;
         }
 
+        if (_busy || !IsLoaded || service.GamePath != AppServices.Settings.Settings.GamePath) return;
         using var lease = AppServices.HoldInstance();
         _busy = true;
         try
@@ -482,7 +469,7 @@ public partial class InstalledModsPage : Page
         }
     }
 
-    private void ToggleEnabled_Click(object sender, RoutedEventArgs e)
+    private async void ToggleEnabled_Click(object sender, RoutedEventArgs e)
     {
         if (sender is not CheckBox checkBox || checkBox.DataContext is not InstalledMod mod)
         {
@@ -490,16 +477,23 @@ public partial class InstalledModsPage : Page
         }
 
         var service = CreateService();
-        if (_busy || service is null)
-        {
-            checkBox.GetBindingExpression(CheckBox.IsCheckedProperty)?.UpdateTarget();
-            return;
-        }
+        var enabled = checkBox.IsChecked == true;
+        // 不让控件的临时状态冒充写入结果。后台写完由重新扫描的模型驱动行和筛选。
+        checkBox.IsChecked = mod.IsEnabled;
+        if (_busy || service == null) return;
 
-        var result = service.SetEnabled(mod, checkBox.IsChecked == true);
-        Report(result.Success, result.Message);
-        if (!result.Success) checkBox.GetBindingExpression(CheckBox.IsCheckedProperty)?.UpdateTarget();
-        Reload();
+        using var lease = AppServices.HoldInstance();
+        _busy = true;
+        try
+        {
+            var result = await Task.Run(() => service.SetEnabled(mod, enabled));
+            Report(result.Success, result.Message);
+        }
+        finally
+        {
+            _busy = false;
+            Reload();
+        }
     }
 
     private void OpenFolder_Click(object sender, RoutedEventArgs e)
@@ -597,7 +591,7 @@ public partial class InstalledModsPage : Page
                 StatusBar.Title = "正在检查更新";
                 StatusBar.Message = name;
                 StatusBar.IsOpen = true;
-            }, Dispatcher);
+            }, DispatcherQueue);
 
             await updates.CheckAllAsync(mods, progress, forceRefresh: true);
             if (updates != AppServices.Updates) return;
@@ -659,12 +653,9 @@ public partial class InstalledModsPage : Page
                 modName: expectedId,
                 version: version.VersionId,
                 files: files,
-                preferredKey: preferredKey)
-            {
-                Owner = Window.GetWindow(this),
-            };
+                preferredKey: preferredKey);
 
-            if (dialog.ShowDialog() != true || dialog.Selected is null)
+            if (await DialogHost.ShowAsync(this, dialog) != ContentDialogResult.Primary || dialog.Selected is null)
             {
                 return new InstallResult(false, "已取消更新。");
             }
@@ -742,7 +733,7 @@ public partial class InstalledModsPage : Page
         {
             var targetVersion = result.RemoteVersion;
             var progress = new InlineProgress<int>(percent =>
-                StatusBar.Message = $"{mod.DisplayName} → {targetVersion}　下载中 {percent}%", Dispatcher);
+                StatusBar.Message = $"{mod.DisplayName} → {targetVersion}　下载中 {percent}%", DispatcherQueue);
 
             InstallResult install;
             var usedSiteFallback = false;
@@ -827,7 +818,7 @@ public partial class InstalledModsPage : Page
         }
     }
 
-    private void BindGitHub_Click(object sender, RoutedEventArgs e)
+    private async void BindGitHub_Click(object sender, RoutedEventArgs e)
     {
         if ((sender as FrameworkElement)?.DataContext is not InstalledMod mod)
         {
@@ -844,12 +835,9 @@ public partial class InstalledModsPage : Page
             $"为「{mod.DisplayName}」指定 GitHub 仓库地址，或 Repository.json 的直链。\n"
             + "例如：https://github.com/作者/仓库\n"
             + "留空并确定可清除手动设置，恢复自动识别。",
-            current)
-        {
-            Owner = Window.GetWindow(this),
-        };
+            current);
 
-        if (dialog.ShowDialog() != true)
+        if (!await dialog.ShowAsync(this) || !IsLoaded || !_mods.Any(m => m.FolderPath == mod.FolderPath && m.Id == mod.Id))
         {
             return;
         }

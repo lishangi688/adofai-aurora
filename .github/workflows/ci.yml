@@ -1,4 +1,4 @@
-# 构建 + 测试（Windows：程序是 WPF，测试也会用到 Windows 路径与文件锁行为）
+# 构建 + 测试（Windows：程序使用 WinUI 3，测试也会用到 Windows 路径与文件锁行为）
 name: CI
 
 on:
@@ -21,7 +21,7 @@ jobs:
           dotnet-version: 10.0.x
 
       - name: 构建（Release）
-        run: dotnet build AdofaiModManager.slnx -c Release
+        run: dotnet build AdofaiModManager.slnx -c Release -warnaserror
 
       - name: 单元 / 回归测试
         run: dotnet test --project tests/Aurora.Tests -c Release --no-build
@@ -29,6 +29,16 @@ jobs:
       # 加载器冒烟测试：只在临时目录里操作，失败时退出码非 0
       - name: LoaderSmokeTest
         run: dotnet run --project tools/LoaderSmokeTest -c Release --no-build
+
+      # 用实际发布目录验证 XAML 资源、运行时、首次启动与配置迁移。
+      - name: WinUI 3 自包含发布
+        run: dotnet publish src/AdofaiModManager -c Release -r win-x64 --self-contained true -p:DebugType=none -o dist/Aurora -warnaserror
+
+      - name: WinUI 3 启动测试
+        if: runner.environment == 'github-hosted'
+        timeout-minutes: 2
+        shell: pwsh
+        run: ./installer/test-portable.ps1 -Launch
 
       # 真实写入安装记录和快捷方式，限一次性的 GitHub 托管 Windows 环境。
       - name: 安装向导（当前用户 / 所有用户，安装、升级与卸载）

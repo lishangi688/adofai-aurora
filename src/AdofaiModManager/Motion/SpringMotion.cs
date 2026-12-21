@@ -1,28 +1,21 @@
 using System.Diagnostics;
-using System.Windows;
-using System.Windows.Media;
+using Microsoft.UI.Xaml;
+using Windows.UI.ViewManagement;
+using Microsoft.UI.System;
+using AdofaiModManager;
+using Microsoft.UI.Xaml.Media;
 
 namespace Aurora.Motion;
-
-// 临界阻尼的解析解，按实际时间推进，跳帧时无需补算中间帧。
-internal readonly record struct Spring(double Position, double Velocity)
-{
-    internal Spring Advance(double target, double seconds, double rate = 34)
-    {
-        var distance = Position - target;
-        var c = Velocity + rate * distance;
-        var decay = Math.Exp(-rate * seconds);
-        return new(target + (distance + c * seconds) * decay,
-            (Velocity - rate * c * seconds) * decay);
-    }
-}
 
 internal static class SpringMotion
 {
     private sealed record Track(FrameworkElement Owner, object? Item, Spring Start, double Target, long Time);
     private static readonly Dictionary<TranslateTransform, Track> Active = [];
     private static readonly List<TranslateTransform> Finished = [];
-    internal static bool Enabled => SystemParameters.ClientAreaAnimation && !SystemParameters.HighContrast;
+    internal static readonly UISettings Settings = new();
+    // 桌面窗口没有 CoreWindow，高对比度事件必须来自当前 AppWindow 的 ThemeSettings。
+    internal static readonly ThemeSettings Accessibility = ThemeSettings.CreateForWindowId(App.Shell.AppWindow.Id);
+    internal static bool Enabled => Settings.AnimationsEnabled && !Accessibility.HighContrast;
 
     internal static void Move(FrameworkElement owner, TranslateTransform transform, double target,
         bool animate = true, object? item = null, double? from = null, int delayMs = 0)
@@ -42,14 +35,14 @@ internal static class SpringMotion
         Active[transform] = new(owner, item, new(transform.Y, velocity), target, now + Stopwatch.Frequency * delayMs / 1000);
     }
 
-    private static void Tick(object? sender, EventArgs e)
+    private static void Tick(object? sender, object e)
     {
         var now = Stopwatch.GetTimestamp();
         var enabled = Enabled;
         foreach (var (transform, track) in Active)
         {
             var state = track.Start.Advance(track.Target, Math.Max(0, Stopwatch.GetElapsedTime(track.Time, now).TotalSeconds));
-            if (!enabled || !track.Owner.IsVisible || track.Item != null && track.Owner.DataContext != track.Item ||
+            if (!enabled || !track.Owner.IsLoaded || track.Owner.Visibility != Visibility.Visible || track.Item != null && track.Owner.DataContext != track.Item ||
                 Math.Abs(state.Position - track.Target) < 0.1 && Math.Abs(state.Velocity) < 4)
             {
                 transform.Y = track.Target;

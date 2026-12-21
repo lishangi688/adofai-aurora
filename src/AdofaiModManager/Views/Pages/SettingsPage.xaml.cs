@@ -1,19 +1,17 @@
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
 using AdofaiModManager.Models;
 using AdofaiModManager.Services;
 using AdofaiModManager.Services.Sources;
 using AdofaiModManager.Views.Dialogs;
-using Microsoft.Win32;
 using System.Diagnostics;
 using System.IO;
 using System.IO.Compression;
 using System.Text;
-using System.Windows;
-using System.Windows.Controls;
-using System.Windows.Documents;
 
 namespace AdofaiModManager.Views.Pages;
 
-public partial class SettingsPage : Page
+public sealed partial class SettingsPage : Page
 {
     /// <summary>
     /// 是否在设置里显示「重新运行首次使用向导」。
@@ -48,34 +46,15 @@ public partial class SettingsPage : Page
     {
         InitializeComponent();
         _preview = new BackgroundPlayback(BackgroundPreview);
-        BackgroundPreview.IsVisibleChanged += (_, _) =>
+        Tabs.SelectionChanged += (_, _) =>
         {
-            if (!BackgroundPreview.IsVisible) StopPreview();
+            // 折叠父容器不会触发子控件的 Unloaded，换组时主动停止动态背景预览。
+            if (Tabs.SelectedItem != GeneralTab) StopPreview();
+            GeneralGroup.Visibility = Tabs.SelectedItem == GeneralTab ? Visibility.Visible : Visibility.Collapsed;
+            SourcesGroup.Visibility = Tabs.SelectedItem == SourcesTab ? Visibility.Visible : Visibility.Collapsed;
+            UpdatesGroup.Visibility = Tabs.SelectedItem == UpdatesTab ? Visibility.Visible : Visibility.Collapsed;
+            DiagnosticsGroup.Visibility = Tabs.SelectedItem == DiagnosticsTab ? Visibility.Visible : Visibility.Collapsed;
         };
-        NavigationKeys.Attach(Tabs, Orientation.Horizontal, GeneralTab, SourcesTab, UpdatesTab, DiagnosticsTab);
-        var current = GeneralGroup;
-        var revision = 0;
-        void RegisterGroup(RadioButton tab, ScrollViewer group)
-        {
-            tab.Checked += async (_, _) =>
-            {
-                var request = ++revision;
-                var resume = current == group;
-                if (!resume && IsVisible) await AuroraMotion.ExitGroupAsync(current);
-                if (request != revision) return;
-                if (!resume)
-                {
-                    current.Visibility = Visibility.Collapsed;
-                    current = group;
-                    current.Visibility = Visibility.Visible;
-                }
-                if (IsVisible) AuroraMotion.EnterGroup(current, resume);
-            };
-        }
-        RegisterGroup(GeneralTab, GeneralGroup);
-        RegisterGroup(SourcesTab, SourcesGroup);
-        RegisterGroup(UpdatesTab, UpdatesGroup);
-        RegisterGroup(DiagnosticsTab, DiagnosticsGroup);
 
         var settings = AppServices.Settings.Settings;
 
@@ -120,7 +99,6 @@ public partial class SettingsPage : Page
 
         _ready = true;
 
-        Loaded += (_, _) => PageScrollFix.DisableOuterPageScrolling(this);
         Loaded += (_, _) =>
         {
             SyncGame();
@@ -164,7 +142,7 @@ public partial class SettingsPage : Page
         var running = await Task.Run(SteamGameLocator.IsGameRunning);
         if (generation != _previewGeneration) return;
         PreviewBackground.IsEnabled = true;
-        if (!BackgroundPreview.IsVisible || !ChooseBackground.IsEnabled) return;
+        if (GeneralGroup.Visibility != Visibility.Visible || !IsLoaded || !ChooseBackground.IsEnabled) return;
         if (running || GameLaunch.IsPending(running) || !Aurora.Motion.SpringMotion.Enabled)
         {
             BackgroundHint.Text = "游戏启动或运行期间、系统关闭动画或启用高对比度时，仅显示静态预览。";
@@ -183,13 +161,8 @@ public partial class SettingsPage : Page
 
     private async void ChooseBackground_Click(object sender, RoutedEventArgs e)
     {
-        const string images = "*.png;*.apng;*.jpg;*.jpeg;*.bmp;*.gif;*.webp";
-        var dialog = new OpenFileDialog
-        {
-            Title = "选择启动页背景",
-            Filter = $"图片|{images}"
-        };
-        if (dialog.ShowDialog(Window.GetWindow(this)) == true) await ChangeBackgroundAsync(dialog.FileName);
+        var image = await FilePicker.OpenAsync("选择启动页背景", ".png", ".apng", ".jpg", ".jpeg", ".bmp", ".gif", ".webp");
+        if (image != null && IsLoaded) await ChangeBackgroundAsync(image);
     }
 
     private async void ResetBackground_Click(object sender, RoutedEventArgs e) => await ChangeBackgroundAsync(null);
@@ -211,70 +184,32 @@ public partial class SettingsPage : Page
         }
     }
 
-    /// <summary>
-    /// 「来源」里的网址一律交给系统浏览器打开。
-    /// （WPF 的 Hyperlink 在 Page 里默认会让本窗口的 Frame 跳转，把网页渲染进应用里）
-    /// </summary>
-    private void WebLink_RequestNavigate(object sender, System.Windows.Navigation.RequestNavigateEventArgs e) =>
-        e.Handled = true;
-
     private void WebLink_Click(object sender, RoutedEventArgs e)
     {
-        var url = sender switch
-        {
-            System.Windows.Documents.Hyperlink { NavigateUri: { } uri } => uri.AbsoluteUri,
-            System.Windows.Documents.Hyperlink { Tag: string tag } => tag,
-            _ => null,
-        };
-
-        if (string.IsNullOrWhiteSpace(url))
-        {
-            return;
-        }
-
-        try
-        {
-            ExternalLinks.Open(url);
-        }
-        catch
-        {
-            // 打不开就算了
-        }
+        if (sender is not HyperlinkButton { Tag: string url }) return;
+        try { ExternalLinks.Open(url); }
+        catch (Exception ex) { SourceToggleHint.Text = $"无法打开站点：{ex.Message}"; }
     }
 
-    /// <summary>刷新「来源」总览：默认站点的名字/网址，以及自定义站点那一行。</summary>
     private void RefreshSourceOverview()
     {
         var settings = AppServices.Settings.Settings;
+        SourceSiteCheck.Content = SiteSectionTitle.Text = AppServices.SiteDisplayName;
+        var url = settings.ApiBaseUrl?.TrimEnd('/');
+        SourceSiteHyperlink.Content = string.IsNullOrWhiteSpace(url) ? "（未配置）" : url;
+        SourceSiteHyperlink.Tag = url;
+        SourceSiteHyperlink.IsEnabled = ExternalLinks.IsAllowed(url);
 
-        SourceSiteNameText.Text = AppServices.SiteDisplayName;
-        SiteSectionTitle.Text = AppServices.SiteDisplayName;
-
-        SourceSiteHyperlink.Inlines.Clear();
-        var siteUrl = settings.ApiBaseUrl;
-        if (!string.IsNullOrWhiteSpace(siteUrl))
-        {
-            SourceSiteHyperlink.NavigateUri = new Uri(siteUrl.TrimEnd('/'));
-            SourceSiteHyperlink.Inlines.Add(new System.Windows.Documents.Run(siteUrl.TrimEnd('/')));
-        }
-        else
-        {
-            SourceSiteHyperlink.Inlines.Add(new System.Windows.Documents.Run("（未配置）"));
-        }
-
-        var customUrl = settings.CustomSiteUrl;
-        if (string.IsNullOrWhiteSpace(customUrl))
-        {
-            CustomSourceRow.Visibility = Visibility.Collapsed;
-        }
-        else
-        {
-            CustomSourceRow.Visibility = Visibility.Visible;
-            CustomSourceNameText.Text = string.IsNullOrWhiteSpace(settings.CustomSiteName)
-                ? "自定义站点"
-                : settings.CustomSiteName.Trim();
-            CustomSourceUrlText.Text = customUrl.Trim();
-        }
+        var custom = AdofaiToolsSource.CreateCustomSite();
+        CustomSiteLink.Visibility = custom == null ? Visibility.Collapsed : Visibility.Visible;
+        CustomSiteLink.Tag = CustomSiteLink.Content = settings.CustomSiteUrl?.Trim();
+        CustomSiteLink.IsEnabled = ExternalLinks.IsAllowed(settings.CustomSiteUrl);
+        SourceCustomCheck.Content = custom?.DisplayName ?? "自定义站点";
+        if (!_ready) return;
+        // 移除唯一启用的自定义来源时回到默认站点，保证下拉列表始终有一个可选项。
+        if (custom == null && RemoteSources.Choices.Count == 0)
+            RemoteSources.SetEnabled(RemoteSources.SiteId, true);
+        SyncSourceChecks();
     }
 
     /// <summary>默认站点的显示名（留空 = 按地址自动判断）。</summary>
@@ -326,7 +261,7 @@ public partial class SettingsPage : Page
 
         AppServices.Settings.Settings.Theme = tag;
         AppServices.Settings.Save();
-        ThemeService.Apply(tag, Window.GetWindow(this));
+        ThemeService.Apply(tag, App.Shell);
     }
 
     // ---------------- 游戏目录 / 版本 ----------------
@@ -341,6 +276,11 @@ public partial class SettingsPage : Page
         var path = SteamGameLocator.NormalizePath(GamePathBox.Text);
         ApplyDirectory.Visibility = Visibility.Collapsed;
         GameVersionBox.IsEnabled = false;
+        if (string.IsNullOrWhiteSpace(path) && AppServices.Instances.Active == null)
+        {
+            GameStatusText.Text = "尚未设置游戏目录。";
+            return;
+        }
         if (!InstanceCatalog.Valid(path))
         {
             GameStatusText.Text = "未找到游戏主程序，当前实例保持不变。";
@@ -394,13 +334,9 @@ public partial class SettingsPage : Page
         GamePathBox.Text = best;
     }
 
-    private void BrowseButton_Click(object sender, RoutedEventArgs e)
+    private async void BrowseButton_Click(object sender, RoutedEventArgs e)
     {
-        var dialog = new OpenFolderDialog { Title = "选择《冰与火之舞》游戏目录" };
-        if (dialog.ShowDialog() == true)
-        {
-            GamePathBox.Text = dialog.FolderName;
-        }
+        if (await FilePicker.FolderAsync() is { } directory) GamePathBox.Text = directory;
     }
 
     private void UpdateGameStatus()
@@ -476,7 +412,7 @@ public partial class SettingsPage : Page
     private async void TestApi_Click(object sender, RoutedEventArgs e)
     {
         var client = AppServices.CreateApiClient();
-        if (client is null)
+        if (client == null || !Uri.TryCreate(client.ApiRoot, UriKind.Absolute, out var api) || api.Scheme is not ("https" or "http"))
         {
             ApiStatusText.Text = "✗ 请先填写站点地址。";
             return;
@@ -487,7 +423,7 @@ public partial class SettingsPage : Page
         try
         {
             var page = await client.GetModsAsync(1, 1);
-            ApiStatusText.Text = $"✓ 连接成功，ADOFAITools 共有 {page.Total} 个资源。";
+            ApiStatusText.Text = $"✓ 连接成功，{AppServices.SiteDisplayName} 共有 {page.Total} 个资源。";
         }
         catch (AdofaiToolsException ex)
         {
@@ -657,10 +593,7 @@ public partial class SettingsPage : Page
                 UseShellExecute = true,
             });
         }
-        catch
-        {
-            // 忽略
-        }
+        catch (Exception ex) { DiagnosticsStatusText.Text = $"无法打开反馈页：{ex.Message}"; }
     }
 
     /// <summary>
@@ -780,10 +713,7 @@ public partial class SettingsPage : Page
                 AppPaths.AppendDebugLog($"[open] 无效路径: {path}");
                 DiagnosticsStatusText.Text += "\n（路径包含无效字符，没能自动打开所在文件夹，请手动前往桌面查看。）";
             }
-            catch
-            {
-                // 打不开资源管理器也不影响导出
-            }
+            catch (Exception ex) { DiagnosticsStatusText.Text += $"\n无法打开目录：{ex.Message}"; }
         }
         catch (Exception ex)
         {
@@ -831,7 +761,7 @@ public partial class SettingsPage : Page
                     + "（安装版直接运行安装包覆盖安装；绿色版解压替换即可。）";
         }
 
-        var choice = ConfirmDialog.Ask(this, "发现新版本", text,
+        var choice = await ConfirmDialog.AskAsync(this, "发现新版本", text,
             canDownloadFromSite ? "立即更新" : "打开下载页", canDownloadFromSite ? "打开发布页" : null);
 
         if (choice == ConfirmDialog.Choice.Confirm && canDownloadFromSite)
@@ -879,7 +809,7 @@ public partial class SettingsPage : Page
         {
             var progress = new InlineProgress<string>(
                 text => AppUpdateStatusText.Text = text,
-                Dispatcher);
+                DispatcherQueue);
 
             var result = await AppSelfUpdater.ApplyAsync(
                 _pendingUpdate,
@@ -895,7 +825,7 @@ public partial class SettingsPage : Page
                 await Task.Delay(1500);
 
                 // 退出程序，把"替换文件"交给更新脚本 / 安装程序
-                Application.Current.Shutdown();
+                App.Shell.Close();
                 return;
             }
         }
@@ -907,10 +837,9 @@ public partial class SettingsPage : Page
 
     // ---------------- 其它 ----------------
 
-    private void RerunWizard_Click(object sender, RoutedEventArgs e)
+    private async void RerunWizard_Click(object sender, RoutedEventArgs e)
     {
-        var wizard = new Views.Dialogs.FirstRunWizard { Owner = Window.GetWindow(this) };
-        wizard.ShowDialog();
+        await DialogHost.ShowAsync(this, new FirstRunWizard());
         SyncSourceChecks();
 
         // 向导里可能改了游戏目录 / 资源站，刷新一下界面

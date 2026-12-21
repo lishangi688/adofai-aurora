@@ -57,7 +57,7 @@ public sealed class AdofaiToolsSource(
     }
 
     /// <summary>资源站目前只有 MOD 一种资源类型。</summary>
-    public IReadOnlyList<string> Categories { get; } = ["MOD"];
+    public IReadOnlyList<string> Categories { get; } = (string[])["MOD"];
 
     public async Task<RemoteModPage> GetModsAsync(RemoteModQuery query, CancellationToken ct = default)
     {
@@ -97,7 +97,7 @@ public sealed class AdofaiToolsSource(
                     .Select(g => g.Version)
                     .FirstOrDefault(x => !string.IsNullOrWhiteSpace(x)),
                 IsBeta: v.VersionType?.Contains("beta", StringComparison.OrdinalIgnoreCase) ?? false,
-                Platforms: ["windows"],
+                Platforms: (string[])["windows"],
                 DirectUrl: null))   // ADOFAITools 要申请签名直链，现场解析
             .ToList();
 
@@ -153,7 +153,7 @@ public sealed class AdofaiToolsSource(
             .Where(x => x.Length > 0)),
         Summary: item.Summary,
         IconUrl: item.IconUrl,
-        Categories: item.ResourceType is { Length: > 0 } type ? [type] : [],
+        Categories: item.ResourceType is { Length: > 0 } type ? (string[])[type] : [],
         LatestVersion: item.LatestVersion?.VersionId,
         GameVersion: null,
         Downloads: item.DownloadCount,

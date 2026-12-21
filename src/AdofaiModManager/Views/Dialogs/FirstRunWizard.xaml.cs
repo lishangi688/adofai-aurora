@@ -1,11 +1,10 @@
-using System.ComponentModel;
 using System.IO;
 using System.Linq;
-using System.Windows;
-using System.Windows.Controls;
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Text;
 using AdofaiModManager.Services;
 using AdofaiModManager.Services.Sources;
-using Wpf.Ui.Controls;
+using Microsoft.UI.Xaml.Controls;
 
 namespace AdofaiModManager.Views.Dialogs;
 
@@ -13,7 +12,7 @@ namespace AdofaiModManager.Views.Dialogs;
 /// 首次使用向导：① 游戏目录 → ② UMM 加载器 → ③ 资源站（可选）。
 /// 每一步都可以跳过；完成后设置 HasCompletedSetup，之后可在「设置」里重新打开。
 /// </summary>
-public partial class FirstRunWizard : FluentWindow
+public sealed partial class FirstRunWizard : ContentDialog
 {
     private int _step = 1;
     private int _kernelQuery;
@@ -29,7 +28,6 @@ public partial class FirstRunWizard : FluentWindow
     {
         InitializeComponent();
         KeyDown += NavigationKeys.SuppressAltFocusCue;
-        AuroraMotion.Dialog(this);
 
         var settings = AppServices.Settings.Settings;
 
@@ -38,14 +36,7 @@ public partial class FirstRunWizard : FluentWindow
         GamePathBox.TextChanged += GamePathBox_TextChanged;
         _applyDefaultSources = !settings.HasCompletedSetup;
 
-        Closing += Wizard_Closing;
         Closed += (_, _) => ++_kernelQuery;
-        PreviewKeyDown += (_, e) =>
-        {
-            if (e.Key != System.Windows.Input.Key.Escape) return;
-            e.Handled = true;
-            Close();
-        };
         SetStep(1);
     }
 
@@ -65,7 +56,8 @@ public partial class FirstRunWizard : FluentWindow
     {
         _step = step;
         ++_kernelQuery;
-        StepScroll.ScrollToTop();
+        Progress.Value = step;
+        StepScroll.ChangeView(null, 0, null, true);
 
         Step1Panel.Visibility = step == 1 ? Visibility.Visible : Visibility.Collapsed;
         Step2Panel.Visibility = step == 2 ? Visibility.Visible : Visibility.Collapsed;
@@ -125,13 +117,9 @@ public partial class FirstRunWizard : FluentWindow
         Report(true, "已自动检测到游戏目录。");
     }
 
-    private void Browse_Click(object sender, RoutedEventArgs e)
+    private async void Browse_Click(object sender, RoutedEventArgs e)
     {
-        var dialog = new Microsoft.Win32.OpenFolderDialog { Title = "选择《冰与火之舞》游戏目录" };
-        if (dialog.ShowDialog() == true)
-        {
-            GamePathBox.Text = dialog.FolderName;
-        }
+        if (await FilePicker.FolderAsync() is { } path) GamePathBox.Text = path;
     }
 
     private void UpdateGameStatus()
@@ -164,7 +152,7 @@ public partial class FirstRunWizard : FluentWindow
         ++_kernelQuery;
         SiteKernelText.Text = string.Empty;
         KernelAdviceBox.Visibility = Visibility.Collapsed;
-        InstallFromSiteButton.Appearance = InstallBundledButton.Appearance = ControlAppearance.Secondary;
+        InstallFromSiteButton.Style = InstallBundledButton.Style = (Style)Application.Current.Resources["DefaultButtonStyle"];
         InstallFromSiteButton.Content = "从 ADOFAITools 获取";
         InstallBundledButton.Content = "使用内置内核";
         var loader = CreateLoader();
@@ -304,14 +292,14 @@ public partial class FirstRunWizard : FluentWindow
         var bundledRecommended = choice == KernelChoice.Bundled;
         var siteRecommended = choice == KernelChoice.Site;
 
-        InstallBundledButton.Appearance = bundledRecommended ? ControlAppearance.Primary : ControlAppearance.Secondary;
-        InstallFromSiteButton.Appearance = siteRecommended ? ControlAppearance.Primary : ControlAppearance.Secondary;
+        InstallBundledButton.Style = (Style)Application.Current.Resources[bundledRecommended ? "AccentButtonStyle" : "DefaultButtonStyle"];
+        InstallFromSiteButton.Style = (Style)Application.Current.Resources[siteRecommended ? "AccentButtonStyle" : "DefaultButtonStyle"];
 
         InstallBundledButton.Content = bundledRecommended ? "使用内置内核（推荐）" : "使用内置内核";
         // 不写「最新」：站点版本可能比内置还旧（点下去等于降级），上面那行已经列出两边版本
         InstallFromSiteButton.Content = siteRecommended ? "从 ADOFAITools 获取（推荐）" : "从 ADOFAITools 获取";
 
-        KernelAdviceText.Text = "💡 " + reason;
+        KernelAdviceText.Text = reason;
         KernelAdviceBox.Visibility = Visibility.Visible;
     }
 
@@ -331,10 +319,11 @@ public partial class FirstRunWizard : FluentWindow
             return;
         }
 
-        SetKernelButtonsEnabled(false);
+        using var operation = AppServices.HoldInstance();
+        BeginInstall();
         try
         {
-            var progress = new InlineProgress<string>(message => Report(true, message), Dispatcher);
+            var progress = new InlineProgress<string>(message => Report(true, message), DispatcherQueue);
             var result = await new KernelBootstrapper(loader).InstallFromSiteAsync(client, progress);
             Report(result.Success, result.Message);
         }
@@ -344,12 +333,11 @@ public partial class FirstRunWizard : FluentWindow
         }
         finally
         {
-            SetKernelButtonsEnabled(true);
-            RefreshLoaderStatus();
+            EndInstall();
         }
     }
 
-    private void InstallBundled_Click(object sender, RoutedEventArgs e)
+    private async void InstallBundled_Click(object sender, RoutedEventArgs e)
     {
         var loader = CreateLoader();
         if (loader is null)
@@ -358,9 +346,14 @@ public partial class FirstRunWizard : FluentWindow
             return;
         }
 
-        var result = new KernelBootstrapper(loader).InstallBundled();
-        Report(result.Success, result.Message);
-        RefreshLoaderStatus();
+        using var operation = AppServices.HoldInstance();
+        BeginInstall();
+        try
+        {
+            var result = await Task.Run(() => new KernelBootstrapper(loader).InstallBundled());
+            Report(result.Success, result.Message);
+        }
+        finally { EndInstall(); }
     }
 
     private async void ImportKernel_Click(object sender, RoutedEventArgs e)
@@ -372,22 +365,15 @@ public partial class FirstRunWizard : FluentWindow
             return;
         }
 
-        var dialog = new Microsoft.Win32.OpenFileDialog
-        {
-            Title = "选择 UnityModManager 压缩包（可从 Nexus Mods 下载）",
-            Filter = "压缩包 (*.zip)|*.zip|所有文件 (*.*)|*.*",
-        };
+        var zip = await FilePicker.OpenAsync("导入内核", ".zip");
+        if (zip == null || !IsLoaded) return;
 
-        if (dialog.ShowDialog() != true)
-        {
-            return;
-        }
-
-        SetKernelButtonsEnabled(false);
+        using var operation = AppServices.HoldInstance();
+        BeginInstall();
         try
         {
             var kernel = new KernelService(loader);
-            var (imported, message) = await kernel.ImportAsync(dialog.FileName, allowLocalFile: true);
+            var (imported, message) = await kernel.ImportAsync(zip, allowLocalFile: true);
 
             if (imported is null)
             {
@@ -395,13 +381,12 @@ public partial class FirstRunWizard : FluentWindow
                 return;
             }
 
-            var result = kernel.Deploy(imported);
+            var result = await Task.Run(() => kernel.Deploy(imported));
             Report(result.Success, result.Message);
         }
         finally
         {
-            SetKernelButtonsEnabled(true);
-            RefreshLoaderStatus();
+            EndInstall();
         }
     }
 
@@ -545,10 +530,7 @@ public partial class FirstRunWizard : FluentWindow
         {
             ExternalLinks.Open(url);
         }
-        catch
-        {
-            // 忽略
-        }
+        catch (Exception ex) { Report(false, $"无法打开站点：{ex.Message}"); }
     }
 
     // ---------------- 导航 ----------------
@@ -573,7 +555,7 @@ public partial class FirstRunWizard : FluentWindow
         }
     }
 
-    private void Finish_Click(object sender, RoutedEventArgs e) => DialogResult = true;
+    private void Finish_Click(object sender, RoutedEventArgs e) => Hide();
 
     // 首次启动允许关闭向导直接进入主窗口，和点「完成」使用同一套来源规则。
     internal void CompleteInitialSetup()
@@ -588,17 +570,42 @@ public partial class FirstRunWizard : FluentWindow
         AppServices.Settings.Save();
     }
 
-    /// <summary>向导里也可能正在装加载器；关闭前确认一次，避免装到一半退出。</summary>
-    private void Wizard_Closing(object? sender, CancelEventArgs e)
-    {
-        if (!CriticalWork.IsActive)
-        {
-            return;
-        }
+    private bool _installing;
+    private bool _leaveConfirmed;
 
-        if (!ConfirmDialog.ConfirmExit(this, CriticalWork.Description))
-        {
-            e.Cancel = true;
-        }
+    private void BeginInstall()
+    {
+        ++_kernelQuery;
+        _installing = true;
+        SetKernelButtonsEnabled(false);
+        BackButton.IsEnabled = SkipStepButton.IsEnabled = NextButton.IsEnabled = false;
+    }
+
+    private void EndInstall()
+    {
+        _installing = false;
+        LeaveNotice.IsOpen = false;
+        BackButton.IsEnabled = SkipStepButton.IsEnabled = NextButton.IsEnabled = true;
+        if (IsLoaded) RefreshLoaderStatus();
+        else App.Shell.RefreshLaunchPage();
+    }
+
+    private void Wizard_Closing(ContentDialog sender, ContentDialogClosingEventArgs args)
+    {
+        // 同一个 XamlRoot 无法再弹出第二个 ContentDialog。就地确认离开，
+        // 不取消正在执行的安装；独立的写入保护仍会拦截主窗口退出。
+        if (!_installing || _leaveConfirmed) return;
+        args.Cancel = true;
+        StatusBar.Visibility = Visibility.Collapsed;
+        LeaveNotice.IsOpen = true;
+    }
+
+    private void LeaveNotice_Closed(InfoBar sender, InfoBarClosedEventArgs args)
+        => StatusBar.Visibility = Visibility.Visible;
+
+    private void LeaveWizard_Click(object sender, RoutedEventArgs e)
+    {
+        _leaveConfirmed = true;
+        Hide();
     }
 }

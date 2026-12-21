@@ -186,7 +186,7 @@ public sealed class PackageSelectionTests
 
         var remote = new RemoteModDetail(
             new RemoteMod("test", "mod", "mod", "Mod", null, null, null, [], "2.0", null, 0, 0, null, null, ModLoader.Umm),
-            null, [new("3.0-beta", null, null, true, [], null), new("2.0", null, null, false, [], null)]);
+            null, (RemoteVersion[])[new("3.0-beta", null, null, true, [], null), new("2.0", null, null, false, [], null)]);
         Assert.Equal("2.0", remote.FindVersion()?.VersionId);
         Assert.Equal("3.0-beta", remote.FindVersion("3.0-BETA")?.VersionId);
         Assert.Null(remote.FindVersion("1.0"));
@@ -216,5 +216,35 @@ public sealed class PackageSelectionTests
         Assert.Equal("3.0", result.RemoteVersion);
         Assert.Equal(available, result.HasSiteFallback);
         Assert.Equal(expected, result.SiteVersion);
+    }
+
+    [Fact]
+    public void ReloadRetainsTheSelectedVariantEvenWhenOrderChanges()
+    {
+        var basic = new ModVersionFile { Id = "basic", Name = "basic.zip", Loaders = ["umm"] };
+        var full = new ModVersionFile { Id = "full", Name = "full.zip", Loaders = ["umm"] };
+        var version = new ModVersion { Files = [basic, full] };
+
+        Assert.Same(basic, version.SelectFile(null));
+        Assert.Same(full, version.SelectFile("full"));
+        version.Files.Reverse();
+        Assert.Same(basic, version.SelectFile("basic"));
+    }
+
+    [Fact]
+    public void MissingOrIncompatibleChoiceDoesNotFallBackToDifferentFile()
+    {
+        var version = new ModVersion
+        {
+            Files =
+            [
+                new ModVersionFile { Id = "new", Name = "new.zip", Loaders = ["umm"] },
+                new ModVersionFile { Id = "changed", Name = "changed.zip", Loaders = ["MelonLoader"] }
+            ]
+        };
+
+        Assert.Null(version.SelectFile("removed"));
+        Assert.Null(version.SelectFile("changed"));
+        Assert.NotNull(version.SelectFile(null));
     }
 }

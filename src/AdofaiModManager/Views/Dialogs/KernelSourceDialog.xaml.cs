@@ -1,5 +1,5 @@
-using System.Windows;
-using Wpf.Ui.Controls;
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
 
 namespace AdofaiModManager.Views.Dialogs;
 
@@ -11,13 +11,11 @@ public enum KernelSourceChoice
     ImportZip,
 }
 
-public partial class KernelSourceDialog : FluentWindow
+public sealed partial class KernelSourceDialog : ContentDialog
 {
     public KernelSourceDialog(string? latestFromSite = null)
     {
         InitializeComponent();
-        MaxHeight = SystemParameters.WorkArea.Height;
-        AuroraMotion.Dialog(this);
 
         if (!string.IsNullOrWhiteSpace(latestFromSite))
         {
@@ -30,20 +28,18 @@ public partial class KernelSourceDialog : FluentWindow
     private void Fetch_Click(object sender, RoutedEventArgs e)
     {
         Choice = KernelSourceChoice.FetchFromSite;
-        DialogResult = true;
+        Hide();
     }
 
     private void Import_Click(object sender, RoutedEventArgs e)
     {
         Choice = KernelSourceChoice.ImportZip;
-        DialogResult = true;
+        Hide();
     }
 
     private void Bundled_Click(object sender, RoutedEventArgs e)
     {
         Choice = KernelSourceChoice.UseBundled;
-        DialogResult = true;
+        Hide();
     }
-
-    private void Cancel_Click(object sender, RoutedEventArgs e) => DialogResult = false;
 }

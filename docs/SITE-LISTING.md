@@ -98,7 +98,7 @@ GET /api/tools/{slug}                  → 取 versions[] 里最新的 versionId
 | **下载地址** | <https://github.com/lishangi688/adofai-aurora/releases>（或站长自行上传安装包） |
 | **开源仓库** | <https://github.com/lishangi688/adofai-aurora> |
 | **许可** | MIT |
-| **系统要求** | Windows 10 / 11（x64），自包含发布，无需另外安装 .NET 运行时 |
+| **系统要求** | Windows 10 1809 或更高版本、Windows 11（x64），自包含发布，含 .NET 和 WinUI 3 运行时 |
 | **图标** | 仓库内 `src/AdofaiModManager/Assets/app-128.png`（128×128 PNG） |
 
 图标也可以直接用这个链接（如站长那边访问 GitHub 不通，可直接向作者索取该 PNG 文件）：

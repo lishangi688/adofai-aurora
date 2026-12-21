@@ -18,9 +18,7 @@ public sealed class UpdateSourceStore
         }
         else
         {
-            var dir = Path.Combine(
-                Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
-                "AdofaiModManager");
+            var dir = AppPaths.DataDirectory;
             _path = Path.Combine(dir, "update-sources.json");
         }
 

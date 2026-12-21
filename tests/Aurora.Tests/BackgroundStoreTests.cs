@@ -1,6 +1,6 @@
 using System.IO;
-using System.Windows.Media;
-using System.Windows.Media.Imaging;
+using Windows.Graphics.Imaging;
+using Windows.Foundation;
 using AdofaiModManager.Views;
 using Xunit;
 
@@ -27,7 +27,8 @@ public class BackgroundStoreTests : IDisposable
         Assert.Equal(bytes, File.ReadAllBytes(saved.MotionPath));
         var loaded = store.Load()!;
         Assert.Equal(saved.MotionPath, loaded.MotionPath);
-        Assert.True(loaded.Poster.IsFrozen);
+        var pixels = await Task.Run(() => loaded.Poster.Pixels.ToArray(), TestContext.Current.CancellationToken);
+        Assert.Equal(saved.Poster.Pixels.ToArray(), pixels);
         Assert.Equal(".img", Path.GetExtension(loaded.MotionPath));
         await BackgroundStore.DeleteMotionAsync(saved.MotionPath);
         Assert.False(File.Exists(saved.MotionPath));
@@ -49,15 +50,18 @@ public class BackgroundStoreTests : IDisposable
         if (format == "webp") File.WriteAllBytes(path, Convert.FromBase64String(BackgroundFrameTests.Still));
         else
         {
-            BitmapEncoder encoder = format switch
+            var codec = format switch
             {
-                "bmp" => new BmpBitmapEncoder(),
-                "jpg" => new JpegBitmapEncoder(),
-                _ => new PngBitmapEncoder()
+                "bmp" => BitmapEncoder.BmpEncoderId,
+                "jpg" => BitmapEncoder.JpegEncoderId,
+                _ => BitmapEncoder.PngEncoderId
             };
-            encoder.Frames.Add(BitmapFrame.Create(BitmapSource.Create(2, 1, 96, 96, PixelFormats.Bgr24, null,
-                new byte[] { 0, 0, 255, 0, 255, 0 }, 6)));
-            using (var output = File.Create(path)) encoder.Save(output);
+            using var file = File.Create(path);
+            using var output = file.AsRandomAccessStream();
+            var encoder = await BitmapEncoder.CreateAsync(codec, output);
+            encoder.SetPixelData(BitmapPixelFormat.Bgra8, BitmapAlphaMode.Ignore, 2, 1, 96, 96,
+                [0, 0, 255, 255, 0, 255, 0, 255]);
+            await encoder.FlushAsync();
         }
         if (format == "png") Assert.Null(store.Load()!.MotionPath);
         Assert.Null((await store.ImportAsync(path)).MotionPath);
@@ -97,31 +101,34 @@ public class BackgroundStoreTests : IDisposable
     [InlineData("settings.json")]
     [InlineData("launch-background-00000000000000000000000000000000.exe")]
     [InlineData("launch-background-../other.mp4")]
-    public void PosterMetadataCannotSelectUnrelatedFiles(string name)
+    public async Task PosterMetadataCannotSelectUnrelatedFiles(string name)
     {
-        WritePoster(name);
+        await WritePosterAsync(name);
         Assert.Throws<InvalidDataException>(() => new BackgroundStore(_directory).Load());
     }
 
     [Fact]
-    public void LegacyVideoPosterRemainsStatic()
+    public async Task LegacyVideoPosterRemainsStatic()
     {
         var name = $"launch-background-{Guid.NewGuid():N}.mp4";
-        WritePoster(name);
+        await WritePosterAsync(name);
         var store = new BackgroundStore(_directory);
         var asset = store.Load()!;
         Assert.Null(asset.MotionPath);
         Assert.Equal(1, asset.Poster.PixelWidth);
     }
 
-    private void WritePoster(string name)
+    private async Task WritePosterAsync(string name)
     {
-        var metadata = new BitmapMetadata("png");
-        metadata.SetQuery("/tEXt/{str=AuroraMotion}", name);
-        var encoder = new PngBitmapEncoder();
-        var poster = BitmapSource.Create(1, 1, 96, 96, PixelFormats.Bgr24, null, new byte[3], 3);
-        encoder.Frames.Add(BitmapFrame.Create(poster, null, metadata, null));
-        using (var output = File.Create(Path.Combine(_directory, "launch-background.png"))) encoder.Save(output);
+        using var file = File.Create(Path.Combine(_directory, "launch-background.png"));
+        using var stream = file.AsRandomAccessStream();
+        var encoder = await BitmapEncoder.CreateAsync(BitmapEncoder.PngEncoderId, stream);
+        encoder.SetPixelData(BitmapPixelFormat.Bgra8, BitmapAlphaMode.Ignore, 1, 1, 96, 96, new byte[4]);
+        await encoder.BitmapProperties.SetPropertiesAsync(new BitmapPropertySet
+        {
+            ["/tEXt/{str=AuroraMotion}"] = new BitmapTypedValue(name, PropertyType.String)
+        });
+        await encoder.FlushAsync();
     }
 
     [Theory]

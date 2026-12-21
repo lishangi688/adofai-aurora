@@ -59,7 +59,7 @@ internal static class WebpFrames
             throw new InvalidDataException("无法加载 WebP 解码器，请检查 Aurora 文件及 Visual C++ x64 运行库。", ex);
         }
         BackgroundFrames.CheckSize(width, height);
-        options.ColorMode = 8; // MODE_bgrA，与 WPF 的预乘 Pbgra32 一致。
+        options.ColorMode = 8; // MODE_bgrA，与 WinUI 位图的预乘 BGRA 一致。
 
         // 解码器借用输入指针直至销毁。迭代器被提前释放（例如只取首帧）时也要解除固定。
         var pinned = GCHandle.Alloc(bytes, GCHandleType.Pinned);

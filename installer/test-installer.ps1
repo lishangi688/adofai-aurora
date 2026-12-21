@@ -27,7 +27,10 @@ New-Item -ItemType Directory -Path "$root\src\AdofaiModManager", "$payload\Resou
 Copy-Item -LiteralPath $PSScriptRoot -Destination "$root\installer" -Recurse
 Copy-Item -LiteralPath "$repo\LICENSE" -Destination $root
 Copy-Item -LiteralPath "$repo\src\AdofaiModManager\Assets" -Destination "$root\src\AdofaiModManager" -Recurse
-Copy-Item -LiteralPath "$repo\src\AdofaiModManager\bin\Release\net10.0-windows\Aurora.exe" -Destination $payload
+# 从项目读取实际生成目录，避免 Windows SDK 目标版本改变后测试引用旧路径。
+$buildDir = dotnet msbuild "$repo\src\AdofaiModManager\AdofaiModManager.csproj" -nologo -p:Configuration=Release -getProperty:TargetDir
+if ($LASTEXITCODE -ne 0 -or !$buildDir) { throw '读取 Aurora 生成目录失败。' }
+Copy-Item -LiteralPath (Join-Path $buildDir 'Aurora.exe') -Destination $payload
 
 # 仅在临时旧版安装包中还原历史卸载规则，检查升级后是否仍会误删用户文件。
 # 非静默启动时只给测试向导自身投递 WM_CLOSE，检查取消前的控件状态。

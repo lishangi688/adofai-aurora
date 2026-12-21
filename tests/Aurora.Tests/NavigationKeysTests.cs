@@ -1,4 +1,4 @@
-using System.Windows.Input;
+using Key = Windows.System.VirtualKey;
 using AdofaiModManager.Views;
 using Xunit;
 
@@ -7,21 +7,23 @@ namespace AdofaiModManager.Tests;
 public class NavigationKeysTests
 {
     [Theory]
-    [InlineData(Key.LeftAlt, Key.None, true)]
-    [InlineData(Key.RightAlt, Key.None, true)]
-    [InlineData(Key.System, Key.LeftAlt, true)]
-    [InlineData(Key.System, Key.RightAlt, true)]
-    [InlineData(Key.LeftCtrl, Key.None, false)]
+    [InlineData(Key.LeftMenu, Key.None, true)]
+    [InlineData(Key.RightMenu, Key.None, true)]
+    [InlineData(Key.Menu, Key.LeftMenu, true)]
+    [InlineData(Key.Menu, Key.RightMenu, true)]
+    [InlineData(Key.LeftControl, Key.None, false)]
     [InlineData(Key.A, Key.None, false)]
-    [InlineData(Key.System, Key.A, false)]
-    [InlineData(Key.System, Key.F4, false)]
-    [InlineData(Key.System, Key.Space, false)]
+    [InlineData(Key.Menu, Key.A, false)]
+    [InlineData(Key.Menu, Key.F4, false)]
+    [InlineData(Key.Menu, Key.Space, false)]
+    [InlineData(Key.Menu, Key.Menu, true)]
+    [InlineData(Key.Menu, Key.None, true)]
     [InlineData(Key.F10, Key.None, false)]
     [InlineData(Key.Tab, Key.None, false)]
     [InlineData(Key.Down, Key.None, false)]
     [InlineData(Key.Right, Key.None, false)]
-    public void OnlyTheAltModifierSuppressesTheFocusCue(Key key, Key systemKey, bool suppress)
+    public void OnlyTheAltModifierSuppressesTheFocusCue(Key key, Key originalKey, bool suppress)
     {
-        Assert.Equal(suppress, NavigationKeys.IsAltModifier(key, systemKey));
+        Assert.Equal(suppress, NavigationKeys.IsAltModifier(key, originalKey));
     }
 }

@@ -1,6 +1,5 @@
 using System.ComponentModel;
 using System.Text.Json.Serialization;
-using System.Windows.Media;
 
 namespace AdofaiModManager.Models;
 
@@ -50,7 +49,9 @@ public sealed class ModLatestVersion
 
 public sealed class ModListItem : INotifyPropertyChanged
 {
-    private ImageSource? _iconSource;
+    public override string ToString() => DisplayName;
+
+    private PixelImage? _iconSource;
 
     public string Id { get; set; } = string.Empty;
 
@@ -122,7 +123,7 @@ public sealed class ModListItem : INotifyPropertyChanged
 
     /// <summary>图标（页面异步加载后填入）。</summary>
     [JsonIgnore]
-    public ImageSource? IconSource
+    public PixelImage? IconSource
     {
         get => _iconSource;
         set
@@ -211,10 +212,17 @@ public sealed class ModVersion
     // 有明确 UMM 标记的包优先。未声明加载器的老包仍会由安装流程校验清单。
     [JsonIgnore] public ModVersionFile? PreferredFile => Files.Where(f => f.CanInstall)
         .OrderByDescending(f => f.Loaders.Count > 0).FirstOrDefault();
+
+    /// <summary>只在首次选择版本时自动推荐，原文件下架或改为其他加载器时需要用户重新选择。</summary>
+    internal ModVersionFile? SelectFile(string? previousId) => previousId == null
+        ? PreferredFile
+        : Files.FirstOrDefault(file => file.CanInstall && file.Id == previousId);
 }
 
 public sealed class ModVersionFile
 {
+    public override string ToString() => Name ?? Id;
+
     public string Id { get; set; } = string.Empty;
 
     public string? Name { get; set; }

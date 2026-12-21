@@ -7,7 +7,7 @@ namespace AdofaiModManager.Tests;
 
 public class FavoriteInstallTests
 {
-    private readonly FavoriteInstallIndex _index = new([new InstalledMod { Id = "ExampleId", DisplayName = "Example Mod", IsEnabled = false }]);
+    private readonly FavoriteInstallIndex _index = new((InstalledMod[])[new InstalledMod { Id = "ExampleId", DisplayName = "Example Mod", IsEnabled = false }]);
 
     [Fact]
     public void MappingRequiresActualInstallationEvenWhenDisabled()
