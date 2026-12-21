@@ -13,6 +13,18 @@ public sealed class SiteInstaller(AdofaiToolsClient client, ModService modServic
 {
     internal static string CacheKey(string apiRoot, string package) => ApiCache.Key("site", apiRoot, package);
 
+    internal static (string Current, string? Legacy) CacheKeys(
+        string apiRoot, string package, string platform, string? sha256)
+    {
+        // 原生游戏和 Proton 共用同一个用户缓存，下载链接又可能按平台重定向。
+        // Windows 旧包缺站点，Linux 旧包缺平台。只有能用站点公布的哈希核实时才读取旧包。
+        var siteKey = CacheKey(apiRoot, package);
+        var linux = OperatingSystem.IsLinux();
+        var current = linux ? ApiCache.Key("site", apiRoot, platform, package) : siteKey;
+        var legacy = linux ? siteKey : package;
+        return (current, string.IsNullOrWhiteSpace(sha256) ? null : legacy);
+    }
+
     internal static ModVersionFile? PreferredFileFor(ModVersion? version, string platform) =>
         version?.Files.Where(file => file.CanInstall)
             .Select(file => (File: file, Match: ModLoaderHeuristics.MatchPlatform(file.Name, platform)))
@@ -51,14 +63,13 @@ public sealed class SiteInstaller(AdofaiToolsClient client, ModService modServic
         if (ModLoaderHeuristics.MatchPlatform(file.Name, platform) == PlatformMatch.Incompatible)
             return new InstallResult(false, $"所选文件不适用于当前实例，请选择 {platform} 或通用安装包。");
 
-        var legacyName = string.IsNullOrWhiteSpace(versionId)
-            ? null
-            : $"{detail.Slug}-{versionId}-{file.Id}";
-        // 两个平台都按站点隔离下载。旧版 Windows 缓存没有来源，只有站点提供了哈希时才能复用。
-        var cacheName = legacyName == null ? null : CacheKey(client.ApiRoot, legacyName);
+        string? cacheName = null;
+        string? legacyName = null;
+        if (!string.IsNullOrWhiteSpace(versionId))
+            (cacheName, legacyName) = CacheKeys(client.ApiRoot, $"{detail.Slug}-{versionId}-{file.Id}", platform, file.Sha256);
         var cachedZip = cacheName == null ? null : ModService.GetCachedZip(cacheName);
-        var fromCurrentSite = cachedZip != null;
-        if (cachedZip == null && legacyName != null && OperatingSystem.IsWindows() && !string.IsNullOrWhiteSpace(file.Sha256))
+        var currentCache = cachedZip != null;
+        if (cachedZip == null && legacyName != null)
             cachedZip = ModService.GetCachedZip(legacyName);
 
         // 1) 本地已有这一版的包 → 先核对站点哈希（旧缓存可能来自别的文件），再直接装
@@ -79,7 +90,7 @@ public sealed class SiteInstaller(AdofaiToolsClient client, ModService modServic
                     return fromCache;
                 }
             }
-            else if (fromCurrentSite)
+            else if (currentCache)
             {
                 // 缓存不是当前文件，删掉重新下载，避免拿基础包去装完整包
                 try { File.Delete(cachedZip); }

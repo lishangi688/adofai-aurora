@@ -44,6 +44,33 @@ public sealed class ConcurrencyTests
         Assert.Equal(ApiCache.Key("site", "https://one.example/api", package), first);
     }
 
+    [Fact]
+    public void UnverifiedSitePackagesNeverReuseTheLegacyCache()
+    {
+        const string site = "https://one.example/api";
+        const string package = "Demo-2.0-1";
+        var proton = SiteInstaller.CacheKeys(site, package, "windows", null);
+        var verified = SiteInstaller.CacheKeys(site, package, "windows", new string('a', 64));
+        var siteKey = SiteInstaller.CacheKey(site, package);
+        Assert.Null(proton.Legacy);
+        Assert.Equal(verified.Current, proton.Current);
+        Assert.NotEqual(proton.Current, SiteInstaller.CacheKeys("https://two.example/api", package, "windows", null).Current);
+        if (OperatingSystem.IsLinux())
+        {
+            var native = SiteInstaller.CacheKeys(site, package, "linux", " ");
+            Assert.Null(native.Legacy);
+            Assert.NotEqual(native.Current, proton.Current);
+            Assert.NotEqual(siteKey, native.Current);
+            Assert.NotEqual(siteKey, proton.Current);
+            Assert.Equal(siteKey, verified.Legacy);
+        }
+        else
+        {
+            Assert.Equal(siteKey, proton.Current);
+            Assert.Equal(package, verified.Legacy);
+        }
+    }
+
     [Theory]
     [InlineData("Demo.zip", "Demo_ML.zip", true)]
     [InlineData("watermelon.zip", "watermelon-1.zip", true)]
