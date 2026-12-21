@@ -36,14 +36,9 @@ internal static class GitHubReleaseAssets
                 ModLoaderHeuristics.LooksLikeMelonLoader(name) ||
                 !Uri.TryCreate(url, UriKind.Absolute, out var uri) || uri.Scheme != Uri.UriSchemeHttps) continue;
 
-            var tokens = name.ToLowerInvariant().Split(['_', '-', '.', ' ', '(', ')', '[', ']'], StringSplitOptions.RemoveEmptyEntries);
-            var windows = tokens.Any(t => t is "windows" or "win" or "win32" or "win64" or "winx64");
-            var linux = tokens.Any(t => t is "linux" or "linux64");
-            var matches = platform == "windows" ? windows : platform == "linux" && linux;
-            if (!matches && (windows || linux || tokens.Any(t => t is "mac" or "macos" or "osx" or "darwin" or "android")))
-                continue;
-
-            var score = (matches ? 2 : 0) + (name.Contains(modId, StringComparison.OrdinalIgnoreCase) ? 1 : 0);
+            var match = ModLoaderHeuristics.MatchPlatform(name, platform);
+            if (match == PlatformMatch.Incompatible) continue;
+            var score = (match == PlatformMatch.Exact ? 2 : 0) + (name.Contains(modId, StringComparison.OrdinalIgnoreCase) ? 1 : 0);
             if (score > bestScore)
             {
                 best = (name, url);

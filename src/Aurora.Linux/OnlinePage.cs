@@ -173,6 +173,7 @@ internal sealed partial class MainWindow
             WindowStartupLocation = WindowStartupLocation.CenterOwner, ShowInTaskbar = false
         };
         var versions = detail.Versions;
+        var platform = Game == null ? "linux" : RemoteInstaller.Platform(Game.Path);
         var current = detail.FindVersion(preferred);
         var version = Choices(versions.Select(v => v.VersionId ?? v.Id), current == null ? -1 : versions.IndexOf(current));
         var files = Choices([], -1);
@@ -206,10 +207,8 @@ internal sealed partial class MainWindow
             files.ItemsSource = variants.Select(f => $"{f.Name ?? f.Id}  {f.SizeLabel}").ToArray();
             files.IsVisible = remote == null && variants.Count > 0;
             var pref = Config.ModFileChoices?.GetValueOrDefault(targetId ?? key);
-            files.SelectedIndex = variants.Count == 0 ? -1 : Math.Max(0, variants.FindIndex(f =>
-                string.Equals(VariantKey(f.Name, v?.VersionId), pref, StringComparison.OrdinalIgnoreCase) && SupportsUmm(f)));
-            if (files.SelectedIndex >= 0 && !SupportsUmm(variants[files.SelectedIndex]))
-                files.SelectedIndex = Math.Max(0, variants.FindIndex(SupportsUmm));
+            // 同一用户可能在原生版和 Proton 之间切换。上次选中的变体只有在当前平台兼容时才能沿用。
+            files.SelectedIndex = PreferredVariant(v, platform, pref);
             notes.Text = v == null ? "" : $"{v.VersionDate?.Label}   {v.Changelog}".Trim();
             CheckFile();
         }
@@ -220,13 +219,15 @@ internal sealed partial class MainWindow
             var rv = i >= 0 ? remote?.Versions[i] : null;
             var file = i >= 0 && files.SelectedIndex >= 0 && files.SelectedIndex < versions[i].Files.Count
                 ? versions[i].Files[files.SelectedIndex] : null;
-            var platform = Game == null ? "linux" : RemoteInstaller.Platform(Game.Path);
             warning.Text = Game == null ? "请先在版本管理中添加游戏目录。"
                 : i < 0 && versions.Count > 0 ? "目标版本已不可用，请重新选择版本。"
                 : i < 0 || (remote == null && file == null) ? "没有可下载的文件。"
                 : remote != null && !remote.Mod.ResourceType.Equals("mod", StringComparison.OrdinalIgnoreCase)
                     ? "这不是 UMM Mod，请前往来源站查看安装说明。"
                 : remote?.Mod.Loader == ModLoader.MelonLoader || file != null && !SupportsUmm(file) ? "此文件不支持 UMM。"
+                : file != null && !file.CanInstall ? "该文件没有下载标识，请刷新后重试。"
+                : file != null && ModLoaderHeuristics.MatchPlatform(file.Name, platform) == PlatformMatch.Incompatible
+                    ? $"此文件不适用于当前实例，请选择 {platform} 或通用安装包。"
                 : rv?.Platforms.Count > 0 && !rv.Platforms.Contains(platform, StringComparer.OrdinalIgnoreCase)
                     ? $"此版本仅提供 {string.Join(", ", rv.Platforms)} 文件，当前实例需要 {platform}。"
                 : "";
@@ -268,10 +269,19 @@ internal sealed partial class MainWindow
         });
     }
 
-    internal static bool SupportsUmm(ModVersionFile file) =>
-        !ModLoaderHeuristics.LooksLikeMelonLoader(file.Name) &&
-        (file.Loaders.Count == 0 || file.Loaders.Any(l => l.Equals("unitymodmanager", StringComparison.OrdinalIgnoreCase)
-            || l.Equals("umm", StringComparison.OrdinalIgnoreCase)));
+    internal static bool SupportsUmm(ModVersionFile file) => file.SupportsUmm;
+
+    internal static int PreferredVariant(ModVersion? version, string platform, string? preferredKey)
+    {
+        if (version == null || version.Files.Count == 0) return -1;
+        var remembered = version.Files.FindIndex(file => file.CanInstall &&
+            ModLoaderHeuristics.MatchPlatform(file.Name, platform) != PlatformMatch.Incompatible &&
+            string.Equals(VariantKey(file.Name, version.VersionId), preferredKey, StringComparison.OrdinalIgnoreCase));
+        if (remembered >= 0) return remembered;
+        // 无可安装文件时仍展示首项及不兼容的原因，安装按钮由 CheckFile 禁用。
+        var file = SiteInstaller.PreferredFileFor(version, platform);
+        return file == null ? 0 : version.Files.IndexOf(file);
+    }
 
     internal static string VariantKey(string? name, string? version) =>
         string.IsNullOrWhiteSpace(version) ? (name ?? "").Trim() : (name ?? "").Trim().Replace(version.Trim(), "", StringComparison.OrdinalIgnoreCase);

@@ -149,8 +149,12 @@ internal sealed partial class MainWindow
             if (!HttpUrl(url)) throw new InvalidOperationException("更新源返回了不支持的下载链接。");
             if (!await ConfirmAsync("更新 " + mod.DisplayName, $"{result.SourceLabel}  ·  {result.FileName ?? result.RemoteVersion}", "下载并安装")) return;
             InstallResult? attempt = null;
-            await WriteAsync("下载并更新", async () => attempt = await new ModService(Game!.Path)
-                .InstallFromUrlAsync(url, DownloadProgress(), expectedId: mod.Id));
+            var service = new ModService(Game!.Path);
+            var platform = RemoteInstaller.Platform(service.GamePath);
+            await WriteAsync("下载并更新", async () => attempt = await service.InstallFromUrlAsync(
+                url, DownloadProgress(), expectedId: mod.Id,
+                validateResponse: response => RemoteInstaller.Validate(response, result.FileName ?? "",
+                    result.SourceLabel ?? "更新源", platform)));
             if (attempt?.Success == true || !result.HasSiteFallback) return;
             if (!await ConfirmAsync("从备用来源获取", attempt?.Message ?? "下载失败。", "查看资源站版本")) return;
         }

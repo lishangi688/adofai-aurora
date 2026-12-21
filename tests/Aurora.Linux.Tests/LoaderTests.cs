@@ -30,6 +30,8 @@ public sealed class LoaderTests : IDisposable
         var kernels = Kernels(loader);
         Assert.True(kernels.Deploy(kernels.GetBundled()!).Success);
         File.WriteAllText(loader.WinhttpPath, "other-proxy");
+        Assert.False(loader.Detect().IsInstalled);
+        Assert.True(loader.Detect().IsPartial);
         Assert.True(kernels.Deploy(kernels.GetBundled()!).Success);
         Assert.Equal("other-proxy", File.ReadAllText(loader.WinhttpPath + ".amm-backup"));
         const string custom = "; UnityModManager disabled\ntarget_assembly = BepInEx/core/BepInEx.Preloader.dll";
@@ -39,6 +41,7 @@ public sealed class LoaderTests : IDisposable
         Assert.True(loader.Uninstall().Success);
         Assert.Equal("other-proxy", File.ReadAllText(loader.WinhttpPath));
         Assert.Equal(custom, File.ReadAllText(loader.DoorstopConfigPath));
+        Assert.False(loader.Detect().IsPartial);
     }
 
     [Fact]

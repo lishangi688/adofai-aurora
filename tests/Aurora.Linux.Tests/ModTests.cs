@@ -7,6 +7,39 @@ namespace AdofaiModManager.Tests;
 
 public sealed class ModTests
 {
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void StaleListCannotModifyAnotherInstance(bool proton)
+    {
+        using var first = new TestGame();
+        using var second = new TestGame();
+        var windows = proton ? second : first;
+        File.Move(Path.Combine(windows.Root, SteamGameLocator.GameExeName), Path.Combine(windows.Root, "A Dance of Fire and Ice.exe"));
+        first.AddMod("Demo", "Demo", "1.0", ("Settings.xml", "original"));
+        second.AddMod("Demo", "Demo", "1.0", ("Settings.xml", "other"));
+        var old = Assert.Single(first.Mods().Scan());
+        var current = second.Mods();
+        Assert.False(current.SetEnabled(old, false).Success);
+        Assert.False(current.Uninstall(old).Success);
+        Assert.False(current.Params.Exists);
+        Assert.Equal("original", first.Read("Demo", "Settings.xml"));
+        Assert.Equal("other", second.Read("Demo", "Settings.xml"));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task GameLaunchRefusesPendingInstallsAndActiveWrites(bool preparing)
+    {
+        using var game = new TestGame();
+        var loader = new LoaderService(Path.Combine(game.Root, "missing"));
+        using var operation = preparing ? AppServices.HoldInstance() : CriticalWork.Begin("测试写入");
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() => GameLaunch.StartAsync(loader, false));
+        Assert.Contains("操作", error.Message);
+        Assert.False(GameLaunch.IsPending(false));
+    }
+
     [Fact]
     public void LinkedModsRoot_ScanIsReadOnlyAndWritesAreRefused()
     {

@@ -1,5 +1,6 @@
 using System.IO;
 using AdofaiModManager.Models;
+using AdofaiModManager.Services.Sources;
 
 namespace AdofaiModManager.Services;
 
@@ -12,6 +13,15 @@ public sealed class SiteInstaller(AdofaiToolsClient client, ModService modServic
 {
     internal static string CacheKey(string apiRoot, string package) => ApiCache.Key("site", apiRoot, package);
 
+    internal static ModVersionFile? PreferredFileFor(ModVersion? version, string platform) =>
+        version?.Files.Where(file => file.CanInstall)
+            .Select(file => (File: file, Match: ModLoaderHeuristics.MatchPlatform(file.Name, platform)))
+            .Where(item => item.Match != PlatformMatch.Incompatible)
+            .OrderByDescending(item => item.Match)
+            .ThenByDescending(item => item.File.Loaders.Count > 0)
+            .Select(item => item.File)
+            .FirstOrDefault();
+
     public Task<InstallResult> InstallAsync(
         ModDetail detail,
         IProgress<int>? progress = null,
@@ -19,7 +29,8 @@ public sealed class SiteInstaller(AdofaiToolsClient client, ModService modServic
         string? expectedId = null)
     {
         var version = detail.FindVersion();
-        return InstallAsync(detail, version?.PreferredFile, version?.VersionId, progress, ct, expectedId);
+        var file = PreferredFileFor(version, RemoteInstaller.Platform(modService.GamePath));
+        return InstallAsync(detail, file, version?.VersionId, progress, ct, expectedId);
     }
 
     /// <param name="expectedId">更新已安装 mod 时传入它的 Id：包里的 Id 对不上就拒绝（见 ModService.InstallFromZip）</param>
@@ -35,6 +46,10 @@ public sealed class SiteInstaller(AdofaiToolsClient client, ModService modServic
         {
             return new InstallResult(false, "所选版本没有对应的 UMM 安装包，请刷新版本列表后重试。");
         }
+
+        var platform = RemoteInstaller.Platform(modService.GamePath);
+        if (ModLoaderHeuristics.MatchPlatform(file.Name, platform) == PlatformMatch.Incompatible)
+            return new InstallResult(false, $"所选文件不适用于当前实例，请选择 {platform} 或通用安装包。");
 
         var legacyName = string.IsNullOrWhiteSpace(versionId)
             ? null
@@ -83,7 +98,8 @@ public sealed class SiteInstaller(AdofaiToolsClient client, ModService modServic
             ct,
             cacheName,
             expectedId,
-            file.Sha256);
+            file.Sha256,
+            validateResponse: response => RemoteInstaller.Validate(response, file.Name ?? "", "资源站", platform));
 
         RememberSource(detail, result);
         return result;

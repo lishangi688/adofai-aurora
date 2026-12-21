@@ -127,9 +127,24 @@ public interface IRemoteSource
     Task<RemoteDownload?> ResolveDownloadAsync(string slug, RemoteVersion version, string platform, CancellationToken ct = default);
 }
 
+internal enum PlatformMatch { Incompatible, Unspecified, Exact }
+
 /// <summary>从元数据里猜加载器（描述里常写 "requires MelonLoader"）。</summary>
 public static class ModLoaderHeuristics
 {
+    // 部分旧版本只有直链，平台仅写在 ZIP 文件名里。无标记的通用托管包两端都可用。
+    // 按完整单词匹配，避免把 WindowSize、Darwin 等名称里的 win 当成 Windows 标记。
+    internal static PlatformMatch MatchPlatform(string? fileName, string platform)
+    {
+        if (string.IsNullOrWhiteSpace(fileName)) return PlatformMatch.Unspecified;
+        var tokens = fileName.ToLowerInvariant().Split(['_', '-', '.', ' ', '(', ')', '[', ']'], StringSplitOptions.RemoveEmptyEntries);
+        var windows = tokens.Any(t => t is "windows" or "win" or "win32" or "win64" or "winx64");
+        var linux = tokens.Any(t => t is "linux" or "linux64");
+        if ((platform == "windows" && windows) || (platform == "linux" && linux)) return PlatformMatch.Exact;
+        return windows || linux || tokens.Any(t => t is "mac" or "macos" or "osx" or "darwin" or "android")
+            ? PlatformMatch.Incompatible : PlatformMatch.Unspecified;
+    }
+
     public static ModLoader Guess(string? name, string? summary, string? description)
     {
         var text = $"{name} {summary} {description}";

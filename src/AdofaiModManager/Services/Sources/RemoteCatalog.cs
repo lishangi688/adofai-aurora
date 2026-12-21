@@ -275,7 +275,7 @@ public sealed class RemoteInstaller(IRemoteSource source, ModService modService)
         var cacheName = $"{source.Id}-{mod.Slug}-{version.VersionId}";
         if (OperatingSystem.IsLinux()) cacheName += "-" + platform;
         var result = await modService.InstallFromUrlAsync(download.Url, progress, ct, cacheName, expectedId,
-            validateResponse: response => Validate(response, download.FileName, source.DisplayName));
+            validateResponse: response => Validate(response, download.FileName, source.DisplayName, platform));
         if (result.Success && result.ModId is { } id && !string.IsNullOrWhiteSpace(mod.Slug))
             AppServices.InstallMap.Set($"{source.Id}:{mod.Slug}", id);
         return result;
@@ -285,7 +285,8 @@ public sealed class RemoteInstaller(IRemoteSource source, ModService modService)
     internal static string Platform(string gamePath) =>
         OperatingSystem.IsLinux() && !SteamGameLocator.IsProton(gamePath) ? "linux" : "windows";
 
-    internal static string? Validate(System.Net.Http.HttpResponseMessage response, string fallback, string sourceName)
+    internal static string? Validate(System.Net.Http.HttpResponseMessage response, string fallback, string sourceName,
+        string? platform = null)
     {
         var url = response.RequestMessage?.RequestUri?.AbsoluteUri ?? "";
         var name = SourceHttp.ExtractFileNameFromUrl(url);
@@ -294,6 +295,10 @@ public sealed class RemoteInstaller(IRemoteSource source, ModService modService)
         if (!SourceHttp.LooksLikeArchive(headers.ContentType?.MediaType, attachment.Length > 0 ? attachment : name))
             return $"{sourceName} 给出的不是压缩包（可能是项目主页），无法自动安装。";
         var needsFallback = attachment.Length == 0 && !name.EndsWith(".zip", StringComparison.OrdinalIgnoreCase);
+        if (platform != null && (ModLoaderHeuristics.MatchPlatform(name, platform) == PlatformMatch.Incompatible ||
+            ModLoaderHeuristics.MatchPlatform(attachment, platform) == PlatformMatch.Incompatible ||
+            (needsFallback && ModLoaderHeuristics.MatchPlatform(fallback, platform) == PlatformMatch.Incompatible)))
+            return $"下载的安装包与当前实例不兼容，请选择 {platform} 或通用安装包。";
         if (ModLoaderHeuristics.LooksLikeMelonLoader(name) || ModLoaderHeuristics.LooksLikeMelonLoader(attachment) ||
             (needsFallback && ModLoaderHeuristics.LooksLikeMelonLoader(fallback)) || url.Contains("melonloader", StringComparison.OrdinalIgnoreCase))
             return "这个版本需要 MelonLoader，Aurora 目前只支持 UMM。请到发布页确认加载器和版本。";
