@@ -549,6 +549,12 @@ public sealed partial class FirstRunWizard : ContentDialog
 
     private void SkipStep_Click(object sender, RoutedEventArgs e)
     {
+        if (_installing)
+        {
+            if (LeaveNotice.IsOpen) LeaveNotice.IsOpen = false;
+            else Hide();
+            return;
+        }
         if (_step < 3)
         {
             SetStep(_step + 1);
@@ -577,15 +583,19 @@ public sealed partial class FirstRunWizard : ContentDialog
     {
         ++_kernelQuery;
         _installing = true;
+        // 安装期间保留一个可以获得键盘焦点的入口，让 Esc 仍然作用于向导。
+        SkipStepButton.Content = "关闭向导…";
+        SkipStepButton.Focus(FocusState.Programmatic);
         SetKernelButtonsEnabled(false);
-        BackButton.IsEnabled = SkipStepButton.IsEnabled = NextButton.IsEnabled = false;
+        BackButton.IsEnabled = NextButton.IsEnabled = false;
     }
 
     private void EndInstall()
     {
         _installing = false;
         LeaveNotice.IsOpen = false;
-        BackButton.IsEnabled = SkipStepButton.IsEnabled = NextButton.IsEnabled = true;
+        SkipStepButton.Content = "跳过这步";
+        BackButton.IsEnabled = NextButton.IsEnabled = true;
         if (IsLoaded) RefreshLoaderStatus();
         else App.Shell.RefreshLaunchPage();
     }
@@ -597,11 +607,15 @@ public sealed partial class FirstRunWizard : ContentDialog
         if (!_installing || _leaveConfirmed) return;
         args.Cancel = true;
         StatusBar.Visibility = Visibility.Collapsed;
+        SkipStepButton.Content = "继续等待";
         LeaveNotice.IsOpen = true;
     }
 
     private void LeaveNotice_Closed(InfoBar sender, InfoBarClosedEventArgs args)
-        => StatusBar.Visibility = Visibility.Visible;
+    {
+        StatusBar.Visibility = Visibility.Visible;
+        if (_installing) SkipStepButton.Content = "关闭向导…";
+    }
 
     private void LeaveWizard_Click(object sender, RoutedEventArgs e)
     {

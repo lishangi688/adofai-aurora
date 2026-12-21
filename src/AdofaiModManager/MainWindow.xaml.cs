@@ -458,7 +458,7 @@ public sealed partial class MainWindow : Window
         args.Cancel = true;
         var description = CriticalWork.Description;
         if (await ConfirmDialog.ConfirmAsync(Root, "操作尚未完成",
-            $"Aurora 正在{description}。\\n\\n现在关闭可能会中断写入，游戏目录里可能留下不完整的文件。", "仍然退出"))
+            $"Aurora 正在{description}。\n\n现在关闭可能会中断写入，游戏目录里可能留下不完整的文件。", "仍然退出"))
         {
             _closingConfirmed = true;
             AppPaths.AppendDebugLog($"[close] 用户确认退出：{description}");
