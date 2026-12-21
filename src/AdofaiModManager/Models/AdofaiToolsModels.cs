@@ -1,7 +1,6 @@
 using System.ComponentModel;
 using System.Text.Json.Serialization;
 using System.Windows.Media;
-using AdofaiModManager.Services.Sources;
 
 namespace AdofaiModManager.Models;
 
@@ -225,7 +224,7 @@ public sealed class ModVersionFile
     public List<string> Loaders { get; set; } = [];
 
     [JsonIgnore] public bool CanInstall => !string.IsNullOrWhiteSpace(Id)
-        && !ModLoaderHeuristics.LooksLikeMelonLoader(Name)
+        && !Services.Sources.ModLoaderHeuristics.LooksLikeMelonLoader(Name)
         && (Loaders.Count == 0 || Loaders.Any(l => string.Equals(l, "unitymodmanager", StringComparison.OrdinalIgnoreCase)
             || string.Equals(l, "umm", StringComparison.OrdinalIgnoreCase)));
 

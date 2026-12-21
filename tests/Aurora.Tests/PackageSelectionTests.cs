@@ -40,6 +40,17 @@ public sealed class PackageSelectionTests
     }
 
     [Fact]
+    public async Task InvalidCatalogFromAnOlderCacheIsRefetched()
+    {
+        using var http = new HttpClient(new Reply("""{"version":"2.0"}"""));
+        var key = $"https://example.invalid/{Guid.NewGuid():N}";
+        SourceCache.Set(key, "<html>temporary failure</html>", TimeSpan.FromMinutes(10));
+        using var doc = await SourceHttp.GetJsonCachedAsync(http, key, TimeSpan.FromMinutes(10),
+            TestContext.Current.CancellationToken);
+        Assert.Equal("2.0", doc.RootElement.GetProperty("version").GetString());
+    }
+
+    [Fact]
     public async Task InvalidJsonCannotReplaceThePreviousCatalog()
     {
         using var http = new HttpClient(new Reply("<html>temporary failure</html>"));

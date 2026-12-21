@@ -195,7 +195,15 @@ public static class SourceHttp
         ct.ThrowIfCancellationRequested();
         if (SourceCache.TryGet(url, ttl, out var cached) && !string.IsNullOrWhiteSpace(cached))
         {
-            return JsonDocument.Parse(cached);
+            try
+            {
+                return JsonDocument.Parse(cached);
+            }
+            catch (JsonException ex)
+            {
+                // 旧版本可能已把站点错误页写入缓存，直接重试网络请求，无须用户手动清缓存。
+                AppPaths.AppendDebugLog($"[http] 缓存内容无效，重新获取：{ex.Message}");
+            }
         }
 
         try
@@ -241,7 +249,7 @@ public static class SourceHttp
             AppPaths.AppendDebugLog($"[http] 请求失败（{ex.GetType().Name}）：{url} — {ex.Message}");
 
             // 网络失败时用过期缓存兜底（总比什么都没有强）
-            if (SourceCache.TryGetStale(url, out var stale) && !string.IsNullOrWhiteSpace(stale))
+            if (SourceCache.TryGetStale(url, out var stale) && !string.IsNullOrWhiteSpace(stale) && stale != cached)
             {
                 return JsonDocument.Parse(stale);
             }
