@@ -1,3 +1,5 @@
+using AdofaiModManager.Models;
+using AdofaiModManager.Services;
 using AdofaiModManager.Services.Sources;
 using Xunit;
 
@@ -5,6 +7,82 @@ namespace AdofaiModManager.Tests;
 
 public class SourceDownloadTests
 {
+    private static RemoteMod Item(string id) =>
+        new("test", id, id, id, null, null, null, [], "1.0", null, 0, 0, null, null, ModLoader.Umm);
+
+    [Fact]
+    public async Task Catalog_UsesActualPageSizeAndIncludesLaterPagesOnce()
+    {
+        var calls = new List<int>();
+        var items = await UpdateCenter.ReadCatalogAsync((query, _) =>
+        {
+            calls.Add(query.Page);
+            RemoteMod[] entries = query.Page switch
+            {
+                1 => [Item("A"), Item("B")],
+                2 => [Item("B"), Item("C")],
+                3 => [Item("D")],
+                _ => throw new InvalidOperationException("请求超出末页")
+            };
+            return Task.FromResult(new RemoteModPage(entries, 5, query.Page, 2));
+        }, TestContext.Current.CancellationToken);
+
+        Assert.Equal([1, 2, 3], calls);
+        Assert.Equal(["A", "B", "C", "D"], items.Select(m => m.Id));
+    }
+
+    [Fact]
+    public async Task Catalog_StopsOnRepeatedPageEvenWithIncorrectTotal()
+    {
+        var calls = 0;
+        var items = await UpdateCenter.ReadCatalogAsync((_, _) =>
+        {
+            calls++;
+            return Task.FromResult(new RemoteModPage([Item("A")], int.MaxValue, 1, 1));
+        }, TestContext.Current.CancellationToken);
+
+        Assert.Equal(2, calls);
+        Assert.Single(items);
+    }
+
+    [Fact]
+    public async Task Catalog_CancellationDoesNotReturnAPartialList()
+    {
+        using var cancel = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => UpdateCenter.ReadCatalogAsync((query, _) =>
+        {
+            cancel.Cancel();
+            return Task.FromResult(new RemoteModPage([Item("A")], 1, query.Page, 1));
+        }, cancel.Token));
+    }
+
+    [Fact]
+    public async Task UpdateResults_EmptyScanDropsOldBadgesAndClearResetsCheckState()
+    {
+        var center = new UpdateCenter();
+        center.Set("removed", new UpdateCheckResult { Success = true, UpdateAvailable = true });
+        Assert.Equal(1, center.UpdatableCount);
+        await center.CheckAllAsync([], ct: TestContext.Current.CancellationToken);
+        Assert.True(center.HasChecked);
+        Assert.Empty(center.Results);
+        Assert.Equal(0, center.UpdatableCount);
+        center.ClearAll();
+        Assert.False(center.HasChecked);
+    }
+
+    [Fact]
+    public async Task UpdateResults_CanceledScanDoesNotChangePreviousResults()
+    {
+        var center = new UpdateCenter();
+        center.Set("current", new UpdateCheckResult { Success = true, UpdateAvailable = true });
+        using var cancel = new CancellationTokenSource();
+        cancel.Cancel();
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => center.CheckAllAsync([], ct: cancel.Token));
+        Assert.Single(center.Results);
+        Assert.Equal(1, center.UpdatableCount);
+    }
+
     [Theory]
     [InlineData("text/html", "v3.2.0", false)]
     [InlineData("TEXT/HTML", "mod.zip", false)]
