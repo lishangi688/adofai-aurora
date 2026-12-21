@@ -11,10 +11,26 @@ internal sealed partial class MainWindow
     {
         if (NeedsGame()) return;
         var service = new ModService(Game!.Path);
-        var installed = service.Scan(recover: !GameLaunch.IsPending(false));
+        var recover = !GameLaunch.IsPending(false);
+        Actions.Children.Add(ActionButton("刷新", () => Navigate(Tab.Installed)));
+        const string scanning = "正在读取已安装的 Mod…";
+        _ = GuardAsync(() => FetchAsync(scanning, async token =>
+        {
+            // 恢复中断的安装也可能涉及磁盘写入。保持目录有效，切页后不再使用这次扫描的结果。
+            using var lease = recover ? AppServices.HoldInstance() : null;
+            var installed = await Task.Run(() => service.Scan(recover), token);
+            token.ThrowIfCancellationRequested();
+            AppServices.Updates.ReconcileInstalled(installed);
+            RenderInstalled(service, installed);
+            // 安装或检查成功时，保留调用方刚刚写入的结果提示。
+            if (Status.Text == scanning) Report($"已安装 {installed.Count} 个 Mod。");
+        }));
+    }
+
+    private void RenderInstalled(ModService service, IReadOnlyList<InstalledMod> installed)
+    {
         var updates = AppServices.Updates;
         var version = AppServices.GameVersion;
-        Actions.Children.Add(ActionButton("刷新", () => Navigate(Tab.Installed)));
         Actions.Children.Add(AsyncButton("检查更新", () => CheckModsAsync(true)));
         Actions.Children.Add(AsyncButton("安装本地 ZIP", async () =>
         {
@@ -41,7 +57,7 @@ internal sealed partial class MainWindow
         {
             var update = updates.Get(mod);
             var toggle = AsyncButton(mod.IsEnabled ? "禁用" : "启用", () =>
-                WriteAsync("更改启用状态", () => Task.Run(() => service.SetEnabled(mod, !mod.IsEnabled))));
+                WriteAsync("更改启用状态", () => Task.Run(() => service.SetEnabled(mod, !mod.IsEnabled)), keepUpdates: true));
             var buttons = Row(toggle, ActionButton("目录", () => OpenDirectory(mod.FolderPath)),
                 AsyncButton("绑定更新源", () => BindSourceAsync(mod)),
                 AsyncButton("检查", () => CheckModsAsync(true, mod)),
@@ -91,7 +107,6 @@ internal sealed partial class MainWindow
         }
         search.TextChanged += (_, _) => FilterList();
         filter.SelectionChanged += (_, _) => FilterList();
-        FilterList();
     }
 
     private async Task BindSourceAsync(InstalledMod mod)
@@ -102,7 +117,7 @@ internal sealed partial class MainWindow
         if (!string.IsNullOrEmpty(url) && !HttpUrl(url))
             throw new InvalidOperationException("请输入完整的 HTTP 或 HTTPS 地址。");
         AppServices.UpdateSources.SetOverride(mod.Id, url);
-        AppServices.Updates.Clear(mod);
+        AppServices.Updates.ClearMod(mod.Id);
         Navigate(Tab.Installed);
     }
 
@@ -148,15 +163,14 @@ internal sealed partial class MainWindow
         {
             if (!HttpUrl(url)) throw new InvalidOperationException("更新源返回了不支持的下载链接。");
             if (!await ConfirmAsync("更新 " + mod.DisplayName, $"{result.SourceLabel}  ·  {result.FileName ?? result.RemoteVersion}", "下载并安装")) return;
-            InstallResult? attempt = null;
             var service = new ModService(Game!.Path);
             var platform = RemoteInstaller.Platform(service.GamePath);
-            await WriteAsync("下载并更新", async () => attempt = await service.InstallFromUrlAsync(
+            var attempt = await WriteAsync("下载并更新", () => service.InstallFromUrlAsync(
                 url, DownloadProgress(), expectedId: mod.Id,
                 validateResponse: response => RemoteInstaller.Validate(response, result.FileName ?? "",
                     result.SourceLabel ?? "更新源", platform)));
-            if (attempt?.Success == true || !result.HasSiteFallback) return;
-            if (!await ConfirmAsync("从备用来源获取", attempt?.Message ?? "下载失败。", "查看资源站版本")) return;
+            if (attempt.Success || !result.HasSiteFallback) return;
+            if (!await ConfirmAsync("从备用来源获取", attempt.Message, "查看资源站版本")) return;
         }
         if (result.RemoteSourceId != null && result.RemoteSlug != null)
             await ShowDetailAsync(FindSource(result.RemoteSourceId), result.RemoteSlug, "mod", mod.Id, result.RemoteVersion);

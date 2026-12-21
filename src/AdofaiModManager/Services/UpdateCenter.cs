@@ -20,7 +20,15 @@ public sealed class UpdateCenter
     private static GitHubUpdateService GitHubForActiveGame() =>
         new(AppServices.UpdateSources, RemoteInstaller.Platform(AppServices.Settings.Settings.GamePath ?? ""));
 
-    private readonly Dictionary<string, UpdateCheckResult> _results = new(SteamGameLocator.PathComparer);
+    // UMM 的 ID 和安装目录名可能不同。保留两者，既能区分同名副本，也能发现目录被其它 Mod 复用。
+    private sealed record CheckedMod(string Id, string? Version, UpdateCheckResult Result)
+    {
+        public bool Matches(InstalledMod mod) =>
+            string.Equals(Id, mod.Id, StringComparison.OrdinalIgnoreCase) &&
+            string.Equals(Version, mod.Version, StringComparison.OrdinalIgnoreCase);
+    }
+
+    private readonly Dictionary<string, CheckedMod> _results = new(SteamGameLocator.PathComparer);
 
     /// <summary>更新检查现在会并发写 _results，读写都要拿这把锁。</summary>
     private readonly object _resultsLock = new();
@@ -41,7 +49,7 @@ public sealed class UpdateCenter
         {
             lock (_resultsLock)
             {
-                return new Dictionary<string, UpdateCheckResult>(_results, SteamGameLocator.PathComparer);
+                return _results.ToDictionary(item => item.Key, item => item.Value.Result, SteamGameLocator.PathComparer);
             }
         }
     }
@@ -60,12 +68,16 @@ public sealed class UpdateCenter
     {
         lock (_resultsLock)
         {
-            return _results.TryGetValue(modId, out var result) ? result : null;
+            return _results.GetValueOrDefault(modId)?.Result;
         }
     }
 
     /// <summary>取某个已安装 mod 的检查结果（按文件夹区分，避免重复安装时互相覆盖）。</summary>
-    public UpdateCheckResult? Get(InstalledMod mod) => Get(mod.UpdateKey);
+    public UpdateCheckResult? Get(InstalledMod mod)
+    {
+        lock (_resultsLock)
+            return _results.TryGetValue(mod.UpdateKey, out var check) && check.Matches(mod) ? check.Result : null;
+    }
 
     /// <summary>在资源站上找与某个已安装 mod 对应的条目（对站长改名有容错）。</summary>
     public SiteModMatch? FindSiteMod(InstalledMod mod)
@@ -124,15 +136,44 @@ public sealed class UpdateCenter
         return builder.ToString();
     }
 
-    public void Set(string modId, UpdateCheckResult result)
+    public void Set(string modId, UpdateCheckResult result) =>
+        Store(modId, new CheckedMod(modId, result.LocalVersion, result));
+
+    internal void Set(InstalledMod mod, UpdateCheckResult result, long? revision = null) =>
+        Store(mod.UpdateKey, new CheckedMod(mod.Id, mod.Version, result), revision);
+
+    private void Store(string key, CheckedMod check, long? revision = null)
     {
         lock (_resultsLock)
         {
-            _revision++;
-            _results[modId] = result;
+            if (revision != null && revision != _revision) return;
+            if (revision == null) _revision++;
+            _results[key] = check;
+            Recount();
         }
 
-        Recount();
+        Changed?.Invoke();
+    }
+
+    internal void ClearMod(string id) =>
+        RemoveResults((_, check) => string.Equals(check.Id, id, StringComparison.OrdinalIgnoreCase), invalidatePending: true);
+
+    internal void ReconcileInstalled(IReadOnlyList<InstalledMod> installed)
+    {
+        var current = installed.ToDictionary(mod => mod.UpdateKey, SteamGameLocator.PathComparer);
+        RemoveResults((key, check) => !current.TryGetValue(key, out var mod) || !check.Matches(mod));
+    }
+
+    private void RemoveResults(Func<string, CheckedMod, bool> predicate, bool invalidatePending = false)
+    {
+        lock (_resultsLock)
+        {
+            if (invalidatePending) _revision++;
+            var stale = _results.Where(item => predicate(item.Key, item.Value)).Select(item => item.Key).ToArray();
+            if (stale.Length == 0) return;
+            foreach (var key in stale) _results.Remove(key);
+            Recount();
+        }
         Changed?.Invoke();
     }
 
@@ -299,7 +340,7 @@ public sealed class UpdateCenter
                     ? (result.UpdateAvailable ? $"有更新 {result.RemoteVersion}" : "已是最新")
                     : $"失败：{result.Message}";
                 AppPaths.AppendDebugLog($"[check] {mod.Id} 用时 {stopwatch.ElapsedMilliseconds - before}ms · {detail}");
-                return (mod.UpdateKey, result);
+                return (mod.UpdateKey, new CheckedMod(mod.Id, mod.Version, result));
             }
             finally
             {
@@ -312,7 +353,7 @@ public sealed class UpdateCenter
         AppPaths.AppendDebugLog($"[check] 完成（{stopwatch.ElapsedMilliseconds}ms）");
     }
 
-    private void PublishResults(long revision, (string Key, UpdateCheckResult Result)[] results)
+    private void PublishResults(long revision, (string Key, CheckedMod Result)[] results)
     {
         // 整批提交，取消时保留上次完整结果，同时剔除已被外部工具移除的目录。
         lock (_resultsLock)
@@ -345,14 +386,7 @@ public sealed class UpdateCenter
         var result = await CheckOneCoreAsync(mod, github, gitHubState, ct);
 
         ct.ThrowIfCancellationRequested();
-        lock (_resultsLock)
-        {
-            if (revision != _revision) return result;
-            _results[mod.UpdateKey] = result;
-        }
-
-        Recount();
-        Changed?.Invoke();
+        Set(mod, result, revision);
         return result;
     }
 
@@ -896,7 +930,7 @@ public sealed class UpdateCenter
     {
         lock (_resultsLock)
         {
-            UpdatableCount = _results.Values.Count(r => r.Success && r.UpdateAvailable);
+            UpdatableCount = _results.Values.Count(check => check.Result is { Success: true, UpdateAvailable: true });
         }
     }
 }

@@ -202,11 +202,10 @@ internal sealed partial class MainWindow : Window
         }
     }
 
-    private async Task WriteAsync(string description, Func<Task<InstallResult>> operation)
+    private async Task<InstallResult> WriteAsync(string description, Func<Task<InstallResult>> operation, bool keepUpdates = false)
     {
         if (_writing || GameLaunch.IsPending(false)) throw new InvalidOperationException("请等待当前操作完成。");
         if (Game == null) throw new InvalidOperationException("请先添加有效的游戏目录。");
-        if (SteamGameLocator.IsGameRunning()) throw new InvalidOperationException(SteamGameLocator.GameRunningMessage);
         var oldRequest = _request;
         _request = null;
         Cancel.IsVisible = false;
@@ -217,7 +216,12 @@ internal sealed partial class MainWindow : Window
         using var lease = AppServices.HoldInstance();
         using var work = CriticalWork.Begin(description);
         InstallResult result;
-        try { result = await operation(); }
+        try
+        {
+            if (await Task.Run(SteamGameLocator.IsGameRunning))
+                throw new InvalidOperationException(SteamGameLocator.GameRunningMessage);
+            result = await operation();
+        }
         finally
         {
             Page.IsEnabled = Navigation.IsEnabled = Preferences.IsEnabled = true;
@@ -225,10 +229,12 @@ internal sealed partial class MainWindow : Window
         }
         if (result.Success)
         {
-            AppServices.Updates.ClearAll();
+            // 修改启停状态和部署内核不会改变 Mod 版本。更新包可能合并同一 ID 的多个目录。
+            if (!keepUpdates && result.ModId is { } id) AppServices.Updates.ClearMod(id);
             if (_tab != Tab.Online) Navigate(_tab);
         }
         Report(result.Message);
+        return result;
     }
 
     private async Task<bool> ConfirmAsync(string title, string message, string accept, Control? extra = null)

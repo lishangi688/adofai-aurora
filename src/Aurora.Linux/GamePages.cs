@@ -153,7 +153,10 @@ internal sealed partial class MainWindow
             try
             {
                 var mods = await scan;
-                if (scan == _homeScan) count.Text = $"{mods.Count} 个";
+                if (scan != _homeScan || updates != AppServices.Updates) return;
+                count.Text = $"{mods.Count} 个";
+                updates.ReconcileInstalled(mods);
+                if (_updateCount != null && updates.HasChecked) _updateCount.Text = $"{updates.UpdatableCount} 个";
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {

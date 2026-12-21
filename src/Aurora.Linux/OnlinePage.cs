@@ -73,7 +73,9 @@ internal sealed partial class MainWindow
                 });
             var data = await from.GetModsAsync(request, token);
             token.ThrowIfCancellationRequested();
-            var installed = Game == null ? [] : new ModService(Game.Path).Scan(false);
+            var installed = Game is { } game
+                ? await Task.Run(() => new ModService(game.Path).Scan(false), token) : [];
+            token.ThrowIfCancellationRequested();
             var index = new FavoriteInstallIndex(installed);
             foreach (var item in data.Items)
             {
@@ -87,11 +89,11 @@ internal sealed partial class MainWindow
                 var badge = Signal(state);
                 var open = AsyncButton("查看详情", async () =>
                 {
-                    await ShowDetailAsync(from, item.Slug, item.ResourceType);
-                    if (Game == null || AppServices.InstallMap.GetUmmId(key) is not { } id) return;
-                    var current = new ModService(Game.Path).Scan(false).FirstOrDefault(m =>
-                        string.Equals(m.Id, id, StringComparison.OrdinalIgnoreCase));
-                    if (current != null)
+                    if (!await ShowDetailAsync(from, item.Slug, item.ResourceType)) return;
+                    if (Game is not { } active || AppServices.InstallMap.GetUmmId(key) is not { } id) return;
+                    var current = await Task.Run(() => new ModService(active.Path).Scan(false).FirstOrDefault(m =>
+                        string.Equals(m.Id, id, StringComparison.OrdinalIgnoreCase)));
+                    if (_tab == Tab.Online && Game == active && current != null)
                         badge.Text = VersionScheme.IsRemoteNewer(current.Version, item.LatestVersion) ? "可更新" : "已安装";
                 });
                 var date = RemoteCatalog.ToListItem(item).ListDate?.Label;
@@ -131,14 +133,32 @@ internal sealed partial class MainWindow
     {
         var favorites = AppServices.Favorites;
         if (favorites.Items.Count == 0)
+        {
             Body.Children.Add(Card(TitleText("尚未收藏 Mod"), Muted("打开在线 Mod 的详情页即可收藏。"),
                 ActionButton("浏览在线 Mod", () => Navigate(Tab.Online), true)));
-        var index = Game == null ? null : new FavoriteInstallIndex(new ModService(Game.Path).Scan(false));
+            return;
+        }
+
+        Actions.Children.Add(ActionButton("刷新", () => Navigate(Tab.Favorites)));
+        const string scanning = "正在读取收藏的安装状态…";
+        _ = GuardAsync(() => FetchAsync(scanning, async token =>
+        {
+            var index = Game is { } game
+                ? await Task.Run(() => new FavoriteInstallIndex(new ModService(game.Path).Scan(false)), token) : null;
+            token.ThrowIfCancellationRequested();
+            RenderFavorites(index);
+            if (Status.Text == scanning) Report("");
+        }));
+    }
+
+    private void RenderFavorites(FavoriteInstallIndex? index)
+    {
+        var favorites = AppServices.Favorites;
         foreach (var item in favorites.Items.OrderByDescending(item => item.AddedAt))
         {
             var installed = index?.Contains(item, AppServices.InstallMap.GetUmmId(item.SiteId)) == true;
             var actions = Row(AsyncButton(installed ? "已安装 · 详情" : "查看版本", () =>
-                ShowDetailAsync(FindSource(item.SourceId), item.Slug, item.ResourceType ?? "MOD")),
+                ShowDetailAsync(FindSource(item.SourceId), item.Slug, item.ResourceType ?? "MOD", preferred: item.VersionLabel)),
                 ActionButton("取消收藏", () => { favorites.Remove(item.SiteId); Navigate(Tab.Favorites); }));
             Body.Children.Add(Card(Pair(ModTitle(item.DisplayName, item.IconUrl), actions),
                 Muted($"{item.SourceId}    ·    {item.Subtitle}"), Text(item.Summary)));
@@ -146,7 +166,7 @@ internal sealed partial class MainWindow
     }
 
     // 默认站点和兼容站点提供文件变体与哈希，保留原始详情以便使用 SiteInstaller 完整校验。
-    private async Task ShowDetailAsync(IRemoteSource source, string slug, string type, string? expectedId = null, string? preferred = null)
+    private async Task<bool> ShowDetailAsync(IRemoteSource source, string slug, string type, string? expectedId = null, string? preferred = null)
     {
         ModDetail? detail = null;
         RemoteModDetail? remote = null;
@@ -162,7 +182,7 @@ internal sealed partial class MainWindow
             token.ThrowIfCancellationRequested();
             Report("");
         });
-        if (!loaded || detail == null || _lifetime.IsCancellationRequested) return;
+        if (!loaded || detail == null || _lifetime.IsCancellationRequested) return false;
 
         var key = source.Id == "adofaitools" ? detail.Id : $"{source.Id}:{slug}";
         var targetId = expectedId ?? AppServices.InstallMap.GetUmmId(key);
@@ -247,11 +267,11 @@ internal sealed partial class MainWindow
         DockPanel.SetDock(actions, Dock.Bottom);
         dialog.Content = new DockPanel { Children = { actions, new ScrollViewer { Content = content } } };
         dialog.KeyDown += (_, e) => { if (e.Key == Key.Escape) dialog.Close(false); };
-        if (!await dialog.ShowDialog<bool>(this)) return;
+        if (!await dialog.ShowDialog<bool>(this)) return false;
 
         var chosen = versions[version.SelectedIndex];
         var service = new ModService(Game!.Path);
-        await WriteAsync("下载并安装 Mod", async () =>
+        var install = await WriteAsync("下载并安装 Mod", async () =>
         {
             if (remote != null)
                 return await new RemoteInstaller(source, service).InstallAsync(remote.Mod, remote.Versions[version.SelectedIndex],
@@ -267,6 +287,7 @@ internal sealed partial class MainWindow
             }
             return result;
         });
+        return install.Success;
     }
 
     internal static bool SupportsUmm(ModVersionFile file) => file.SupportsUmm;
