@@ -27,6 +27,7 @@ internal static class GameLaunch
     internal static async Task<bool> StartAsync(LoaderService loader, bool steam)
     {
         if (IsPending(false)) throw new InvalidOperationException("游戏正在启动，请稍候。");
+        if (AppServices.InstanceBusy) throw new InvalidOperationException("请等待当前文件操作完成后再启动游戏。");
         using var lease = AppServices.HoldInstance();
         _starting = true;
         try

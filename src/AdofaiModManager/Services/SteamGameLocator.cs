@@ -117,7 +117,7 @@ public sealed class SteamGameLocator
         foreach (var libraryRoot in FindSteamLibraries())
         {
             var candidate = Path.Combine(libraryRoot, "steamapps", "common", GameFolderName);
-            if (Directory.Exists(candidate) && (!OperatingSystem.IsLinux() || File.Exists(ExecutablePath(candidate))))
+            if (File.Exists(ExecutablePath(candidate)))
             {
                 yield return candidate;
             }

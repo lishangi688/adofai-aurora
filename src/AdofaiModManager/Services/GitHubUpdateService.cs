@@ -3,6 +3,7 @@ using System.Net;
 using System.Net.Http;
 using System.Text.Json;
 using AdofaiModManager.Models;
+using AdofaiModManager.Services.Sources;
 
 namespace AdofaiModManager.Services;
 
@@ -23,12 +24,17 @@ public sealed class GitHubUpdateService
     };
 
     private readonly UpdateSourceStore _store;
+    private readonly string _platform;
 
-    public GitHubUpdateService(UpdateSourceStore store) => _store = store;
+    public GitHubUpdateService(UpdateSourceStore store, string platform = "windows")
+    {
+        _store = store;
+        _platform = platform;
+    }
 
     // ---- 检查结果缓存 ----
     // 目的：GitHub 未授权接口只有 60 次/小时，启动检查和手动刷新短时间内重复请求会把它打爆。
-    private static readonly ConcurrentDictionary<string, (DateTime Time, UpdateCheckResult Result)> ResultCache = new();
+    private static volatile ConcurrentDictionary<string, (DateTime Time, UpdateCheckResult Result)> _resultCache = new();
 
     private static readonly TimeSpan SuccessCacheTtl = TimeSpan.FromMinutes(10);
 
@@ -46,6 +52,8 @@ public sealed class GitHubUpdateService
     /// <summary>GitHub 是否可达（结果会缓存：成功 5 分钟 / 失败 60 秒）。</summary>
     public static async Task<bool> ProbeAsync(CancellationToken ct = default)
     {
+        ct.ThrowIfCancellationRequested();
+        var cache = _resultCache;
         lock (ProbeLock)
         {
             var ttl = _probeResult ? TimeSpan.FromMinutes(5) : TimeSpan.FromSeconds(60);
@@ -70,11 +78,13 @@ public sealed class GitHubUpdateService
         }
         catch
         {
+            ct.ThrowIfCancellationRequested();
             ok = false;
         }
 
         lock (ProbeLock)
         {
+            if (cache != _resultCache) return ok;
             _probeTime = DateTime.UtcNow;
             _probeResult = ok;
         }
@@ -88,6 +98,8 @@ public sealed class GitHubUpdateService
         lock (ProbeLock)
         {
             _probeTime = DateTime.MinValue;
+            // 手动刷新必须同时清除每个 Mod 的结果。进行中的旧请求只会写回原来的字典。
+            _resultCache = new();
         }
     }
 
@@ -132,9 +144,11 @@ public sealed class GitHubUpdateService
 
     public async Task<UpdateCheckResult> CheckAsync(UpdateSource source, string modId, string? localVersion, CancellationToken ct = default)
     {
-        var cacheKey = $"{source.Kind}|{source.Url}|{source.Owner}/{source.Repo}|{modId}|{localVersion}";
+        ct.ThrowIfCancellationRequested();
+        var cache = _resultCache;
+        var cacheKey = $"{_platform}|{source.Kind}|{source.Url}|{source.Owner}/{source.Repo}|{modId}|{localVersion}";
 
-        if (ResultCache.TryGetValue(cacheKey, out var hit))
+        if (cache.TryGetValue(cacheKey, out var hit))
         {
             var ttl = hit.Result.Success ? SuccessCacheTtl : FailureCacheTtl;
             if (DateTime.UtcNow - hit.Time < ttl)
@@ -144,11 +158,12 @@ public sealed class GitHubUpdateService
         }
 
         var result = await CheckCoreAsync(source, modId, localVersion, ct);
-        ResultCache[cacheKey] = (DateTime.UtcNow, result);
+        ct.ThrowIfCancellationRequested();
+        cache[cacheKey] = (DateTime.UtcNow, result);
         return result;
     }
 
-    private static async Task<UpdateCheckResult> CheckCoreAsync(UpdateSource source, string modId, string? localVersion, CancellationToken ct)
+    private async Task<UpdateCheckResult> CheckCoreAsync(UpdateSource source, string modId, string? localVersion, CancellationToken ct)
     {
         try
         {
@@ -165,7 +180,7 @@ public sealed class GitHubUpdateService
         }
     }
 
-    private static async Task<UpdateCheckResult> CheckRepositoryAsync(
+    private async Task<UpdateCheckResult> CheckRepositoryAsync(
         string url,
         string modId,
         string? localVersion,
@@ -236,7 +251,7 @@ public sealed class GitHubUpdateService
         };
     }
 
-    private static async Task<UpdateCheckResult> CheckGitHubAsync(string owner, string repo, string modId, string? localVersion, CancellationToken ct)
+    private async Task<UpdateCheckResult> CheckGitHubAsync(string owner, string repo, string modId, string? localVersion, CancellationToken ct)
     {
         // 版本号用「302 跳转」取，不消耗 API 额度：
         //   GET https://github.com/{owner}/{repo}/releases/latest
@@ -289,34 +304,21 @@ public sealed class GitHubUpdateService
         using var document = JsonDocument.Parse(json);
         var root = document.RootElement;
 
-        string? repositoryJsonUrl = null;
-        string? zipUrl = null;
-        string? zipName = null;
+        // 探测版本和读取附件是两次请求，期间作者可能又发布了一版。
+        if (!string.Equals(Json.Text(root, "tag_name").TrimStart('v', 'V'), tag, StringComparison.OrdinalIgnoreCase))
+            return new UpdateCheckResult { Success = false, Message = "发布版本已变化，请重新检查更新。" };
 
+        string? repositoryJsonUrl = null;
         if (root.TryGetProperty("assets", out var assets) && assets.ValueKind == JsonValueKind.Array)
         {
             foreach (var asset in assets.EnumerateArray())
             {
-                var name = asset.TryGetProperty("name", out var nameElement) ? nameElement.GetString() ?? string.Empty : string.Empty;
-                var url = asset.TryGetProperty("browser_download_url", out var urlElement) ? urlElement.GetString() : null;
-
-                if (url is null)
+                if (asset.ValueKind == JsonValueKind.Object &&
+                    Json.Text(asset, "name").Equals("Repository.json", StringComparison.OrdinalIgnoreCase) &&
+                    Json.Text(asset, "browser_download_url") is { Length: > 0 } url)
                 {
-                    continue;
-                }
-
-                if (name.Equals("Repository.json", StringComparison.OrdinalIgnoreCase))
-                {
-                    repositoryJsonUrl ??= url;
-                }
-                else if (name.EndsWith(".zip", StringComparison.OrdinalIgnoreCase))
-                {
-                    var better = zipUrl is null || name.Contains(modId, StringComparison.OrdinalIgnoreCase);
-                    if (better)
-                    {
-                        zipUrl = url;
-                        zipName = name;
-                    }
+                    repositoryJsonUrl = url;
+                    break;
                 }
             }
         }
@@ -330,12 +332,12 @@ public sealed class GitHubUpdateService
             }
         }
 
-        if (zipUrl is null)
+        if (GitHubReleaseAssets.SelectZip(root, modId, _platform) is not { } zip)
         {
             return new UpdateCheckResult
             {
                 Success = false,
-                Message = $"仓库 {owner}/{repo} 的最新 Release 里没有找到可下载的 zip。",
+                Message = $"仓库 {owner}/{repo} 的最新 Release 没有唯一匹配当前平台的 UMM 压缩包，请手动选择。",
             };
         }
 
@@ -345,10 +347,10 @@ public sealed class GitHubUpdateService
             UpdateAvailable = available,
             LocalVersion = localVersion,
             RemoteVersion = tag,
-            DownloadUrl = zipUrl,
-            FileName = zipName,
+            DownloadUrl = zip.Url,
+            FileName = zip.Name,
             Message = available
-                ? $"发现新版本 {tag}（{zipName}）"
+                ? $"发现新版本 {tag}（{zip.Name}）"
                 : $"已是最新（{localVersion ?? "未知"}）",
         };
     }

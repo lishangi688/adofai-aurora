@@ -157,7 +157,8 @@ internal sealed partial class MainWindow
         if (result.RemoteSourceId != null && result.RemoteSlug != null)
             await ShowDetailAsync(FindSource(result.RemoteSourceId), result.RemoteSlug, "mod", mod.Id, result.RemoteVersion);
         else if (result.SiteSlug != null)
-            await ShowDetailAsync(FindSource("adofaitools"), result.SiteSlug, result.SiteResourceType ?? "MOD", mod.Id);
+            await ShowDetailAsync(FindSource("adofaitools"), result.SiteSlug, result.SiteResourceType ?? "MOD", mod.Id,
+                result.SiteVersion ?? result.RemoteVersion);
         else Report("此更新没有可下载的文件，请前往作者主页查看。");
     }
 

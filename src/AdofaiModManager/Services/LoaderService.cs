@@ -15,6 +15,8 @@ public sealed class LoaderStatus
 
     public bool LoaderDllExists { get; init; }
 
+    internal bool HasManagedComponents { get; init; }
+
     public bool DependenciesExist { get; init; } = true;
 
     public string? LoaderVersion { get; init; }
@@ -33,10 +35,10 @@ public sealed class LoaderStatus
     public bool IsInstalled => GameExists && LoaderDllExists && DependenciesExist &&
                                (WinhttpExists || NativeLibraryExists) && DoorstopConfigExists;
 
-    /// <summary>Linux 卸载时保留用户的 Params.xml，只有空目录或设置文件不算安装残留。</summary>
+    /// <summary>卸载时保留用户的 Params.xml，只有空目录或设置文件不算安装残留。</summary>
     public bool IsPartial =>
         GameExists && !IsInstalled && (LoaderDllExists || WinhttpExists || NativeLibraryExists || DoorstopConfigExists ||
-                                       (LoaderFolderExists && !OperatingSystem.IsLinux()));
+                                       HasManagedComponents);
 }
 
 /// <summary>
@@ -113,19 +115,22 @@ public sealed class LoaderService
             // 忽略
         }
 
+        // 恢复其它加载器后代理仍在磁盘上。用与卸载相同的判断，避免把它误报为 UMM 残留。
+        var configIsOurs = IsNativeLinux ? HasNativeScript() :
+            File.Exists(DoorstopConfigPath) && DoorstopConfigLooksLikeOurs();
         return new LoaderStatus
         {
             GameExists = File.Exists(ExecutablePath),
             LoaderFolderExists = Directory.Exists(LoaderPath),
             LoaderDllExists = File.Exists(loaderDll),
+            HasManagedComponents = LoaderFiles.Any(name => File.Exists(Path.Combine(LoaderPath, name))),
             DependenciesExist = !OperatingSystem.IsLinux() ||
                 (File.Exists(Path.Combine(LoaderPath, "Config.xml")) &&
                  ManagedDependencies.All(name => File.Exists(Path.Combine(LoaderPath, name)))),
             LoaderVersion = ReadLoaderVersion(loaderDll),
-            WinhttpExists = !IsNativeLinux && File.Exists(WinhttpPath),
+            WinhttpExists = !IsNativeLinux && File.Exists(WinhttpPath) && WinhttpLooksLikeOurs(configIsOurs),
             NativeLibraryExists = IsNativeLinux && File.Exists(NativeLibraryPath),
-            DoorstopConfigExists = IsNativeLinux ? HasNativeScript() :
-                File.Exists(DoorstopConfigPath) && DoorstopConfigLooksLikeOurs(),
+            DoorstopConfigExists = configIsOurs,
             Is64BitGame = Is64BitExecutable(ExecutablePath),
             LegacyBackups = legacy,
         };
@@ -177,9 +182,9 @@ public sealed class LoaderService
 
         try
         {
+            CheckLoaderPaths();
             if (OperatingSystem.IsLinux())
             {
-                CheckLinuxPaths();
                 var missing = ManagedDependencies.FirstOrDefault(name => !File.Exists(Path.Combine(kernelDirectory, name)));
                 if (missing is not null)
                 {
@@ -240,7 +245,7 @@ public sealed class LoaderService
     }
 
     // Steam 库本身可以是符号链接。进入游戏目录后不能再跟随链接写入或递归删除其他目录。
-    private void CheckLinuxPaths()
+    private void CheckLoaderPaths()
     {
         string[] paths =
         [
@@ -253,7 +258,7 @@ public sealed class LoaderService
         {
             if (new FileInfo(path).LinkTarget is not null)
             {
-                throw new IOException($"加载器路径是符号链接，请先检查：{path}");
+                throw new IOException($"加载器路径是符号链接或目录联接，请先检查：{path}");
             }
         }
     }
@@ -301,14 +306,15 @@ public sealed class LoaderService
         return stream.ToArray();
     }
 
-    // Linux 上只移除部署的组件和未经修改的默认配置。保留 Params.xml、日志及用户自备文件。
-    private void RemoveLinuxLoaderFiles()
+    // 只移除部署的组件和未经修改的默认配置。保留 Params.xml、日志及用户自备文件。
+    private void RemoveManagedComponents()
     {
         if (!Directory.Exists(LoaderPath)) return;
         var config = Path.Combine(LoaderPath, "Config.xml");
-        if (File.Exists(config))
+        var bundled = Path.Combine(BundledPath, "Config.xml");
+        if (File.Exists(config) && File.Exists(bundled))
         {
-            var defaults = LinuxConfig(Path.Combine(BundledPath, "Config.xml"));
+            var defaults = OperatingSystem.IsLinux() ? LinuxConfig(bundled) : File.ReadAllBytes(bundled);
             if (new FileInfo(config).Length == defaults.Length && File.ReadAllBytes(config).AsSpan().SequenceEqual(defaults))
             {
                 File.Delete(config);
@@ -393,7 +399,7 @@ public sealed class LoaderService
 
         try
         {
-            if (OperatingSystem.IsLinux()) CheckLinuxPaths();
+            CheckLoaderPaths();
             if (IsNativeLinux)
             {
                 // 不碰根目录中 BepInEx 或其他 UMM 安装程序的代理和配置。
@@ -409,7 +415,7 @@ public sealed class LoaderService
                 }
 
                 File.Delete(DoorstopConfigPath);
-                RemoveLinuxLoaderFiles();
+                RemoveManagedComponents();
                 return new InstallResult(true, $"已卸载 UMM。若已设置 Steam 启动选项，请移除：\n{SteamLaunchOptions}");
             }
 
@@ -470,16 +476,9 @@ public sealed class LoaderService
 
             if (Directory.Exists(LoaderPath))
             {
-                if (OperatingSystem.IsLinux())
-                {
-                    RemoveLinuxLoaderFiles();
-                    removed.Add("UnityModManager 组件");
-                }
-                else
-                {
-                    Directory.Delete(LoaderPath, true);
-                    removed.Add("UnityModManager 目录");
-                }
+                RemoveManagedComponents();
+                removed.Add("UnityModManager 组件");
+                if (Directory.Exists(LoaderPath)) kept.Add("UnityModManager 目录中的配置和其它文件");
             }
 
             var message = removed.Count == 0

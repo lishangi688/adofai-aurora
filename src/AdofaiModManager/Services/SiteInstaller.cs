@@ -18,7 +18,8 @@ public sealed class SiteInstaller(AdofaiToolsClient client, ModService modServic
         CancellationToken ct = default,
         string? expectedId = null)
     {
-        return InstallAsync(detail, detail.PreferredFile, detail.LatestVersion?.VersionId, progress, ct, expectedId);
+        var version = detail.FindVersion();
+        return InstallAsync(detail, version?.PreferredFile, version?.VersionId, progress, ct, expectedId);
     }
 
     /// <param name="expectedId">更新已安装 mod 时传入它的 Id：包里的 Id 对不上就拒绝（见 ModService.InstallFromZip）</param>
@@ -30,9 +31,9 @@ public sealed class SiteInstaller(AdofaiToolsClient client, ModService modServic
         CancellationToken ct = default,
         string? expectedId = null)
     {
-        if (file is null)
+        if (file is not { CanInstall: true } || detail.FindVersion(versionId)?.Files.Contains(file) != true)
         {
-            return new InstallResult(false, "该 mod 没有可下载的文件。");
+            return new InstallResult(false, "所选版本没有对应的 UMM 安装包，请刷新版本列表后重试。");
         }
 
         var legacyName = string.IsNullOrWhiteSpace(versionId)

@@ -129,7 +129,7 @@ public partial class LoaderPage : Page
 
         DetailText.Text = string.Join(Environment.NewLine, lines);
 
-        var hasAnything = status.LoaderFolderExists || status.WinhttpExists || status.DoorstopConfigExists;
+        var hasAnything = status.IsInstalled || status.IsPartial;
 
         InstallButton.IsEnabled = !_busy;
         UninstallButton.IsEnabled = !_busy && hasAnything;
@@ -458,7 +458,7 @@ public partial class LoaderPage : Page
         }
 
         if (!ConfirmDialog.Confirm(this, "卸载游戏加载器",
-            "将移除 winhttp.dll、doorstop_config.ini 和 UnityModManager 目录。\n\nMods 文件夹里的 Mod 会保留。", "确认卸载"))
+            "将移除 UMM 代理、启动配置和加载器组件。\n\n已安装的 Mod、启用状态和自定义配置会保留。", "确认卸载"))
         {
             return;
         }

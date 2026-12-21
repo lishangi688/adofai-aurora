@@ -173,9 +173,8 @@ internal sealed partial class MainWindow
             WindowStartupLocation = WindowStartupLocation.CenterOwner, ShowInTaskbar = false
         };
         var versions = detail.Versions;
-        var current = preferred ?? detail.LatestVersion?.VersionId;
-        var version = Choices(versions.Select(v => v.VersionId ?? v.Id), versions.Count == 0 ? -1 :
-            Math.Max(0, versions.FindIndex(v => v.VersionId == current)));
+        var current = detail.FindVersion(preferred);
+        var version = Choices(versions.Select(v => v.VersionId ?? v.Id), current == null ? -1 : versions.IndexOf(current));
         var files = Choices([], -1);
         files.MaxWidth = 335;
         var notes = Muted("");
@@ -223,6 +222,7 @@ internal sealed partial class MainWindow
                 ? versions[i].Files[files.SelectedIndex] : null;
             var platform = Game == null ? "linux" : RemoteInstaller.Platform(Game.Path);
             warning.Text = Game == null ? "请先在版本管理中添加游戏目录。"
+                : i < 0 && versions.Count > 0 ? "目标版本已不可用，请重新选择版本。"
                 : i < 0 || (remote == null && file == null) ? "没有可下载的文件。"
                 : remote != null && !remote.Mod.ResourceType.Equals("mod", StringComparison.OrdinalIgnoreCase)
                     ? "这不是 UMM Mod，请前往来源站查看安装说明。"

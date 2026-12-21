@@ -131,13 +131,7 @@ public sealed class AdofaiToolsSource(
         // 资源站不直接给外链：要先按版本找到文件，再申请一个 24 小时有效的签名直链
         var detail = await client.GetModDetailAsync("MOD", slug, ct);
 
-        var file = detail.Versions
-            .FirstOrDefault(v => string.Equals(v.VersionId, version.VersionId, StringComparison.OrdinalIgnoreCase))
-            ?.Files.FirstOrDefault(f => f.Loaders.Any(l => l.Equals("unitymodmanager", StringComparison.OrdinalIgnoreCase)))
-            ?? detail.Versions
-                .FirstOrDefault(v => string.Equals(v.VersionId, version.VersionId, StringComparison.OrdinalIgnoreCase))
-                ?.Files.FirstOrDefault()
-            ?? detail.PreferredFile;
+        var file = detail.FindVersion(version.VersionId)?.PreferredFile;
 
         if (file is null || string.IsNullOrWhiteSpace(file.Id))
         {

@@ -68,7 +68,16 @@ public sealed record RemoteMod(
 
 public sealed record RemoteModPage(IReadOnlyList<RemoteMod> Items, int Total, int Page, int PageSize);
 
-public sealed record RemoteModDetail(RemoteMod Mod, string? Description, IReadOnlyList<RemoteVersion> Versions);
+public sealed record RemoteModDetail(RemoteMod Mod, string? Description, IReadOnlyList<RemoteVersion> Versions)
+{
+    public RemoteVersion? FindVersion(string? versionId = null)
+    {
+        if (string.IsNullOrWhiteSpace(versionId)) versionId = Mod.LatestVersion;
+        return string.IsNullOrWhiteSpace(versionId)
+            ? Versions.FirstOrDefault()
+            : Versions.FirstOrDefault(v => string.Equals(v.VersionId, versionId, StringComparison.OrdinalIgnoreCase));
+    }
+}
 
 /// <summary>已解析出的下载文件。安装时直接校验下载响应，独立来源测试可用 ProbeAsync 探测。</summary>
 public sealed record RemoteDownload(string Url, string FileName, long Size, string? ContentType, bool IsArchive)
@@ -183,9 +192,18 @@ public static class SourceHttp
         TimeSpan ttl,
         CancellationToken ct)
     {
+        ct.ThrowIfCancellationRequested();
         if (SourceCache.TryGet(url, ttl, out var cached) && !string.IsNullOrWhiteSpace(cached))
         {
-            return JsonDocument.Parse(cached);
+            try
+            {
+                return JsonDocument.Parse(cached);
+            }
+            catch (JsonException ex)
+            {
+                // 旧版本可能已把站点错误页写入缓存，直接重试网络请求，无须用户手动清缓存。
+                AppPaths.AppendDebugLog($"[http] 缓存内容无效，重新获取：{ex.Message}");
+            }
         }
 
         try
@@ -207,8 +225,18 @@ public static class SourceHttp
                 });
             }
 
-            SourceCache.Set(url, body, ttl);
-            return JsonDocument.Parse(body);
+            // 部分站点出错时仍返回 200 和 HTML。先解析，避免覆盖上次可用的离线数据。
+            var parsed = JsonDocument.Parse(body);
+            try
+            {
+                SourceCache.Set(url, body, ttl);
+                return parsed;
+            }
+            catch
+            {
+                parsed.Dispose();
+                throw;
+            }
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
@@ -221,7 +249,7 @@ public static class SourceHttp
             AppPaths.AppendDebugLog($"[http] 请求失败（{ex.GetType().Name}）：{url} — {ex.Message}");
 
             // 网络失败时用过期缓存兜底（总比什么都没有强）
-            if (SourceCache.TryGetStale(url, out var stale) && !string.IsNullOrWhiteSpace(stale))
+            if (SourceCache.TryGetStale(url, out var stale) && !string.IsNullOrWhiteSpace(stale) && stale != cached)
             {
                 return JsonDocument.Parse(stale);
             }

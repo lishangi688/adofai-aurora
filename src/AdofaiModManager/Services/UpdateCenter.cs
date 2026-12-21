@@ -16,6 +16,10 @@ public sealed class UpdateCenter
 {
     private static readonly TimeSpan SiteMapTtl = TimeSpan.FromMinutes(10);
 
+    // Linux 主机上的 Proton 实例仍需 Windows 包，与在线安装页共用平台选择规则。
+    private static GitHubUpdateService GitHubForActiveGame() =>
+        new(AppServices.UpdateSources, RemoteInstaller.Platform(AppServices.Settings.Settings.GamePath ?? ""));
+
     private readonly Dictionary<string, UpdateCheckResult> _results = new(SteamGameLocator.PathComparer);
 
     /// <summary>更新检查现在会并发写 _results，读写都要拿这把锁。</summary>
@@ -254,7 +258,7 @@ public sealed class UpdateCenter
             return;
         }
 
-        var github = new GitHubUpdateService(AppServices.UpdateSources);
+        var github = GitHubForActiveGame();
         var stopwatch = System.Diagnostics.Stopwatch.StartNew();
 
         if (forceRefresh)
@@ -333,7 +337,7 @@ public sealed class UpdateCenter
             InvalidateCaches();
         }
 
-        var github = new GitHubUpdateService(AppServices.UpdateSources);
+        var github = GitHubForActiveGame();
         var gitHubState = await ResolveGitHubStateAsync(ct);
 
         await EnsureSiteMapAsync(ct: ct);
@@ -782,7 +786,7 @@ public sealed class UpdateCenter
     /// 以 main 为主结果，并保留资源站信息作为下载兜底
     /// （主来源是 GitHub 时，只有资源站那边确实有更新才值得兜底）。
     /// </summary>
-    private static UpdateCheckResult Combine(UpdateCheckResult main, UpdateCheckResult? other, string? note)
+    internal static UpdateCheckResult Combine(UpdateCheckResult main, UpdateCheckResult? other, string? note)
     {
         var fallback = main.SiteSlug is not null
             ? main
@@ -804,6 +808,7 @@ public sealed class UpdateCenter
             VersionSchemeMismatch = main.VersionSchemeMismatch,
             SiteSlug = fallback?.SiteSlug,
             SiteResourceType = fallback?.SiteResourceType,
+            SiteVersion = fallback?.RemoteVersion,
         };
     }
 

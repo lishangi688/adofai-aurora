@@ -1010,6 +1010,26 @@ public sealed class ModService
 
     public InstallResult Uninstall(InstalledMod mod) => RunExclusive(() => UninstallCore(mod));
 
+    // 列表可能来自切换前的实例，也可能在用户确认时被其它工具改动。启停和卸载
+    // 都要核对当前 Mods 的直接子目录及磁盘上的 Id，不能只信界面里缓存的对象。
+    private string? ValidateInstalledMod(InstalledMod mod)
+    {
+        if (string.IsNullOrWhiteSpace(mod.FolderPath) ||
+            !string.Equals(Directory.GetParent(mod.FolderPath)?.FullName, Path.GetFullPath(ModsPath),
+                SteamGameLocator.PathComparison))
+            return "此 Mod 不属于当前游戏目录，请刷新后重试。";
+
+        if (new DirectoryInfo(ModsPath).LinkTarget is not null ||
+            new DirectoryInfo(mod.FolderPath).LinkTarget is not null)
+            return "Mod 目录是符号链接或目录联接，请手动处理。";
+
+        if (IsTempFolder(mod.FolderPath) ||
+            !string.Equals(ReadManifest(mod.FolderPath)?.Id, mod.Id, StringComparison.OrdinalIgnoreCase))
+            return "Mod 目录内容已变化，请刷新后重试。";
+
+        return null;
+    }
+
     private InstallResult UninstallCore(InstalledMod mod)
     {
         if (SteamGameLocator.IsGameRunning())
@@ -1021,35 +1041,12 @@ public sealed class ModService
 
         try
         {
-            if (Directory.Exists(mod.FolderPath))
-            {
-                if (new DirectoryInfo(ModsPath).LinkTarget is not null)
-                {
-                    return new InstallResult(false, "Mods 目录是符号链接，请手动处理。");
-                }
-                var parent = Directory.GetParent(mod.FolderPath);
-                if (!string.Equals(parent?.FullName, Path.GetFullPath(ModsPath), SteamGameLocator.PathComparison))
-                {
-                    return new InstallResult(false, "此 Mod 不属于当前游戏目录，请刷新后重试。");
-                }
+            if (ValidateInstalledMod(mod) is { } error) return new InstallResult(false, error);
 
-                if (new DirectoryInfo(mod.FolderPath).LinkTarget is not null)
-                {
-                    return new InstallResult(false, "Mod 目录是符号链接，请手动移除链接。");
-                }
-
-                // 确认框打开期间可能有其它工具重用了这个目录，不能仅依据旧列表里的路径删除。
-                if (IsTempFolder(mod.FolderPath) ||
-                    !string.Equals(ReadManifest(mod.FolderPath)?.Id, mod.Id, StringComparison.OrdinalIgnoreCase))
-                {
-                    return new InstallResult(false, "Mod 目录内容已变化，请刷新后重试。");
-                }
-
-                // 先整个改名挪开再删：文件被占用时改名就会失败，不会删出"半个 mod"
-                var trash = Path.Combine(ModsPath, $"{TempFolderPrefix}del-{Guid.NewGuid():N}");
-                Directory.Move(mod.FolderPath, trash);
-                TryDeleteDirectory(trash);
-            }
+            // 先整个改名挪开再删：文件被占用时改名就会失败，不会删出"半个 mod"
+            var trash = Path.Combine(ModsPath, $"{TempFolderPrefix}del-{Guid.NewGuid():N}");
+            Directory.Move(mod.FolderPath, trash);
+            TryDeleteDirectory(trash);
 
             return new InstallResult(true, $"已卸载 {mod.DisplayName}。", mod.Id);
         }
@@ -1077,6 +1074,8 @@ public sealed class ModService
 
         try
         {
+            if (ValidateInstalledMod(mod) is { } error) return new InstallResult(false, error);
+
             // 启停直接写入 Params.xml，不经过加载器的部署检查。允许游戏库别名，
             // 但不能沿游戏目录内部的链接写到另一个实例。
             var managed = Path.GetDirectoryName(LoaderPath)!;

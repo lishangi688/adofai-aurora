@@ -177,25 +177,20 @@ public sealed class ModDetail
         .Select(a => a.Name ?? a.Nickname ?? a.Username ?? string.Empty)
         .Where(s => s.Length > 0));
 
-    /// <summary>优先选择 UnityModManager 加载器的文件，其次最新版本的第一个文件。</summary>
-    public ModVersionFile? PreferredFile
+    /// <summary>默认跟随作者标记的最新版。指定版本已下架时不能拿另一版的包冒充它。</summary>
+    public ModVersion? FindVersion(string? versionId = null)
     {
-        get
-        {
-            foreach (var version in Versions)
-            {
-                foreach (var file in version.Files)
-                {
-                    if (file.Loaders.Any(l => l.Equals("unitymodmanager", StringComparison.OrdinalIgnoreCase)))
-                    {
-                        return file;
-                    }
-                }
-            }
+        if (string.IsNullOrWhiteSpace(versionId)) versionId = LatestVersion?.VersionId;
+        if (!string.IsNullOrWhiteSpace(versionId))
+            return Versions.FirstOrDefault(v => string.Equals(v.VersionId, versionId, StringComparison.OrdinalIgnoreCase));
 
-            return Versions.FirstOrDefault()?.Files.FirstOrDefault();
-        }
+        // 部分旧条目只有站内记录 Id，两个标识都没有时才按站点返回顺序选择。
+        return !string.IsNullOrWhiteSpace(LatestVersion?.Id)
+            ? Versions.FirstOrDefault(v => v.Id == LatestVersion.Id)
+            : Versions.FirstOrDefault();
     }
+
+    [JsonIgnore] public ModVersionFile? PreferredFile => FindVersion()?.PreferredFile;
 }
 
 public sealed class ModVersion
@@ -216,6 +211,10 @@ public sealed class ModVersion
 
     [JsonIgnore] public DateTime? CreatedAt { get; init; }
     [JsonIgnore] public ModDate? VersionDate => ModDate.From("发布", PublishedAt) ?? ModDate.From("创建", CreatedAt);
+
+    // 有明确 UMM 标记的包优先。未声明加载器的老包仍会由安装流程校验清单。
+    [JsonIgnore] public ModVersionFile? PreferredFile => Files.Where(f => f.CanInstall)
+        .OrderByDescending(f => f.Loaders.Count > 0).FirstOrDefault();
 }
 
 public sealed class ModVersionFile
@@ -227,6 +226,11 @@ public sealed class ModVersionFile
     public List<SupportedGame> SupportedGames { get; set; } = [];
 
     public List<string> Loaders { get; set; } = [];
+
+    [JsonIgnore] public bool CanInstall => !string.IsNullOrWhiteSpace(Id)
+        && !Services.Sources.ModLoaderHeuristics.LooksLikeMelonLoader(Name)
+        && (Loaders.Count == 0 || Loaders.Any(l => string.Equals(l, "unitymodmanager", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(l, "umm", StringComparison.OrdinalIgnoreCase)));
 
     public long Size { get; set; }
 

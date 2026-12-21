@@ -4,6 +4,7 @@
   </Folder>
   <Folder Name="/tools/">
     <Project Path="tools/LoaderSmokeTest/LoaderSmokeTest.csproj" />
+    <Project Path="tools/SourceSmokeTest/SourceSmokeTest.csproj" />
     <Project Path="tools/UpdateSmokeTest/UpdateSmokeTest.csproj" />
   </Folder>
   <Folder Name="/tests/">
