@@ -1743,6 +1743,7 @@ public partial class OnlineModsPage : Page
     private void Refresh_Click(object sender, RoutedEventArgs e)
     {
         InvalidateSiteDetails();
+        _detailRequestId++;
         _ = SearchAsync(1);
     }
 

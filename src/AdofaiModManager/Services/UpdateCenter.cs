@@ -198,7 +198,8 @@ public sealed class UpdateCenter
     /// 拉取/刷新「资源站 mod 映射」。10 分钟内重复调用直接返回。
     /// 映射更新后会触发 Changed，让页面刷新（显示更新源与图标）。
     /// </summary>
-    public async Task EnsureSiteMapAsync(bool force = false, CancellationToken ct = default)
+    public async Task<IReadOnlyDictionary<string, SiteModMatch>> EnsureSiteMapAsync(
+        bool force = false, CancellationToken ct = default)
     {
         // 用户在设置里关掉了默认站点：既不拉它的 mod 列表，也不参与更新比对
         if (!RemoteSources.IsSiteEnabled())
@@ -207,8 +208,8 @@ public sealed class UpdateCenter
             {
                 _siteMap = new Dictionary<string, SiteModMatch>(StringComparer.OrdinalIgnoreCase);
                 _siteMapTime = DateTime.MinValue;
+                return _siteMap;
             }
-            return;
         }
 
         lock (_mapLock)
@@ -217,42 +218,49 @@ public sealed class UpdateCenter
                 _siteMap.Count > 0 &&
                 DateTime.UtcNow - _siteMapTime < SiteMapTtl)
             {
-                return;
+                return _siteMap;
             }
 
             // 刚失败过（断网 / 站点挂了）：1 分钟内不再重试，免得每次切回「已安装」页都卡一次超时
             if (!force && DateTime.UtcNow - _siteMapFailedTime < TimeSpan.FromMinutes(1))
             {
-                return;
+                return _siteMap;
             }
         }
 
         var client = BuildSiteClient();
         if (client is null)
         {
-            return;
+            lock (_mapLock) return _siteMap;
         }
 
         int epoch;
         lock (_mapLock) epoch = _cacheEpoch;
         var map = await TryFetchSiteVersionsAsync(client, ct);
         ct.ThrowIfCancellationRequested();
+        var updated = false;
         lock (_mapLock)
         {
-            if (epoch != _cacheEpoch)
+            if (epoch == _cacheEpoch)
             {
-                return; // 请求期间缓存被手动刷新，旧请求不能写回旧映射
-            }
-            if (map is null || map.Count == 0)
-            {
-                _siteMapFailedTime = DateTime.UtcNow;
-                return;
-            }
+                if (map is null || map.Count == 0)
+                {
+                    _siteMapFailedTime = DateTime.UtcNow;
+                    return _siteMap;
+                }
 
-            _siteMap = map;
-            _siteMapTime = DateTime.UtcNow;
+                _siteMap = map;
+                _siteMapTime = DateTime.UtcNow;
+                updated = true;
+            }
+            else if (map is null || map.Count == 0)
+            {
+                // 请求期间缓存被手动刷新，旧请求不能写回旧映射；有成功结果则只返回给本次调用者。
+                return _siteMap;
+            }
         }
-        Changed?.Invoke();
+        if (updated) Changed?.Invoke();
+        return map!;
     }
 
     /// <summary>
@@ -294,12 +302,11 @@ public sealed class UpdateCenter
         var gitHubState = await ResolveGitHubStateAsync(ct);
         AppPaths.AppendDebugLog($"[check] GitHub 状态 = {gitHubState}（{stopwatch.ElapsedMilliseconds}ms）");
 
-        // 资源站：一次性取出全部 mod 的最新版本
-        await EnsureSiteMapAsync(ct: ct);
-        AppPaths.AppendDebugLog($"[check] 站点映射就绪，{_siteMap.Count} 条（{stopwatch.ElapsedMilliseconds}ms）");
+        // 资源站：一次性取出全部 mod 的最新版本；本次批量检查固定使用这一份快照。
+        var siteMapSnapshot = await EnsureSiteMapAsync(ct: ct);
+        AppPaths.AppendDebugLog($"[check] 站点映射就绪，{siteMapSnapshot.Count} 条（{stopwatch.ElapsedMilliseconds}ms）");
 
         // 第三方源：同样预取一次（并发检查时如果每个 mod 各自去拉，会重复请求同一个站点）
-        var siteMapSnapshot = _siteMap;
         var remoteMapSnapshot = await GetRemoteMapAsync(ct);
         AppPaths.AppendDebugLog($"[check] 第三方源映射就绪，{remoteMapSnapshot.Count} 条（{stopwatch.ElapsedMilliseconds}ms）");
 
@@ -385,9 +392,9 @@ public sealed class UpdateCenter
         var github = new GitHubUpdateService(AppServices.UpdateSources);
         var gitHubState = await ResolveGitHubStateAsync(ct);
 
-        await EnsureSiteMapAsync(ct: ct);
+        var siteSnapshot = await EnsureSiteMapAsync(ct: ct);
 
-        var result = await CheckOneCoreAsync(mod, github, gitHubState, ct);
+        var result = await CheckOneCoreAsync(mod, github, gitHubState, ct, siteSnapshot);
 
         ct.ThrowIfCancellationRequested();
         lock (_resultsLock)
@@ -561,18 +568,16 @@ public sealed class UpdateCenter
 
         lock (_mapLock)
         {
-            if (epoch != _cacheEpoch)
+            if (epoch == _cacheEpoch)
             {
-                return _remoteMap; // 请求期间缓存被手动刷新，不能写回旧映射
-            }
-            if (map.Count > 0)
-            {
-                _remoteMap = map;
+                if (map.Count > 0) _remoteMap = map;
+                // 失败时保留上一次成功的映射（如果有），只是推迟下一次重试
+                _remoteMapTime = DateTime.UtcNow;
+                return _remoteMap;
             }
 
-            // 失败时保留上一次成功的映射（如果有），只是推迟下一次重试
-            _remoteMapTime = DateTime.UtcNow;
-            return _remoteMap;
+            // 请求期间共享缓存被刷新：不写回旧映射，但本次成功获取的局部映射仍返回给本次调用者。
+            return map.Count > 0 ? map : _remoteMap;
         }
     }
 

@@ -178,6 +178,25 @@ public sealed class LoaderServiceTests
     }
 
     [Fact]
+    public void RestoredLatestBackup_DoesNotReAdoptOldHistoryOnNextCycle()
+    {
+        using var game = new TestGame();
+        var loader = new LoaderService(game.Root);
+        File.WriteAllText(loader.WinhttpPath, "proxy-A");
+        Assert.True(loader.DeployFromDirectory(MakeKernel(game)).Success);
+        File.WriteAllText(loader.WinhttpPath, "proxy-B");
+        Assert.True(loader.DeployFromDirectory(MakeKernel(game, winhttp: "second-kernel")).Success);
+
+        Assert.True(loader.Uninstall().Success);
+        Assert.Equal("proxy-B", File.ReadAllText(loader.WinhttpPath));
+        File.Delete(loader.WinhttpPath);
+
+        Assert.True(loader.DeployFromDirectory(MakeKernel(game)).Success);
+        Assert.True(loader.Uninstall().Success);
+        Assert.False(File.Exists(loader.WinhttpPath));
+    }
+
+    [Fact]
     public void UnresolvedManifest_DoesNotRestoreOldBackupOnNextDeploymentCycle()
     {
         using var game = new TestGame();

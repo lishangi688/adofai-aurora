@@ -158,10 +158,10 @@ public sealed class LoaderService
             }
             var winhttpBackup = backups?.WinhttpBackup;
             var doorstopBackup = backups?.DoorstopBackup;
-            if (!manifestExists && !File.Exists(UnresolvedBackupManifestPath))
+            if (!manifestExists && !File.Exists(UnresolvedBackupManifestPath) && !File.Exists(LoaderStatePath))
             {
-                // 旧版 Aurora 没有 manifest：如果存在固定后缀备份，把它登记到新记录中。
-                // 已有 unresolved 记录时说明历史备份归属未解决，不能再自动重新登记旧备份。
+                // 只有从未完成过新版部署的旧版 Aurora 才登记固定后缀备份；
+                // 完成过新版部署后即使 manifest 已删除，也不能再重新启用历史备份。
                 var legacyWinhttp = WinhttpPath + ".amm-backup";
                 var legacyDoorstop = DoorstopConfigPath + ".amm-backup";
                 if (winhttpBackup is null && File.Exists(legacyWinhttp)) winhttpBackup = Path.GetFileName(legacyWinhttp);
@@ -183,6 +183,7 @@ public sealed class LoaderService
             Directory.CreateDirectory(LoaderPath);
             // 新版部署始终写 manifest（即使两个备份字段为空），避免下次卸载被误判为旧版而回退历史备份。
             WriteBackupManifest(winhttpBackup, doorstopBackup);
+            File.WriteAllText(LoaderStatePath, "modern", new UTF8Encoding(false));
 
             foreach (var name in LoaderFiles)
             {
@@ -242,6 +243,9 @@ public sealed class LoaderService
     private string DeployMarkerPath => Path.Combine(LoaderPath, "aurora-winhttp.sha256");
 
     private string BackupManifestPath => Path.Combine(LoaderPath, "aurora-loader-backups.json");
+
+    /// <summary>记录此目录已经使用新版 manifest 管理；卸载后保留，防止重新登记旧版历史备份。</summary>
+    private string LoaderStatePath => Path.Combine(GamePath, "aurora-loader.state");
 
     private sealed class LoaderBackups
     {
@@ -361,7 +365,7 @@ public sealed class LoaderService
         [
             Path.Combine(GamePath, DataFolderName), ManagedPath, LoaderPath, WinhttpPath, DoorstopConfigPath,
             .. LoaderFiles.Select(name => Path.Combine(LoaderPath, name)),
-            Path.Combine(LoaderPath, "Config.xml"), DeployMarkerPath, BackupManifestPath,
+            Path.Combine(LoaderPath, "Config.xml"), DeployMarkerPath, BackupManifestPath, LoaderStatePath,
         ];
         foreach (var path in paths)
         {
