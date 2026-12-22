@@ -1,3 +1,4 @@
+using System.IO;
 using System.Text.Json;
 
 namespace AdofaiModManager.Services.Sources;
@@ -43,7 +44,8 @@ internal static class GitHubReleaseAssets
             if (!matches && (windows || linux || tokens.Any(t => t is "mac" or "macos" or "osx" or "darwin" or "android")))
                 continue;
 
-            var score = (matches ? 2 : 0) + (name.Contains(modId, StringComparison.OrdinalIgnoreCase) ? 1 : 0);
+            // 项目归属优先于平台标记：按分隔符边界匹配项目名，避免 DemoTools/FooBar 误命中 Demo/Foo。
+            var score = (MatchesProject(name, modId) ? 2 : 0) + (matches ? 1 : 0);
             if (score > bestScore)
             {
                 best = (name, url);
@@ -56,4 +58,28 @@ internal static class GitHubReleaseAssets
         }
         return best;
     }
+
+    private static bool MatchesProject(string fileName, string modId)
+    {
+        var modTokens = Tokenize(modId);
+        if (modTokens.Length == 0) return false;
+        var tokens = Tokenize(Path.GetFileNameWithoutExtension(fileName));
+        for (var i = 0; i + modTokens.Length <= tokens.Length; i++)
+        {
+            var match = true;
+            for (var j = 0; j < modTokens.Length; j++)
+            {
+                if (!string.Equals(tokens[i + j], modTokens[j], StringComparison.OrdinalIgnoreCase))
+                {
+                    match = false;
+                    break;
+                }
+            }
+            if (match) return true;
+        }
+        return false;
+    }
+
+    private static string[] Tokenize(string value) =>
+        value.Split(['_', '-', '.', ' ', '(', ')', '[', ']'], StringSplitOptions.RemoveEmptyEntries);
 }

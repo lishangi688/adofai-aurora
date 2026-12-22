@@ -118,11 +118,13 @@ public sealed class AdofaiToolsSource(
             DownloadCount = detail.DownloadCount,
             FavoriteCount = detail.FavoriteCount,
             LatestVersion = string.IsNullOrWhiteSpace(latestId)
-                ? detail.LatestVersion
+                ? null
                 : new ModLatestVersion { VersionId = latestId, PublishedAt = latestVersion?.PublishedAt },
         });
 
-        return new RemoteModDetail(mod, detail.Description, versions);
+        var allowDefault = !(SiteVersionPolicy.IsLevelLibrary(detail.Slug, detail.ResourceType)
+                             && string.IsNullOrWhiteSpace(latestId));
+        return new RemoteModDetail(mod, detail.Description, versions, allowDefault);
     }
 
     public async Task<RemoteDownload?> ResolveDownloadAsync(

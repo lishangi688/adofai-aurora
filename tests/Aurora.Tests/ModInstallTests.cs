@@ -77,8 +77,25 @@ public sealed class ModInstallTests
         Assert.True(result.Success, result.Message);
         Assert.False(Directory.Exists(Path.Combine(game.ModsPath, "out")));
         Assert.Equal("b", game.Read("Baz", "base.txt"));
-        Assert.Equal("<missing>", game.Read("Baz", "dup.txt"));
+        Assert.Equal("d", game.Read("Baz", "dup.txt"));
         Assert.Equal("<fromDup/>", game.Read("Baz", "Settings.xml"));
+        Assert.Empty(game.TempFolders());
+    }
+
+    [Fact]
+    public void Update_DuplicateFolders_PreservesUniqueAndConflictingFiles()
+    {
+        using var game = new TestGame();
+        game.AddMod("Baz", "Baz", "1.0", ("shared.txt", "base"), ("only-base.txt", "b"));
+        game.AddMod("out", "Baz", "0.9", ("shared.txt", "dup"), ("Presets/user.json", "{u}"));
+
+        var result = game.Mods().InstallFromZip(game.MakeZip("Baz", "2.0"));
+
+        Assert.True(result.Success, result.Message);
+        Assert.Equal("base", game.Read("Baz", "shared.txt"));
+        Assert.Equal("{u}", game.Read("Baz", "Presets", "user.json"));
+        var recovered = Assert.Single(game.TempFolders(".aurora-recovered-*"));
+        Assert.Equal("dup", File.ReadAllText(Path.Combine(recovered, "out", "shared.txt")));
     }
 
     [Fact]

@@ -48,7 +48,13 @@ internal sealed class SingleInstance : IDisposable
 
     public void Dispose()
     {
-        _listener?.Unregister(null);
+        if (_listener is not null)
+        {
+            using var finished = new ManualResetEvent(false);
+            _listener.Unregister(finished);
+            finished.WaitOne(1000);
+            _listener = null;
+        }
         _process.Dispose();
         _activation.Dispose();
     }

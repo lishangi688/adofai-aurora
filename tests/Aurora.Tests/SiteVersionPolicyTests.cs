@@ -86,7 +86,7 @@ public sealed class SiteVersionPolicyTests
     }
 
     [Fact]
-    public void LevelLibrary_WithOnlyResourcePacks_FallsBackToFirstPack()
+    public void LevelLibrary_WithOnlyResourcePacks_DoesNotAutoSelectPack()
     {
         var detail = Detail(
             "mod-levellibrary",
@@ -94,8 +94,11 @@ public sealed class SiteVersionPolicyTests
             Version("0023", new DateTime(2026, 12, 19)),
             Version("0022", new DateTime(2026, 12, 15)));
 
-        Assert.Equal("0023", SiteVersionPolicy.PickDefaultVersion(detail)?.VersionId);
-        Assert.Equal("0023", SiteVersionPolicy.EffectiveLatestVersionId(detail));
+        Assert.Null(SiteVersionPolicy.PickDefaultVersion(detail));
+        Assert.Null(detail.FindVersion());
+        Assert.Null(SiteVersionPolicy.EffectiveLatestVersionId(detail));
+        Assert.Null(detail.PreferredFile);
+        Assert.Equal(2, SiteVersionPolicy.OrderForDisplay(detail).Count);
     }
 
     [Fact]
@@ -110,9 +113,26 @@ public sealed class SiteVersionPolicyTests
 
         var ordered = SiteVersionPolicy.OrderForDisplay(detail);
         Assert.Equal(["0023", "5.2.0.1314.0063", "3.4-170"], ordered.Select(v => v.VersionId));
-        Assert.Equal("0023", SiteVersionPolicy.PickDefaultVersion(detail)?.VersionId);
+        Assert.Equal("3.4-170", SiteVersionPolicy.PickDefaultVersion(detail)?.VersionId);
+        Assert.Equal("3.4-170", detail.FindVersion()?.VersionId);
         Assert.Equal("3.4-170", SiteVersionPolicy.EffectiveLatestVersionId(detail));
         Assert.Equal("LevelLibrary_v3.4-170.zip", detail.PreferredFile?.Name);
+    }
+
+    [Fact]
+    public void LevelLibrary_IdentityComparison_HandlesHyphenAndHistoricalVersions()
+    {
+        var detail = Detail(
+            "mod-levellibrary",
+            "3.4-170",
+            Version("0023"),
+            Version("3.4-170"),
+            Version("3.4-169"),
+            Version("5.2.0.1314.0063"));
+
+        Assert.False(SiteVersionPolicy.IsRemoteNewer("3.4-170", "3.4-170", detail));
+        Assert.True(SiteVersionPolicy.IsRemoteNewer("3.4-169", "3.4-170", detail));
+        Assert.True(SiteVersionPolicy.IsRemoteNewer("5.2.0.1314.0063", "3.4-170", detail));
     }
 
     [Theory]

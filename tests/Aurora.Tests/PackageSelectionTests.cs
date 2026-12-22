@@ -49,6 +49,9 @@ public sealed class PackageSelectionTests
     [InlineData("Demo.Windows.Lite.zip", "Demo.Windows.Full.zip", null)]
     [InlineData("Demo_ML_win.zip", "Demo.Linux.zip", null)]
     [InlineData("Demo.zip", "Demo.Windows.zip", "Demo.Windows.zip")]
+    [InlineData("Demo.zip", "Other.Windows.zip", "Demo.zip")]
+    [InlineData("Demo.zip", "DemoTools.Windows.zip", "Demo.zip")]
+    [InlineData("Demo.zip", "DemoBar.Windows.zip", "Demo.zip")]
     [InlineData("Other.zip", "Demo.zip", "Demo.zip")]
     [InlineData("Demo.MacOS.zip", "Demo.zip", "Demo.zip")]
     public void SelectZipDeclinesAmbiguousOrIncompatibleFiles(string first, string second, string? expected)
@@ -203,6 +206,19 @@ public sealed class PackageSelectionTests
         Assert.False(result.Success);
         Assert.Contains("版本", result.Message);
         Assert.Empty(game.Mods().Scan());
+    }
+
+    [Fact]
+    public void RemoteDetailCanRequireExplicitVersionSelection()
+    {
+        var mod = new RemoteMod("test", "mod", "mod", "Mod", null, null, null, [], null, null, 0, 0, null, null, ModLoader.Umm);
+        var detail = new RemoteModDetail(mod, null,
+            [new("0023", null, null, false, [], null), new("0022", null, null, false, [], null)],
+            AllowDefaultVersion: false);
+        Assert.Null(detail.FindVersion());
+        Assert.Equal("0023", detail.FindVersion("0023")?.VersionId);
+        detail = detail with { AllowDefaultVersion = true };
+        Assert.Equal("0023", detail.FindVersion()?.VersionId);
     }
 
     [Theory]

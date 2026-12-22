@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.IO;
 using System.Reflection;
 using System.Text;
+using System.Text.Json;
 
 namespace AdofaiModManager.Services;
 
@@ -98,7 +99,7 @@ public sealed class LoaderService
             LoaderDllExists = File.Exists(loaderDll),
             HasManagedComponents = LoaderFiles.Any(name => File.Exists(Path.Combine(LoaderPath, name))),
             LoaderVersion = ReadLoaderVersion(loaderDll),
-            WinhttpExists = File.Exists(WinhttpPath) && WinhttpLooksLikeOurs(configIsOurs),
+            WinhttpExists = File.Exists(WinhttpPath) && WinhttpLooksLikeOurs(),
             DoorstopConfigExists = configIsOurs,
             Is64BitGame = Is64BitExecutable(ExecutablePath),
             LegacyBackups = legacy,
@@ -126,18 +127,19 @@ public sealed class LoaderService
 
         // 所有前置检查都要在第一次写入之前做完：以前先复制了 UnityModManager.dll 才发现缺注入组件，
         // 游戏里会留下"新的 UMM + 旧的注入器"
-        if (!File.Exists(Path.Combine(kernelDirectory, "UnityModManager.dll")))
-        {
-            return new InstallResult(false, "内核缺少 UnityModManager.dll，不是有效的内核包。");
-        }
-
         var is64 = Is64BitExecutable(ExecutablePath);
-        var winhttpSource = Path.Combine(kernelDirectory, is64 ? "winhttp_x64.dll" : "winhttp_x86.dll");
-        if (!File.Exists(winhttpSource))
+        if (ValidateKernelDirectory(kernelDirectory, is64) is { } invalid)
         {
-            return new InstallResult(false, $"内核缺少注入组件：{Path.GetFileName(winhttpSource)}");
+            return new InstallResult(false, invalid);
         }
 
+        var winhttpSource = Path.Combine(kernelDirectory, is64 ? "winhttp_x64.dll" : "winhttp_x86.dll");
+
+        using var writeLease = LaunchGate.TryEnterWrite(out var gameRunning);
+        if (writeLease is null)
+        {
+            return new InstallResult(false, gameRunning ? SteamGameLocator.GameRunningMessage : LaunchGate.StartingMessage);
+        }
         using var criticalWork = CriticalWork.Begin("安装或修复 UMM 加载器");
 
         try
@@ -147,18 +149,24 @@ public sealed class LoaderService
             // 不是 Aurora 装的就先备份，卸载 UMM 加载器时再恢复。必须在任何写入之前判断。
             var backedUp = new List<string>();
             var configIsOurs = File.Exists(DoorstopConfigPath) && DoorstopConfigLooksLikeOurs();
+            var (_, backups) = ReadBackupManifest();
+            var winhttpBackup = backups?.WinhttpBackup;
+            var doorstopBackup = backups?.DoorstopBackup;
 
-            if (File.Exists(WinhttpPath) && !WinhttpLooksLikeOurs(configIsOurs))
+            if (File.Exists(WinhttpPath) && !WinhttpLooksLikeOurs())
             {
-                backedUp.Add(BackupForeignFile(WinhttpPath));
+                winhttpBackup = BackupForeignFile(WinhttpPath);
+                backedUp.Add(winhttpBackup);
             }
 
             if (File.Exists(DoorstopConfigPath) && !configIsOurs)
             {
-                backedUp.Add(BackupForeignFile(DoorstopConfigPath));
+                doorstopBackup = BackupForeignFile(DoorstopConfigPath);
+                backedUp.Add(doorstopBackup);
             }
 
             Directory.CreateDirectory(LoaderPath);
+            WriteBackupManifest(winhttpBackup, doorstopBackup);
 
             foreach (var name in LoaderFiles)
             {
@@ -217,6 +225,122 @@ public sealed class LoaderService
     /// <summary>部署时记录 winhttp 哈希的文件（放在 UnityModManager 目录里，卸载时一起删掉）。</summary>
     private string DeployMarkerPath => Path.Combine(LoaderPath, "aurora-winhttp.sha256");
 
+    private string BackupManifestPath => Path.Combine(LoaderPath, "aurora-loader-backups.json");
+
+    private sealed class LoaderBackups
+    {
+        public string? WinhttpBackup { get; set; }
+        public string? DoorstopBackup { get; set; }
+    }
+
+    private (bool Exists, LoaderBackups? Data) ReadBackupManifest()
+    {
+        if (!File.Exists(BackupManifestPath)) return (false, null);
+        try
+        {
+            return (true, JsonSerializer.Deserialize<LoaderBackups>(File.ReadAllText(BackupManifestPath)));
+        }
+        catch
+        {
+            return (true, null);
+        }
+    }
+
+    private void WriteBackupManifest(string? winhttpBackup, string? doorstopBackup)
+    {
+        if (string.IsNullOrWhiteSpace(winhttpBackup) && string.IsNullOrWhiteSpace(doorstopBackup))
+        {
+            return;
+        }
+
+        var temp = BackupManifestPath + $".{Guid.NewGuid():N}.tmp";
+        try
+        {
+            File.WriteAllText(temp, JsonSerializer.Serialize(new LoaderBackups
+            {
+                WinhttpBackup = winhttpBackup,
+                DoorstopBackup = doorstopBackup,
+            }), new UTF8Encoding(false));
+            File.Move(temp, BackupManifestPath, overwrite: true);
+        }
+        finally
+        {
+            if (File.Exists(temp)) File.Delete(temp);
+        }
+    }
+
+    private string UnresolvedBackupManifestPath => Path.Combine(GamePath, "aurora-loader-backups.unresolved.json");
+
+    private void KeepUnresolvedBackupManifest()
+    {
+        try
+        {
+            if (!File.Exists(BackupManifestPath)) return;
+            File.Copy(BackupManifestPath, UnresolvedBackupManifestPath, overwrite: true);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            AppPaths.AppendDebugLog($"[loader] 无法保留未恢复的备份记录：{ex.Message}");
+        }
+    }
+
+    private string? ResolveBackupFile(string? name)
+    {
+        if (string.IsNullOrWhiteSpace(name) ||
+            !string.Equals(Path.GetFileName(name), name, StringComparison.Ordinal))
+        {
+            return null;
+        }
+
+        var path = Path.Combine(GamePath, name);
+        return File.Exists(path) ? path : null;
+    }
+
+    /// <summary>部署所需组件校验；导入内核缓存和真正部署前共用，避免不完整包覆盖可用缓存。</summary>
+    internal static string? ValidateKernelDirectory(string kernelDirectory, bool is64Bit)
+    {
+        var unity = Path.Combine(kernelDirectory, "UnityModManager.dll");
+        if (!File.Exists(unity) || new FileInfo(unity).Length == 0)
+        {
+            return "内核缺少有效的 UnityModManager.dll，不是有效的内核包。";
+        }
+
+        var winhttp = is64Bit ? "winhttp_x64.dll" : "winhttp_x86.dll";
+        var proxy = Path.Combine(kernelDirectory, winhttp);
+        if (!File.Exists(proxy))
+        {
+            return $"内核缺少注入组件：{winhttp}";
+        }
+        if (!IsValidNativePe(proxy, is64Bit))
+        {
+            return $"内核的注入组件无效：{winhttp}";
+        }
+
+        return null;
+    }
+
+    internal static bool IsValidNativePe(string path, bool is64Bit)
+    {
+        try
+        {
+            using var stream = File.OpenRead(path);
+            if (stream.Length < 0x40) return false;
+            using var reader = new BinaryReader(stream);
+            if (reader.ReadUInt16() != 0x5A4D) return false;
+            stream.Position = 0x3C;
+            var peOffset = reader.ReadInt32();
+            if (peOffset <= 0 || peOffset + 6 > stream.Length) return false;
+            stream.Position = peOffset;
+            if (reader.ReadUInt32() != 0x00004550) return false;
+            var machine = reader.ReadUInt16();
+            return is64Bit ? machine is 0x8664 or 0xAA64 : machine == 0x14C;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
     private void CheckLoaderPaths()
     {
         // Steam 库可以是目录联接，但不允许加载器的子目录把写入或删除引向另一个实例。
@@ -224,7 +348,7 @@ public sealed class LoaderService
         [
             Path.Combine(GamePath, DataFolderName), ManagedPath, LoaderPath, WinhttpPath, DoorstopConfigPath,
             .. LoaderFiles.Select(name => Path.Combine(LoaderPath, name)),
-            Path.Combine(LoaderPath, "Config.xml"), DeployMarkerPath,
+            Path.Combine(LoaderPath, "Config.xml"), DeployMarkerPath, BackupManifestPath,
         ];
         foreach (var path in paths)
         {
@@ -243,6 +367,7 @@ public sealed class LoaderService
             File.Delete(config);
         foreach (var name in LoaderFiles) File.Delete(Path.Combine(LoaderPath, name));
         File.Delete(DeployMarkerPath);
+        File.Delete(BackupManifestPath);
         if (!Directory.EnumerateFileSystemEntries(LoaderPath).Any()) Directory.Delete(LoaderPath);
     }
 
@@ -252,7 +377,7 @@ public sealed class LoaderService
         var backup = path + ".amm-backup";
         if (File.Exists(backup))
         {
-            backup = $"{path}.amm-backup-{DateTime.Now:yyyyMMddHHmmss}";
+            backup = $"{path}.amm-backup-{DateTime.Now:yyyyMMddHHmmss}-{Guid.NewGuid():N}";
         }
 
         File.Copy(path, backup, false);
@@ -273,6 +398,11 @@ public sealed class LoaderService
             return new InstallResult(false, SteamGameLocator.GameRunningMessage);
         }
 
+        using var writeLease = LaunchGate.TryEnterWrite(out var gameRunning);
+        if (writeLease is null)
+        {
+            return new InstallResult(false, gameRunning ? SteamGameLocator.GameRunningMessage : LaunchGate.StartingMessage);
+        }
         using var criticalWork = CriticalWork.Begin("卸载 UMM 加载器");
 
         try
@@ -286,7 +416,10 @@ public sealed class LoaderService
             // 一律删掉会把别人的加载器搞坏。
             // 归属要在删任何东西之前一起判断（winhttp 的判断要参考 doorstop_config，也要读 UnityModManager 目录里的哈希记录）。
             var configIsOurs = File.Exists(DoorstopConfigPath) && DoorstopConfigLooksLikeOurs();
-            var winhttpIsOurs = File.Exists(WinhttpPath) && WinhttpLooksLikeOurs(configIsOurs);
+            var winhttpIsOurs = File.Exists(WinhttpPath) && WinhttpLooksLikeOurs();
+            var (manifestExists, backups) = ReadBackupManifest();
+            var manifestCorrupt = manifestExists && backups is null;
+            var manifestUnresolved = manifestCorrupt;
 
             if (File.Exists(DoorstopConfigPath))
             {
@@ -314,13 +447,38 @@ public sealed class LoaderService
                 }
             }
 
-            // 部署时备份的其它加载器文件：只在原位置已经空出来时恢复，不覆盖上面保留下来的文件
+            // 部署时备份的其它加载器文件：有记录时只恢复当前部署记录的备份；
+            // 只有从未写过备份记录的旧版本才允许退回固定后缀 *.amm-backup。
             foreach (var original in new[] { WinhttpPath, DoorstopConfigPath })
             {
-                var backup = original + ".amm-backup";
-                if (!File.Exists(backup))
+                string? backup = null;
+                if (manifestCorrupt)
                 {
+                    kept.Add("代理备份记录损坏，未自动恢复任何历史代理");
                     continue;
+                }
+
+                if (manifestExists)
+                {
+                    var recorded = original == WinhttpPath ? backups!.WinhttpBackup : backups!.DoorstopBackup;
+                    if (string.IsNullOrWhiteSpace(recorded))
+                    {
+                        continue;
+                    }
+
+                    backup = ResolveBackupFile(recorded);
+                    if (backup is null)
+                    {
+                        manifestUnresolved = true;
+                        kept.Add($"{recorded}（记录中的备份不存在，未自动恢复）");
+                        continue;
+                    }
+                }
+                else
+                {
+                    var legacy = original + ".amm-backup";
+                    backup = File.Exists(legacy) ? legacy : null;
+                    if (backup is null) continue;
                 }
 
                 if (File.Exists(original))
@@ -331,6 +489,12 @@ public sealed class LoaderService
 
                 File.Move(backup, original);
                 removed.Add($"（已恢复原 {Path.GetFileName(original)}）");
+            }
+
+            if (manifestUnresolved)
+            {
+                KeepUnresolvedBackupManifest();
+                kept.Add($"未恢复的备份记录已保存为 {Path.GetFileName(UnresolvedBackupManifestPath)}");
             }
 
             if (Directory.Exists(LoaderPath))
@@ -392,7 +556,7 @@ public sealed class LoaderService
     /// winhttp.dll 是不是 Aurora 部署的那份：
     /// 和内置的逐字节比较，或者和部署时记下的哈希一致（资源站 / 本地导入的内核）。
     /// </summary>
-    private bool WinhttpLooksLikeOurs(bool configIsOurs)
+    private bool WinhttpLooksLikeOurs()
     {
         try
         {
@@ -401,12 +565,9 @@ public sealed class LoaderService
             {
                 return string.Equals(File.ReadAllText(DeployMarkerPath).Trim(), Sha256Of(WinhttpPath), StringComparison.OrdinalIgnoreCase);
             }
-            // 早期 Aurora 没有记录哈希，仍需兼容当时安装的资源站内核。
-            if (configIsOurs)
-            {
-                return true;
-            }
 
+            // 没有部署记录的早期安装不再仅凭 doorstop_config 指向 UMM 就当成本身的代理：
+            // 第三方只替换 winhttp.dll、保留配置时，误删代理会破坏其它加载器。未知代理按保守策略保留。
             foreach (var name in new[] { "winhttp_x64.dll", "winhttp_x86.dll" })
             {
                 var candidate = Path.Combine(AppContext.BaseDirectory, "Resources", "UmmLoader", name);

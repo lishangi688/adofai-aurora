@@ -44,10 +44,25 @@ public sealed class LoaderServiceTests
         File.WriteAllText(Path.Combine(dir, "UnityModManager.dll"), "umm");
         if (withWinhttp)
         {
-            File.WriteAllText(Path.Combine(dir, "winhttp_x64.dll"), winhttp);
+            File.WriteAllBytes(Path.Combine(dir, "winhttp_x64.dll"), MinimalPe(is64: true, seed: winhttp.Length));
         }
 
         return dir;
+    }
+
+    private static byte[] MinimalPe(bool is64, int seed)
+    {
+        var bytes = new byte[256];
+        bytes[0] = (byte)'M';
+        bytes[1] = (byte)'Z';
+        BitConverter.GetBytes(0x80).CopyTo(bytes, 0x3C);
+        bytes[0x80] = (byte)'P';
+        bytes[0x81] = (byte)'E';
+        var machine = (ushort)(is64 ? 0x8664 : 0x14C);
+        bytes[0x84] = (byte)(machine & 0xff);
+        bytes[0x85] = (byte)(machine >> 8);
+        bytes[0x86] = (byte)seed;
+        return bytes;
     }
 
     [Fact]
@@ -64,7 +79,7 @@ public sealed class LoaderServiceTests
         Assert.Contains("amm-backup", deploy.Message);
         Assert.Equal("bepinex-winhttp", File.ReadAllText(loader.WinhttpPath + ".amm-backup"));
         Assert.Equal(BepInExConfig, File.ReadAllText(loader.DoorstopConfigPath + ".amm-backup"));
-        Assert.Equal("umm-winhttp", File.ReadAllText(loader.WinhttpPath));
+        Assert.Equal(MinimalPe(true, "umm-winhttp".Length), File.ReadAllBytes(loader.WinhttpPath));
         Assert.Contains("UnityModManager", File.ReadAllText(loader.DoorstopConfigPath));
 
         var uninstall = loader.Uninstall();
@@ -105,23 +120,59 @@ public sealed class LoaderServiceTests
         loader.DeployFromDirectory(MakeKernel(game, winhttp: "newer-winhttp"));
 
         Assert.Empty(Directory.GetFiles(game.Root, "*.amm-backup*"));
-        Assert.Equal("newer-winhttp", File.ReadAllText(loader.WinhttpPath));
+        Assert.Equal(MinimalPe(true, "newer-winhttp".Length), File.ReadAllBytes(loader.WinhttpPath));
     }
 
-    /// <summary>旧版本 Aurora 部署的资源站内核没有哈希记录：doorstop 指向 UMM 时不能把 winhttp 当成别人的。</summary>
     [Fact]
-    public void LegacyUmmSetupWithoutMarker_NotTreatedAsForeign()
+    public void MultipleProxyReplacements_UninstallRestoresMostRecentBackup()
     {
         using var game = new TestGame();
         var loader = new LoaderService(game.Root);
-        File.WriteAllText(loader.WinhttpPath, "old-site-winhttp");
+        File.WriteAllText(loader.WinhttpPath, "proxy-A");
+        File.WriteAllText(loader.DoorstopConfigPath, BepInExConfig);
+
+        Assert.True(loader.DeployFromDirectory(MakeKernel(game)).Success);
+        File.WriteAllText(loader.WinhttpPath, "proxy-B");
+        var second = loader.DeployFromDirectory(MakeKernel(game, winhttp: "second-kernel"));
+        Assert.True(second.Success, second.Message);
+
+        var uninstall = loader.Uninstall();
+        Assert.True(uninstall.Success, uninstall.Message);
+        Assert.Equal("proxy-B", File.ReadAllText(loader.WinhttpPath));
+        Assert.Equal(BepInExConfig, File.ReadAllText(loader.DoorstopConfigPath));
+    }
+
+    [Fact]
+    public void ManifestBackupMissing_DoesNotFallbackToOldBaseBackup()
+    {
+        using var game = new TestGame();
+        var loader = new LoaderService(game.Root);
+        File.WriteAllText(loader.WinhttpPath, "proxy-A");
+        Assert.True(loader.DeployFromDirectory(MakeKernel(game)).Success);
+        File.WriteAllText(loader.WinhttpPath, "proxy-B");
+        Assert.True(loader.DeployFromDirectory(MakeKernel(game, winhttp: "second-kernel")).Success);
+        foreach (var file in Directory.GetFiles(game.Root, "winhttp.dll.amm-backup-*")) File.Delete(file);
+
+        Assert.True(loader.Uninstall().Success);
+
+        Assert.False(File.Exists(loader.WinhttpPath));
+        Assert.True(File.Exists(loader.WinhttpPath + ".amm-backup"));
+        Assert.True(File.Exists(Path.Combine(game.Root, "aurora-loader-backups.unresolved.json")));
+    }
+
+    /// <summary>旧版本没有哈希记录且代理被替换：不能仅凭 doorstop 指向 UMM 就删除代理。</summary>
+    [Fact]
+    public void LegacySetupWithoutMarker_UninstallPreservesReplacementProxy()
+    {
+        using var game = new TestGame();
+        var loader = new LoaderService(game.Root);
+        File.WriteAllText(loader.WinhttpPath, "other-proxy");
         File.WriteAllText(
             loader.DoorstopConfigPath,
             "[General]\nenabled = true\ntarget_assembly = A Dance of Fire and Ice_Data/Managed/UnityModManager/UnityModManager.dll\n");
 
-        loader.DeployFromDirectory(MakeKernel(game));
-
-        Assert.Empty(Directory.GetFiles(game.Root, "*.amm-backup*"));
+        Assert.True(loader.Uninstall().Success);
+        Assert.Equal("other-proxy", File.ReadAllText(loader.WinhttpPath));
     }
 
     /// <summary>F9：内核包缺注入组件时，游戏目录里什么都不写。</summary>

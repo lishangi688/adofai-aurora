@@ -93,8 +93,8 @@ $iscc = @(
 
 if (-not $iscc) {
     Write-Warning '未找到 ISCC.exe（Inno Setup）。请先安装：winget install JRSoftware.InnoSetup'
-    Write-Warning '绿色版已生成，安装包跳过。'
-    exit 0
+    Write-Error '显式请求了 -Installer，但缺少 Inno Setup，无法生成安装版。'
+    exit 1
 }
 
 # 先清掉旧版本的安装包：否则合并包那里按通配符取"第一个"时，
@@ -168,6 +168,11 @@ $hashLines = @(
 }
 [IO.File]::WriteAllText($sumsPath, ($hashLines -join "`n") + "`n", (New-Object System.Text.UTF8Encoding $false))
 Write-Host "    $sumsPath"
+
+$expected = @("dist\Aurora-v$Version-win-x64.zip", "dist\installer\Aurora-Setup-$Version.exe", $allZip, $sumsPath)
+foreach ($path in $expected) {
+    if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { throw "发布产物缺失：$path" }
+}
 
 Write-Host ''
 Write-Host '完成 ✅' -ForegroundColor Green

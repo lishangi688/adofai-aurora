@@ -86,6 +86,29 @@ public sealed class WindowsStorageTests
     }
 
     [Fact]
+    public void WritesAreRefusedWhileGameLaunchIsPending()
+    {
+        using var game = new TestGame();
+        var loader = new LoaderService(game.Root);
+        var modService = game.Mods();
+        game.AddMod("Foo", "Foo", "1.0");
+        var mod = Assert.Single(modService.Scan());
+        LaunchGate.MarkPending(TimeSpan.FromSeconds(10));
+        try
+        {
+            Assert.False(modService.InstallFromZip(game.MakeZip("Foo", "2.0")).Success);
+            Assert.False(modService.Uninstall(mod).Success);
+            Assert.False(modService.SetEnabled(mod, false).Success);
+            Assert.False(loader.DeployFromDirectory(Path.Combine(new KernelService(loader, Path.Combine(game.Root, "kernels")).BundledPath)).Success);
+            Assert.False(loader.Uninstall().Success);
+        }
+        finally
+        {
+            LaunchGate.IsPending(true);
+        }
+    }
+
+    [Fact]
     public void UninstallLoader_PreservesUserFilesAndReinstallRestoresModStates()
     {
         using var game = new TestGame();

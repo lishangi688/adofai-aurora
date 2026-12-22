@@ -68,14 +68,19 @@ public sealed record RemoteMod(
 
 public sealed record RemoteModPage(IReadOnlyList<RemoteMod> Items, int Total, int Page, int PageSize);
 
-public sealed record RemoteModDetail(RemoteMod Mod, string? Description, IReadOnlyList<RemoteVersion> Versions)
+public sealed record RemoteModDetail(
+    RemoteMod Mod, string? Description, IReadOnlyList<RemoteVersion> Versions, bool AllowDefaultVersion = true)
 {
     public RemoteVersion? FindVersion(string? versionId = null)
     {
-        if (string.IsNullOrWhiteSpace(versionId)) versionId = Mod.LatestVersion;
-        return string.IsNullOrWhiteSpace(versionId)
-            ? Versions.FirstOrDefault()
-            : Versions.FirstOrDefault(v => string.Equals(v.VersionId, versionId, StringComparison.OrdinalIgnoreCase));
+        if (string.IsNullOrWhiteSpace(versionId))
+        {
+            if (!AllowDefaultVersion) return null;
+            versionId = Mod.LatestVersion;
+            if (string.IsNullOrWhiteSpace(versionId)) return Versions.FirstOrDefault();
+        }
+
+        return Versions.FirstOrDefault(v => string.Equals(v.VersionId, versionId, StringComparison.OrdinalIgnoreCase));
     }
 }
 

@@ -48,6 +48,9 @@ public partial class OnlineModsPage : Page
     /// <summary>第三方来源的原始详情（安装时要用它解析下载地址）。</summary>
     private RemoteModDetail? _remoteDetail;
 
+    /// <summary>资源站详情按 slug 缓存，列表刷新时复用有效版本列表，避免 LevelLibrary 状态退回旧比较。</summary>
+    private readonly Dictionary<string, ModDetail> _siteDetails = new(StringComparer.OrdinalIgnoreCase);
+
     /// <summary>已安装 mod 按"规范化名字"索引，给第三方来源比对本机状态用。</summary>
     private readonly Dictionary<string, string> _installedByNormalized = new(StringComparer.OrdinalIgnoreCase);
 
@@ -321,7 +324,7 @@ public partial class OnlineModsPage : Page
         }
     }
 
-    private void ApplyLocalState(ModListItem item)
+    private void ApplyLocalState(ModListItem item, ModDetail? detail = null)
     {
         var ummId = AppServices.InstallMap.GetUmmId(item.Id);
 
@@ -347,18 +350,27 @@ public partial class OnlineModsPage : Page
 
         var local = _installedVersions.TryGetValue(matched, out var version) ? version : null;
         var remote = item.LatestVersion?.VersionId;
+        if (detail is null) _siteDetails.TryGetValue(item.Slug, out detail);
 
-        // LevelLibrary 的 00 开头版本是资源包，不是 Mod 本体；列表接口只给最新版本号时，
-        // 不能把它当作 Mod 更新，等详情加载后再用有效的 Mod 版本重新判断。
-        if (SiteVersionPolicy.IsResourcePack(item, remote))
+        if (detail is not null && SiteVersionPolicy.IsLevelLibrary(item.Slug, item.ResourceType))
         {
+            remote = SiteVersionPolicy.EffectiveLatestVersionId(detail);
+            if (string.IsNullOrWhiteSpace(remote))
+            {
+                item.LocalState = "已安装";
+                return;
+            }
+        }
+        else if (SiteVersionPolicy.IsResourcePack(item, remote))
+        {
+            // 详情还没加载时，不能把 00 开头的最新版本当作 Mod 本体更新。
             item.LocalState = "已安装";
             return;
         }
 
         // 版本号写法不同时（例：本地 26w40c / 资源站 26.5.1）不做逐段比较，
         // 只比第一个数字段：能确定更新才标"可更新"，避免误报。
-        item.LocalState = VersionScheme.IsRemoteNewer(local, remote) ? "可更新" : "已安装";
+        item.LocalState = SiteVersionPolicy.IsRemoteNewer(local, remote, detail) ? "可更新" : "已安装";
     }
 
     private Task SearchAsync(int page)
@@ -501,10 +513,36 @@ public partial class OnlineModsPage : Page
 
         // 只给这一页新加的条目拉图标（原来每补一页都把整个列表重新跑一遍，后台补 60 页就是平方级）
         _ = LoadIconsAsync(added);
+        _ = HydrateLevelLibraryDetailsAsync(added);
 
         if (!append && _mods.Count > 0)
         {
             ModList.SelectedIndex = 0;
+        }
+    }
+
+    /// <summary>LevelLibrary 列表接口只有最新版本号；只为该条目补取详情，用于准确显示列表更新状态。</summary>
+    private async Task HydrateLevelLibraryDetailsAsync(IEnumerable<ModListItem> items)
+    {
+        var targets = items
+            .Where(i => SiteVersionPolicy.IsLevelLibrary(i.Slug, i.ResourceType) && !_siteDetails.ContainsKey(i.Slug))
+            .ToList();
+        if (targets.Count == 0 || _remoteSource != null) return;
+        var client = BuildClient(out _);
+        if (client is null) return;
+        foreach (var item in targets)
+        {
+            try
+            {
+                var detail = await Task.Run(() => client.GetModDetailAsync(item.ResourceType ?? "MOD", item.Slug));
+                if (_remoteSource != null) return;
+                _siteDetails[item.Slug] = detail;
+                SyncEffectiveLatestVersion(item, detail);
+            }
+            catch
+            {
+                // 详情失败不阻断列表；下次打开详情会再刷新。
+            }
         }
     }
 
@@ -1432,6 +1470,7 @@ public partial class OnlineModsPage : Page
     /// <summary>把资源站的一条详情铺到右侧（缓存里的旧详情 / 刚拉到的新详情共用）。</summary>
     private async void RenderSiteDetail(ModListItem item, ModDetail detail)
     {
+        _siteDetails[detail.Slug] = detail;
         _detail = detail;
         DetailPanel.DataContext = detail;
         DetailEmpty.Visibility = Visibility.Collapsed;
@@ -1623,24 +1662,32 @@ public partial class OnlineModsPage : Page
         PopulateFiles(VersionCombo.SelectedItem as ModVersion);
     }
 
-    /// <summary>如果列表接口给的最新版本是 LevelLibrary 资源包，打开详情后用有效的 Mod 版本修正卡片状态。</summary>
+    /// <summary>详情加载后用有效的 Mod 版本和版本列表重新判断卡片状态，修正资源包或 3.4-xxx 修订号的误判。</summary>
     private void SyncEffectiveLatestVersion(ModListItem item, ModDetail detail)
     {
         var effective = SiteVersionPolicy.EffectiveLatestVersionId(detail);
-        if (string.IsNullOrWhiteSpace(effective)
-            || string.Equals(effective, item.LatestVersion?.VersionId, StringComparison.OrdinalIgnoreCase))
+        if (string.IsNullOrWhiteSpace(effective))
         {
+            if (SiteVersionPolicy.IsLevelLibrary(detail.Slug, detail.ResourceType))
+            {
+                item.LatestVersion = null;
+                ApplyLocalState(item, detail);
+            }
             return;
         }
 
-        var version = detail.Versions.FirstOrDefault(v =>
-            string.Equals(v.VersionId, effective, StringComparison.OrdinalIgnoreCase));
-        item.LatestVersion = new ModLatestVersion
+        if (!string.Equals(effective, item.LatestVersion?.VersionId, StringComparison.OrdinalIgnoreCase))
         {
-            VersionId = effective,
-            PublishedAt = version?.PublishedAt ?? item.LatestVersion?.PublishedAt,
-        };
-        ApplyLocalState(item);
+            var version = detail.Versions.FirstOrDefault(v =>
+                string.Equals(v.VersionId, effective, StringComparison.OrdinalIgnoreCase));
+            item.LatestVersion = new ModLatestVersion
+            {
+                VersionId = effective,
+                PublishedAt = version?.PublishedAt ?? item.LatestVersion?.PublishedAt,
+            };
+        }
+
+        ApplyLocalState(item, detail);
     }
 
     private void MoreHistory_Click(object sender, RoutedEventArgs e)

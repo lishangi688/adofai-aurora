@@ -23,8 +23,13 @@ public sealed class UpdateCenter
 
     // 清除结果或开始新一轮检查后，先前的网络请求不能再写回旧状态。
     private long _revision;
+    private long _keyRevision;
+    private readonly Dictionary<string, long> _keyRevisions = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, long> _keyCommitted = new(StringComparer.OrdinalIgnoreCase);
+    private int _cacheEpoch;
+    private readonly object _mapLock = new();
 
-    private readonly Dictionary<string, SiteModMatch> _siteMap = new(StringComparer.OrdinalIgnoreCase);
+    private Dictionary<string, SiteModMatch> _siteMap = new(StringComparer.OrdinalIgnoreCase);
 
     private DateTime _siteMapTime = DateTime.MinValue;
 
@@ -170,12 +175,16 @@ public sealed class UpdateCenter
     /// </summary>
     public void InvalidateCaches()
     {
-        _siteMap.Clear();
-        _siteMapTime = DateTime.MinValue;
-        _siteMapFailedTime = DateTime.MinValue;
+        lock (_mapLock)
+        {
+            Interlocked.Increment(ref _cacheEpoch);
+            _siteMap = new Dictionary<string, SiteModMatch>(StringComparer.OrdinalIgnoreCase);
+            _siteMapTime = DateTime.MinValue;
+            _siteMapFailedTime = DateTime.MinValue;
 
-        _remoteMap.Clear();
-        _remoteMapTime = DateTime.MinValue;
+            _remoteMap = new Dictionary<string, List<(IRemoteSource Source, RemoteMod Mod)>>(StringComparer.OrdinalIgnoreCase);
+            _remoteMapTime = DateTime.MinValue;
+        }
 
         ApiCache.Clear();
         SourceCache.Clear();
@@ -191,22 +200,28 @@ public sealed class UpdateCenter
         // 用户在设置里关掉了默认站点：既不拉它的 mod 列表，也不参与更新比对
         if (!RemoteSources.IsSiteEnabled())
         {
-            _siteMap.Clear();
-            _siteMapTime = DateTime.MinValue;
+            lock (_mapLock)
+            {
+                _siteMap = new Dictionary<string, SiteModMatch>(StringComparer.OrdinalIgnoreCase);
+                _siteMapTime = DateTime.MinValue;
+            }
             return;
         }
 
-        if (!force &&
-            _siteMap.Count > 0 &&
-            DateTime.UtcNow - _siteMapTime < SiteMapTtl)
+        lock (_mapLock)
         {
-            return;
-        }
+            if (!force &&
+                _siteMap.Count > 0 &&
+                DateTime.UtcNow - _siteMapTime < SiteMapTtl)
+            {
+                return;
+            }
 
-        // 刚失败过（断网 / 站点挂了）：1 分钟内不再重试，免得每次切回「已安装」页都卡一次超时
-        if (!force && DateTime.UtcNow - _siteMapFailedTime < TimeSpan.FromMinutes(1))
-        {
-            return;
+            // 刚失败过（断网 / 站点挂了）：1 分钟内不再重试，免得每次切回「已安装」页都卡一次超时
+            if (!force && DateTime.UtcNow - _siteMapFailedTime < TimeSpan.FromMinutes(1))
+            {
+                return;
+            }
         }
 
         var client = BuildSiteClient();
@@ -215,21 +230,25 @@ public sealed class UpdateCenter
             return;
         }
 
+        int epoch;
+        lock (_mapLock) epoch = _cacheEpoch;
         var map = await TryFetchSiteVersionsAsync(client, ct);
         ct.ThrowIfCancellationRequested();
-        if (map is null || map.Count == 0)
+        lock (_mapLock)
         {
-            _siteMapFailedTime = DateTime.UtcNow;
-            return;
-        }
+            if (epoch != _cacheEpoch)
+            {
+                return; // 请求期间缓存被手动刷新，旧请求不能写回旧映射
+            }
+            if (map is null || map.Count == 0)
+            {
+                _siteMapFailedTime = DateTime.UtcNow;
+                return;
+            }
 
-        _siteMap.Clear();
-        foreach (var pair in map)
-        {
-            _siteMap[pair.Key] = pair.Value;
+            _siteMap = map;
+            _siteMapTime = DateTime.UtcNow;
         }
-
-        _siteMapTime = DateTime.UtcNow;
         Changed?.Invoke();
     }
 
@@ -247,10 +266,15 @@ public sealed class UpdateCenter
     {
         ct.ThrowIfCancellationRequested();
         long revision;
-        lock (_resultsLock) revision = ++_revision;
+        Dictionary<string, long> keySnapshot;
+        lock (_resultsLock)
+        {
+            revision = ++_revision;
+            keySnapshot = new Dictionary<string, long>(_keyCommitted, StringComparer.OrdinalIgnoreCase);
+        }
         if (mods.Count == 0)
         {
-            PublishResults(revision, []);
+            PublishResults(revision, keySnapshot, []);
             return;
         }
 
@@ -304,18 +328,33 @@ public sealed class UpdateCenter
         }));
 
         ct.ThrowIfCancellationRequested();
-        PublishResults(revision, results);
+        PublishResults(revision, keySnapshot, results);
         AppPaths.AppendDebugLog($"[check] 完成（{stopwatch.ElapsedMilliseconds}ms）");
     }
 
-    private void PublishResults(long revision, (string Key, UpdateCheckResult Result)[] results)
+    private void PublishResults(
+        long revision, Dictionary<string, long> keySnapshot, (string Key, UpdateCheckResult Result)[] results)
     {
         // 整批提交，取消时保留上次完整结果，同时剔除已被外部工具移除的目录。
+        // 批量检查期间被单条强制刷新过的键保留单条结果，不被旧批量覆盖。
         lock (_resultsLock)
         {
             if (revision != _revision) return;
+            var next = new Dictionary<string, UpdateCheckResult>(StringComparer.OrdinalIgnoreCase);
+            foreach (var (key, value) in _results)
+            {
+                var before = keySnapshot.TryGetValue(key, out var ticket) ? ticket : 0;
+                var current = _keyCommitted.TryGetValue(key, out var now) ? now : 0;
+                if (current != before) next[key] = value;
+            }
+            foreach (var (key, result) in results)
+            {
+                var before = keySnapshot.TryGetValue(key, out var ticket) ? ticket : 0;
+                var current = _keyCommitted.TryGetValue(key, out var now) ? now : 0;
+                if (current == before) next[key] = result;
+            }
             _results.Clear();
-            foreach (var (key, result) in results) _results[key] = result;
+            foreach (var pair in next) _results[pair.Key] = pair.Value;
             HasChecked = true;
             Recount();
         }
@@ -327,7 +366,13 @@ public sealed class UpdateCenter
     {
         ct.ThrowIfCancellationRequested();
         long revision;
-        lock (_resultsLock) revision = _revision;
+        long keyRevision;
+        lock (_resultsLock)
+        {
+            revision = _revision;
+            keyRevision = ++_keyRevision;
+            _keyRevisions[mod.UpdateKey] = keyRevision;
+        }
         if (forceRefresh)
         {
             InvalidateCaches();
@@ -343,8 +388,14 @@ public sealed class UpdateCenter
         ct.ThrowIfCancellationRequested();
         lock (_resultsLock)
         {
-            if (revision != _revision) return result;
+            if (revision != _revision ||
+                !_keyRevisions.TryGetValue(mod.UpdateKey, out var current) ||
+                current != keyRevision)
+            {
+                return result;
+            }
             _results[mod.UpdateKey] = result;
+            _keyCommitted[mod.UpdateKey] = keyRevision;
         }
 
         Recount();
@@ -433,7 +484,7 @@ public sealed class UpdateCenter
 
     private static readonly TimeSpan RemoteMapFailureTtl = TimeSpan.FromMinutes(1);
 
-    private readonly Dictionary<string, List<(IRemoteSource Source, RemoteMod Mod)>> _remoteMap = new(StringComparer.OrdinalIgnoreCase);
+    private Dictionary<string, List<(IRemoteSource Source, RemoteMod Mod)>> _remoteMap = new(StringComparer.OrdinalIgnoreCase);
 
     private DateTime _remoteMapTime = DateTime.MinValue;
 
@@ -442,14 +493,19 @@ public sealed class UpdateCenter
     /// 各源适配器自带 HTTP 缓存，所以反复调用只会在过期后真正联网；
     /// 某个源连不上就跳过（不影响其它源，也不影响资源站/GitHub 的结果）。
     /// </summary>
-    private async Task<Dictionary<string, List<(IRemoteSource Source, RemoteMod Mod)>>> GetRemoteMapAsync(CancellationToken ct)
+    private async Task<IReadOnlyDictionary<string, List<(IRemoteSource Source, RemoteMod Mod)>>> GetRemoteMapAsync(CancellationToken ct)
     {
         // 拉成功的结果缓存 10 分钟；全部失败（断网）也要记住 1 分钟 ——
         // 否则"检查全部"时每个 mod 都会把所有第三方源重新请求一遍，每个源最多等 30 秒
-        var ttl = _remoteMap.Count > 0 ? RemoteMapTtl : RemoteMapFailureTtl;
-        if (DateTime.UtcNow - _remoteMapTime < ttl)
+        int epoch;
+        lock (_mapLock)
         {
-            return _remoteMap;
+            var ttl = _remoteMap.Count > 0 ? RemoteMapTtl : RemoteMapFailureTtl;
+            if (DateTime.UtcNow - _remoteMapTime < ttl)
+            {
+                return _remoteMap;
+            }
+            epoch = _cacheEpoch;
         }
 
         var map = new Dictionary<string, List<(IRemoteSource Source, RemoteMod Mod)>>(StringComparer.OrdinalIgnoreCase);
@@ -497,18 +553,21 @@ public sealed class UpdateCenter
             }
         }
 
-        if (map.Count > 0)
+        lock (_mapLock)
         {
-            _remoteMap.Clear();
-            foreach (var pair in map)
+            if (epoch != _cacheEpoch)
             {
-                _remoteMap[pair.Key] = pair.Value;
+                return _remoteMap; // 请求期间缓存被手动刷新，不能写回旧映射
             }
-        }
+            if (map.Count > 0)
+            {
+                _remoteMap = map;
+            }
 
-        // 失败时保留上一次成功的映射（如果有），只是推迟下一次重试
-        _remoteMapTime = DateTime.UtcNow;
-        return _remoteMap;
+            // 失败时保留上一次成功的映射（如果有），只是推迟下一次重试
+            _remoteMapTime = DateTime.UtcNow;
+            return _remoteMap;
+        }
     }
 
     internal static async Task<List<RemoteMod>> ReadCatalogAsync(

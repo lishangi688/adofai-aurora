@@ -5,9 +5,6 @@ namespace AdofaiModManager.Services;
 /// <summary>首页和 UMM 页共用启动状态；在 UI 线程发起请求，后台核对目录和进程。</summary>
 internal static class GameLaunch
 {
-    private static bool _starting;
-    private static long _pendingUntil;
-
     internal static bool IsSteamInstall(string path)
     {
         try
@@ -17,21 +14,20 @@ internal static class GameLaunch
         catch { return false; }
     }
 
-    internal static bool IsPending(bool running)
-    {
-        if (running) _pendingUntil = 0;
-        return _starting || Environment.TickCount64 < _pendingUntil;
-    }
+    internal static bool IsPending(bool running) => LaunchGate.IsPending(running);
 
     /// <returns>已发出启动请求时为 true；游戏已经运行时为 false。</returns>
     internal static async Task<bool> StartAsync(LoaderService loader, bool steam)
     {
-        if (IsPending(false)) throw new InvalidOperationException("游戏正在启动，请稍候。");
-        if (AppServices.InstanceBusy) throw new InvalidOperationException("请等待当前文件操作完成后再启动游戏。");
-        using var lease = AppServices.HoldInstance();
-        _starting = true;
+        if (!LaunchGate.TryBeginStart(out var running)) return false;
         try
         {
+            if (AppServices.InstanceBusy)
+            {
+                LaunchGate.SetStarting(false);
+                throw new InvalidOperationException("请等待当前文件操作完成后再启动游戏。");
+            }
+            using var lease = AppServices.HoldInstance();
             var started = await Task.Run(() =>
             {
                 if (SteamGameLocator.IsGameRunning()) return false;
@@ -40,9 +36,9 @@ internal static class GameLaunch
                 if (steam) loader.LaunchGame(); else loader.LaunchGameDirectly();
                 return true;
             });
-            if (started) _pendingUntil = Environment.TickCount64 + 12000;
+            if (started) LaunchGate.MarkPending(TimeSpan.FromSeconds(12));
             return started;
         }
-        finally { _starting = false; }
+        finally { LaunchGate.SetStarting(false); }
     }
 }

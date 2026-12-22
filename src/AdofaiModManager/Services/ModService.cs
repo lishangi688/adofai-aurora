@@ -186,6 +186,11 @@ public sealed class ModService
             return new InstallResult(false, SteamGameLocator.GameRunningMessage);
         }
 
+        using var writeLease = LaunchGate.TryEnterWrite(out var gameRunning);
+        if (writeLease is null)
+        {
+            return new InstallResult(false, gameRunning ? SteamGameLocator.GameRunningMessage : LaunchGate.StartingMessage);
+        }
         using var criticalWork = CriticalWork.Begin("安装或更新 Mod");
 
         string? staging = null;
@@ -273,18 +278,28 @@ public sealed class ModService
                                  string.Equals(f, targetDir, SteamGameLocator.PathComparison))
                              ?? oldFolders.FirstOrDefault();
 
+            string? recoveryDir = null;
+            var conflictCount = 0;
             if (baseFolder is not null && Directory.Exists(baseFolder))
             {
                 // 旧目录可能有几十 GB 的 Workspace / 渲染缓存：硬链接进暂存目录，避免整份复制。
                 // 只有文件系统不支持硬链接时才退回复制。
-                MergePreviousFiles(baseFolder, staging);
+                string? ignoredRecovery = null;
+                MergePreviousFiles(baseFolder, staging, ref ignoredRecovery, null, preserveConflicts: false);
             }
 
-            // 新包和基础文件夹里都没有 Settings.xml 时，沿用其它重复文件夹里的那份，避免更新后 mod 设置被重置
-            var stagedSettings = Path.Combine(staging, "Settings.xml");
-            if (!File.Exists(stagedSettings) && TryReadPreviousSettings(oldFolders) is { } previousSettings)
+            // 其它重复文件夹里的独有文件也要合并；与基础/新包同名但内容不同的文件不能静默丢弃，
+            // 统一保留到 .aurora-recovered-* 让用户确认。
+            foreach (var folder in oldFolders)
             {
-                File.WriteAllBytes(stagedSettings, previousSettings);
+                if (baseFolder is not null &&
+                    string.Equals(folder, baseFolder, SteamGameLocator.PathComparison))
+                {
+                    continue;
+                }
+
+                conflictCount += MergePreviousFiles(
+                    folder, staging, ref recoveryDir, Path.GetFileName(folder), preserveConflicts: true);
             }
 
             // 完成标记：合并全部完成后才写，随整个目录一起改名就位。
@@ -329,9 +344,12 @@ public sealed class ModService
             }
 
             var restored = oldFolders.Count > 1 ? $"（已合并 {oldFolders.Count - 1} 个重复文件夹）" : string.Empty;
+            var recovered = recoveryDir is null
+                ? string.Empty
+                : $"；{conflictCount} 个冲突文件已保留到 Mods{Path.DirectorySeparatorChar}{Path.GetFileName(recoveryDir)}";
             return new InstallResult(
                 true,
-                $"已安装 {info.DisplayName ?? info.Id} {info.Version}。{restored}",
+                $"已安装 {info.DisplayName ?? info.Id} {info.Version}。{restored}{recovered}",
                 info.Id);
         }
         catch (InvalidDataException)
@@ -481,8 +499,10 @@ public sealed class ModService
         try
         {
             var folders = Directory.GetDirectories(ModsPath, TempFolderPrefix + "*");
-            if (folders.Length == 0 || SteamGameLocator.IsGameRunning()) return;
-
+            if (folders.Length == 0) return;
+            using var writeLease = LaunchGate.TryEnterWrite(out _);
+            if (writeLease is null) return;
+            using var cleanupWork = CriticalWork.Begin("恢复或清理 Mod 安装目录");
             foreach (var dir in folders)
             {
                 var name = Path.GetFileName(dir);
@@ -549,6 +569,16 @@ public sealed class ModService
             }
             if (current != null && File.Exists(Path.Combine(target, CompleteMarkerName)))
             {
+                // 同一个事务可能留下多份备份。不能因为目标已有完成标记就直接删掉其它备份：
+                // 独有文件要合并进目标，冲突文件另存到 .aurora-recovered-*。
+                string? recoveryDir = null;
+                var conflicts = MergePreviousFiles(backupDir, target, ref recoveryDir, Path.GetFileName(backupDir), preserveConflicts: true);
+                if (recoveryDir != null)
+                {
+                    var conflictNote = $"「{current.DisplayName ?? id}」恢复时发现 {conflicts} 个重复文件夹冲突文件，"
+                                       + $"已保留到 Mods{Path.DirectorySeparatorChar}{Path.GetFileName(recoveryDir)}。";
+                    lock (RecoveryNotes) RecoveryNotes.Add(conflictNote);
+                }
                 TryDeleteDirectory(backupDir);
                 return;
             }
@@ -628,9 +658,15 @@ public sealed class ModService
         }
     }
 
-    /// <summary>保留旧版的配置、工作区等文件。新包已有的文件优先，清单和完成标记始终用新版本的。</summary>
-    private static void MergePreviousFiles(string source, string target)
+    /// <summary>
+    /// 保留旧版的配置、工作区等文件。目标已有的文件默认优先（新包或基础目录），
+    /// preserveConflicts 为 true 时，同名但内容不同的旧文件会保留到恢复目录并计入返回值。
+    /// </summary>
+    private int MergePreviousFiles(
+        string source, string target, ref string? recoveryDir, string? recoveryLabel, bool preserveConflicts)
     {
+        var conflicts = 0;
+        var root = Path.GetFullPath(source);
         // 逐层检查链接，避免递归进入外部目录或陷入循环。软链接可能是用户的工作区，不能直接丢弃。
         var pending = new Stack<(DirectoryInfo Source, string Target)>();
         pending.Push((new DirectoryInfo(source), target));
@@ -651,14 +687,53 @@ public sealed class ModService
                 }
 
                 var destination = Path.Combine(current.Target, entry.Name);
+                if (Directory.Exists(destination) && new DirectoryInfo(destination).LinkTarget is not null)
+                {
+                    throw new IOException($"目标目录中有符号链接，已停止合并：{destination}");
+                }
+
+                if (File.Exists(destination) && new FileInfo(destination).LinkTarget is not null)
+                {
+                    throw new IOException($"目标文件是符号链接，已停止合并：{destination}");
+                }
+
                 if (entry is DirectoryInfo dir)
                 {
+                    if (File.Exists(destination))
+                    {
+                        throw new IOException($"目标位置已有同名文件，无法合并目录：{destination}");
+                    }
+
                     Directory.CreateDirectory(destination);
                     pending.Push((dir, destination));
                     continue;
                 }
 
-                if (File.Exists(destination) || TryCreateHardLink(destination, entry.FullName))
+                if (Directory.Exists(destination))
+                {
+                    throw new IOException($"目标位置已有同名目录，无法合并文件：{destination}");
+                }
+
+                if (File.Exists(destination))
+                {
+                    if (!preserveConflicts || FilesEqual(entry.FullName, destination))
+                    {
+                        continue;
+                    }
+
+                    recoveryDir ??= Path.Combine(ModsPath, $"{TempFolderPrefix}recovered-{Guid.NewGuid():N}");
+                    var relative = Path.GetRelativePath(root, entry.FullName);
+                    var saved = Path.Combine(recoveryDir, recoveryLabel ?? "duplicate", relative);
+                    Directory.CreateDirectory(Path.GetDirectoryName(saved)!);
+                    if (!TryCreateHardLink(saved, entry.FullName) && !File.Exists(saved))
+                    {
+                        File.Copy(entry.FullName, saved, overwrite: true);
+                    }
+                    conflicts++;
+                    continue;
+                }
+
+                if (TryCreateHardLink(destination, entry.FullName))
                 {
                     continue;
                 }
@@ -672,6 +747,16 @@ public sealed class ModService
                 File.Copy(entry.FullName, destination);
             }
         }
+
+        return conflicts;
+    }
+
+    private static bool FilesEqual(string first, string second)
+    {
+        var left = new FileInfo(first);
+        var right = new FileInfo(second);
+        if (left.Length != right.Length) return false;
+        return string.Equals(ComputeSha256(first), ComputeSha256(second), StringComparison.OrdinalIgnoreCase);
     }
 
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
@@ -839,6 +924,11 @@ public sealed class ModService
         string? expectedSha256,
         Func<HttpResponseMessage, string?>? validateResponse)
     {
+        using var writeLease = LaunchGate.TryEnterWrite(out var gameRunning);
+        if (writeLease is null)
+        {
+            return new InstallResult(false, gameRunning ? SteamGameLocator.GameRunningMessage : LaunchGate.StartingMessage);
+        }
         using var criticalWork = CriticalWork.Begin("下载并安装 Mod");
 
         // 在拿到互斥锁且登记关键操作后离开 UI 线程。后续哈希、解压和旧目录合并
@@ -1020,6 +1110,11 @@ public sealed class ModService
             return new InstallResult(false, SteamGameLocator.GameRunningMessage);
         }
 
+        using var writeLease = LaunchGate.TryEnterWrite(out var gameRunning);
+        if (writeLease is null)
+        {
+            return new InstallResult(false, gameRunning ? SteamGameLocator.GameRunningMessage : LaunchGate.StartingMessage);
+        }
         using var criticalWork = CriticalWork.Begin("卸载 Mod");
 
         try
@@ -1053,6 +1148,11 @@ public sealed class ModService
             return new InstallResult(false, SteamGameLocator.GameRunningMessage);
         }
 
+        using var writeLease = LaunchGate.TryEnterWrite(out var gameRunning);
+        if (writeLease is null)
+        {
+            return new InstallResult(false, gameRunning ? SteamGameLocator.GameRunningMessage : LaunchGate.StartingMessage);
+        }
         using var criticalWork = CriticalWork.Begin("切换 Mod 启用状态");
 
         try

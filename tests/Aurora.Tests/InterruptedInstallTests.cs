@@ -151,6 +151,26 @@ public sealed class InterruptedInstallTests
     }
 
     [Fact]
+    public void Recovery_MultipleBackupsForSameMod_PreservesUniqueAndConflictingFiles()
+    {
+        using var game = new TestGame();
+        game.AddMod(OldBackupName(), "Foo", "1.0", ("one.txt", "1"), ("same.txt", "first"));
+        game.AddMod(OldBackupName(), "Foo", "1.0", ("two.txt", "2"), ("same.txt", "second"));
+
+        var mods = game.Mods().Scan();
+
+        Assert.Single(mods);
+        Assert.Equal("1", game.Read("Foo", "one.txt"));
+        Assert.Equal("2", game.Read("Foo", "two.txt"));
+        var recovered = Assert.Single(game.TempFolders(".aurora-recovered-*"));
+        var saved = Directory.GetFiles(recovered, "same.txt", SearchOption.AllDirectories).Select(File.ReadAllText).ToList();
+        var values = new[] { game.Read("Foo", "same.txt") }.Concat(saved).OrderBy(x => x).ToList();
+        Assert.Equal(["first", "second"], values);
+        Assert.Empty(game.TempFolders(".aurora-old-*"));
+        ModService.TakeRecoveryNotes();
+    }
+
+    [Fact]
     public void UnknownTempPrefix_IsKept()
     {
         using var game = new TestGame();

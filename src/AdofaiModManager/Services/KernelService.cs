@@ -33,6 +33,7 @@ public sealed class KernelService
     ];
 
     private readonly LoaderService _loader;
+    private readonly object _kernelLock = new();
 
     /// <summary>软件内置的稳定内核目录。</summary>
     public string BundledPath { get; } =
@@ -52,6 +53,11 @@ public sealed class KernelService
     /// <summary>内置 + 本地已下载 / 备份的全部内核。</summary>
     public IReadOnlyList<KernelInfo> GetLocalKernels()
     {
+        lock (_kernelLock) return GetLocalKernelsCore();
+    }
+
+    private IReadOnlyList<KernelInfo> GetLocalKernelsCore()
+    {
         var list = new List<KernelInfo>();
 
         var bundled = GetBundled();
@@ -62,12 +68,14 @@ public sealed class KernelService
 
         try
         {
+            RecoverKernelBackups();
             if (Directory.Exists(KernelsRoot))
             {
                 foreach (var dir in Directory.GetDirectories(KernelsRoot))
                 {
                     if (Path.GetFileName(dir).StartsWith(".aurora-", StringComparison.OrdinalIgnoreCase))
                         continue;
+                    if (!IsDeployableKernel(dir)) continue;
                     var kernel = ReadKernel(dir, "downloaded");
                     if (kernel is not null)
                     {
@@ -161,46 +169,56 @@ public sealed class KernelService
     /// <summary>部署前把当前已有内核备份到本地，便于回滚。</summary>
     public void SnapshotDeployed()
     {
-        try
+        lock (_kernelLock)
         {
-            var version = GetDeployedVersion();
-            if (string.IsNullOrWhiteSpace(version) || !Directory.Exists(_loader.LoaderPath))
+            var created = false;
+            string? targetDir = null;
+            try
             {
-                return;
-            }
-
-            var targetDir = Path.Combine(KernelsRoot, Sanitize(version));
-            if (Directory.Exists(targetDir))
-            {
-                return; // 已备份过
-            }
-
-            Directory.CreateDirectory(targetDir);
-
-            foreach (var name in SnapshotFiles)
-            {
-                var source = Path.Combine(_loader.LoaderPath, name);
-                if (File.Exists(source))
+                var version = GetDeployedVersion();
+                var loaderStatus = _loader.Detect();
+                if (string.IsNullOrWhiteSpace(version) || !Directory.Exists(_loader.LoaderPath) ||
+                    !loaderStatus.WinhttpExists || !File.Exists(_loader.WinhttpPath))
                 {
-                    File.Copy(source, Path.Combine(targetDir, name), true);
+                    return; // 代理不属于 UMM 时不创建残缺回滚包
                 }
-            }
 
-            if (File.Exists(_loader.WinhttpPath))
-            {
+                targetDir = Path.Combine(KernelsRoot, Sanitize(version));
+                if (Directory.Exists(targetDir))
+                {
+                    if (IsDeployableKernel(targetDir)) return;
+                    RemoveTemporaryDirectory(targetDir);
+                }
+
+                Directory.CreateDirectory(targetDir);
+                created = true;
+
+                foreach (var name in SnapshotFiles)
+                {
+                    var source = Path.Combine(_loader.LoaderPath, name);
+                    if (File.Exists(source))
+                    {
+                        File.Copy(source, Path.Combine(targetDir, name), true);
+                    }
+                }
+
                 // 部署时按游戏位数挑 winhttp_x64 / winhttp_x86，备份也得按位数命名，
                 // 否则 32 位游戏回滚到这份备份会报"内核缺少注入组件"
-                var winhttpName = _loader.Detect().Is64BitGame ? "winhttp_x64.dll" : "winhttp_x86.dll";
+                var winhttpName = loaderStatus.Is64BitGame ? "winhttp_x64.dll" : "winhttp_x86.dll";
                 File.Copy(_loader.WinhttpPath, Path.Combine(targetDir, winhttpName), true);
-            }
 
-            File.WriteAllText(
-                Path.Combine(targetDir, "kernel.json"),
-                JsonSerializer.Serialize(new { version, name = "UnityModManager", note = "部署前自动备份" }, WriteOptions));
-        }
-        catch
-        {
-            // 备份失败不阻断部署
+                File.WriteAllText(
+                    Path.Combine(targetDir, "kernel.json"),
+                    JsonSerializer.Serialize(new { version, name = "UnityModManager", note = "部署前自动备份" }, WriteOptions));
+                if (!IsDeployableKernel(targetDir))
+                {
+                    RemoveTemporaryDirectory(targetDir);
+                }
+            }
+            catch
+            {
+                if (created && targetDir is not null) RemoveTemporaryDirectory(targetDir);
+            }
         }
     }
 
@@ -292,6 +310,11 @@ public sealed class KernelService
                 return (null, "该内核包里的 UnityModManager.dll 不是有效的 UnityModManager 程序集，已放弃。");
             }
 
+            if (LoaderService.ValidateKernelDirectory(staging, _loader.Detect().Is64BitGame) is { } missingComponent)
+            {
+                return (null, $"该内核包无法部署：{missingComponent}");
+            }
+
             if (useAssemblyVersion && assembly.Version != null)
             {
                 version = assembly.Version.ToString();
@@ -370,28 +393,93 @@ public sealed class KernelService
 
     private void CommitKernel(string staging, string target)
     {
-        if (new DirectoryInfo(target).LinkTarget != null)
-            throw new IOException($"内核目录是符号链接，请先检查：{target}");
-
-        if (!Directory.Exists(target))
+        lock (_kernelLock)
         {
-            Directory.Move(staging, target);
-            return;
-        }
+            if (new DirectoryInfo(target).LinkTarget != null)
+                throw new IOException($"内核目录是符号链接，请先检查：{target}");
 
-        // 改名失败时恢复原目录。即使还原失败，也要保留备份，不能在 finally 中清掉它。
-        var backup = Path.Combine(KernelsRoot, $".aurora-old-{Guid.NewGuid():N}");
-        Directory.Move(target, backup);
+            if (!Directory.Exists(target))
+            {
+                Directory.Move(staging, target);
+                return;
+            }
+
+            // 改名失败时恢复原目录。即使还原失败，也要保留备份，不能在 finally 中清掉它。
+            var backup = Path.Combine(KernelsRoot, $".aurora-old-{Guid.NewGuid():N}");
+            Directory.Move(target, backup);
+            try
+            {
+                Directory.Move(staging, target);
+            }
+            catch
+            {
+                Directory.Move(backup, target);
+                throw;
+            }
+            RemoveTemporaryDirectory(backup);
+        }
+    }
+
+    private void RecoverKernelBackups()
+    {
+        if (!Directory.Exists(KernelsRoot)) return;
+        foreach (var dir in Directory.GetDirectories(KernelsRoot, ".aurora-old-*"))
+        {
+            try
+            {
+                if (new DirectoryInfo(dir).LinkTarget is not null) continue;
+                if (!IsDeployableKernel(dir)) continue;
+                var kernel = ReadKernel(dir, "downloaded");
+                if (kernel is null) continue;
+                var target = Path.Combine(KernelsRoot, Sanitize(kernel.Version));
+                if (Directory.Exists(target))
+                {
+                    if (IsDeployableKernel(target))
+                    {
+                        RemoveTemporaryDirectory(dir);
+                        continue;
+                    }
+
+                    // 正式目录不完整，先把坏目录隔离，再恢复唯一可部署的完整备份。
+                    var aside = Path.Combine(KernelsRoot, $".aurora-recovered-{Guid.NewGuid():N}");
+                    Directory.Move(target, aside);
+                    try
+                    {
+                        Directory.Move(dir, target);
+                    }
+                    catch
+                    {
+                        Directory.Move(aside, target);
+                        throw;
+                    }
+                    AppPaths.AppendDebugLog($"[kernel] 已隔离不完整缓存并恢复备份：{kernel.Version}");
+                    continue;
+                }
+
+                Directory.Move(dir, target);
+                AppPaths.AppendDebugLog($"[kernel] 已恢复上次提交中断留下的内核缓存：{kernel.Version}");
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
+            {
+                AppPaths.AppendDebugLog($"[kernel] 无法恢复缓存备份 {Path.GetFileName(dir)}：{ex.Message}");
+            }
+        }
+    }
+
+    private bool IsDeployableKernel(string directory)
+    {
+        if (!Directory.Exists(directory)) return false;
+        var is64 = _loader.Detect().Is64BitGame;
+        if (LoaderService.ValidateKernelDirectory(directory, is64) is not null) return false;
         try
         {
-            Directory.Move(staging, target);
+            var assembly = System.Reflection.AssemblyName.GetAssemblyName(Path.Combine(directory, "UnityModManager.dll"));
+            return assembly.Name == "UnityModManager";
         }
         catch
         {
-            Directory.Move(backup, target);
-            throw;
+            return false;
         }
-        RemoveTemporaryDirectory(backup);
     }
 
     private static void RemoveTemporaryDirectory(string path)
