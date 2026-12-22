@@ -10,13 +10,16 @@ namespace AdofaiModManager.Services;
 /// </summary>
 public sealed class SiteInstaller(AdofaiToolsClient client, ModService modService)
 {
+    internal static string CacheKey(string apiRoot, string package) => ApiCache.Key("site", apiRoot, package);
+
     public Task<InstallResult> InstallAsync(
         ModDetail detail,
         IProgress<int>? progress = null,
         CancellationToken ct = default,
         string? expectedId = null)
     {
-        return InstallAsync(detail, detail.PreferredFile, detail.LatestVersion?.VersionId, progress, ct, expectedId);
+        var version = detail.FindVersion();
+        return InstallAsync(detail, version?.PreferredFile, version?.VersionId, progress, ct, expectedId);
     }
 
     /// <param name="expectedId">更新已安装 mod 时传入它的 Id：包里的 Id 对不上就拒绝（见 ModService.InstallFromZip）</param>
@@ -28,38 +31,47 @@ public sealed class SiteInstaller(AdofaiToolsClient client, ModService modServic
         CancellationToken ct = default,
         string? expectedId = null)
     {
-        if (file is null)
+        if (file is not { CanInstall: true } || detail.FindVersion(versionId)?.Files.Contains(file) != true)
         {
-            return new InstallResult(false, "该 mod 没有可下载的文件。");
+            return new InstallResult(false, "所选版本没有对应的 UMM 安装包，请刷新版本列表后重试。");
         }
 
-        var cacheName = string.IsNullOrWhiteSpace(versionId)
+        var legacyName = string.IsNullOrWhiteSpace(versionId)
             ? null
             : $"{detail.Slug}-{versionId}-{file.Id}";
+        // 两个平台都按站点隔离下载。旧版 Windows 缓存没有来源，只有站点提供了哈希时才能复用。
+        var cacheName = legacyName == null ? null : CacheKey(client.ApiRoot, legacyName);
+        var cachedZip = cacheName == null ? null : ModService.GetCachedZip(cacheName);
+        var fromCurrentSite = cachedZip != null;
+        if (cachedZip == null && legacyName != null && OperatingSystem.IsWindows() && !string.IsNullOrWhiteSpace(file.Sha256))
+            cachedZip = ModService.GetCachedZip(legacyName);
 
         // 1) 本地已有这一版的包 → 先核对站点哈希（旧缓存可能来自别的文件），再直接装
-        if (cacheName is not null && ModService.GetCachedZip(cacheName) is { } cachedZip)
+        if (cachedZip != null)
         {
             var cacheHashOk = string.IsNullOrWhiteSpace(file.Sha256)
                               || string.Equals(
-                                  ModService.ComputeSha256(cachedZip),
+                                  await Task.Run(() => ModService.ComputeSha256(cachedZip), ct),
                                   file.Sha256.Trim(),
                                   StringComparison.OrdinalIgnoreCase);
 
             if (cacheHashOk)
             {
-                var fromCache = modService.InstallFromZip(cachedZip, expectedId);
+                var fromCache = await Task.Run(() => modService.InstallFromZip(cachedZip, expectedId), ct);
                 if (fromCache.Success)
                 {
                     RememberSource(detail, fromCache);
                     return fromCache;
                 }
             }
-            else
+            else if (fromCurrentSite)
             {
                 // 缓存不是当前文件，删掉重新下载，避免拿基础包去装完整包
-                try { File.Delete(cachedZip); } catch { /* 下次缓存清理会处理 */ }
-                AppPaths.AppendDebugLog($"[install] 站点缓存哈希不一致，已丢弃：{Path.GetFileName(cachedZip)}");
+                try { File.Delete(cachedZip); }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                    AppPaths.AppendDebugLog($"[install] 无法删除哈希不符的缓存：{ex.Message}");
+                }
             }
         }
 

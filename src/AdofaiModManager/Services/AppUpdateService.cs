@@ -1,6 +1,5 @@
 using System.IO;
 using System.Net.Http;
-using System.Reflection;
 using System.Text.Json;
 using AdofaiModManager.Models;
 using AdofaiModManager.Services.Sources;
@@ -66,16 +65,13 @@ public sealed record AppUpdateInfo(
 /// 这里只负责「检查」；下载、校验和替换在 <see cref="AppSelfUpdater"/> 里：
 /// 安装版下载安装包后交给安装向导，绿色版解压后由外部脚本在 Aurora 退出后覆盖并重启。
 /// </summary>
-public static class AppUpdateService
+public static partial class AppUpdateService
 {
     public const string GitHubOwner = "lishangi688";
 
     public const string GitHubRepo = "adofai-aurora";
 
     private static readonly HttpClient Http = CreateHttpClient();
-
-    /// <summary>保留补丁位（0.2.0），兼容历史四段版本号。</summary>
-    public static string CurrentVersion => FormatVersion(Assembly.GetExecutingAssembly().GetName().Version);
 
     /// <summary>发布页（GitHub Releases）。</summary>
     public static string ReleasesPageUrl =>
@@ -513,29 +509,6 @@ public static class AppUpdateService
         return files.FirstOrDefault(f => !IsInstaller(f) && !IsCombined(f))
                ?? files.FirstOrDefault(IsCombined)
                ?? files[0];
-    }
-
-    internal static string FormatVersion(Version? version)
-    {
-        if (version is null)
-        {
-            return "0.0";
-        }
-
-        var text = $"{version.Major}.{version.Minor}";
-
-        // 有第四段时第三段必须保留：1.0.0.5 原来会被格式化成 "1.0.5"
-        if (version.Build >= 0)
-        {
-            text += $".{version.Build}";
-        }
-
-        if (version.Revision > 0)
-        {
-            text += $".{version.Revision}";
-        }
-
-        return text;
     }
 
     private static HttpClient CreateHttpClient()

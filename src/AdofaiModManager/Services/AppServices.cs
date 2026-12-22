@@ -29,7 +29,14 @@ public static class AppServices
     }
     private sealed class InstanceLease : IDisposable
     {
-        public void Dispose() => --_operations;
+        private bool _disposed;
+
+        public void Dispose()
+        {
+            if (_disposed) return;
+            _disposed = true;
+            --_operations;
+        }
     }
 
     internal static bool SelectDirectory(string text, out string error)

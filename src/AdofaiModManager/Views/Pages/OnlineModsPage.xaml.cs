@@ -284,8 +284,6 @@ public partial class OnlineModsPage : Page
         catch (Exception ex) { AppPaths.AppendDebugLog($"[online] 刷新本地状态失败：{ex.Message}"); }
     }
 
-    private void LoadInstalled() => SetInstalled(BuildModService()?.Scan());
-
     private void SetInstalled(IReadOnlyList<InstalledMod>? mods)
     {
         _installedIds.Clear();
@@ -1270,9 +1268,7 @@ public partial class OnlineModsPage : Page
         }
 
         var selected = VersionCombo.SelectedItem as ModVersion;
-        var version = _remoteDetail.Versions.FirstOrDefault(v =>
-                          string.Equals(v.VersionId, selected?.VersionId, StringComparison.OrdinalIgnoreCase))
-                      ?? _remoteDetail.Versions.FirstOrDefault();
+        var version = _remoteDetail.FindVersion(selected?.VersionId);
 
         if (version is null)
         {
@@ -1303,7 +1299,7 @@ public partial class OnlineModsPage : Page
 
             if (result.Success)
             {
-                LoadInstalled();
+                SetInstalled(await Task.Run(service.Scan));
 
                 foreach (var mod in _mods)
                 {
@@ -1480,13 +1476,11 @@ public partial class OnlineModsPage : Page
             return;
         }
 
-        var selected = VersionCombo.SelectedItem as ModVersion;
-        var file = FileCombo.SelectedItem as ModVersionFile
-                   ?? PreferredFileOf(selected)
-                   ?? (selected is null ? _detail.PreferredFile : null);
+        var selected = VersionCombo.SelectedItem as ModVersion ?? _detail.FindVersion();
+        var file = FileCombo.SelectedItem as ModVersionFile ?? selected?.PreferredFile;
         if (file is null)
         {
-            Report(false, "该 mod 没有可下载的文件。");
+            Report(false, "该版本没有可用的 UMM 安装包，请选择其他版本。");
             return;
         }
 
@@ -1512,7 +1506,7 @@ public partial class OnlineModsPage : Page
             Report(result.Success, result.Message);
             InstallStatusText.Text = result.Message;
 
-            LoadInstalled();
+            SetInstalled(await Task.Run(service.Scan));
             foreach (var item in _mods)
             {
                 ApplyLocalState(item);
@@ -1620,7 +1614,7 @@ public partial class OnlineModsPage : Page
             .ToList();
 
         VersionCombo.ItemsSource = ordered;
-        VersionCombo.SelectedIndex = ordered.Count > 0 ? 0 : -1;
+        VersionCombo.SelectedItem = detail.FindVersion();
         PopulateFiles(VersionCombo.SelectedItem as ModVersion);
     }
 
@@ -1646,28 +1640,15 @@ public partial class OnlineModsPage : Page
 
     /// <summary>
     /// 同一版本可能提供多个文件（例如 x64 / x86、不同加载器或不同游戏版本）。
-    /// 只有一个文件时隐藏选择器；有多个时让用户自己选，默认仍优先 UMM。
+    /// 仅显示可供 UMM 安装的文件，保留同一版本的不同变体。
     /// </summary>
     private void PopulateFiles(ModVersion? version)
     {
-        var files = version?.Files ?? [];
+        var files = version?.Files.Where(f => f.CanInstall).ToList() ?? [];
         FileCombo.ItemsSource = files;
-        FileCombo.SelectedItem = PreferredFileOf(version);
+        FileCombo.SelectedItem = version?.PreferredFile;
         FileCombo.IsEnabled = files.Count > 1;
         FileRow.Visibility = files.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
-    }
-
-    /// <summary>取某个版本里优先安装的文件（优先 unitymodmanager，其次第一个）。</summary>
-    private static ModVersionFile? PreferredFileOf(ModVersion? version)
-    {
-        if (version is null)
-        {
-            return null;
-        }
-
-        return version.Files.FirstOrDefault(f =>
-                   f.Loaders.Any(l => l.Equals("unitymodmanager", StringComparison.OrdinalIgnoreCase)))
-               ?? version.Files.FirstOrDefault();
     }
 
     private void Search_Click(object sender, RoutedEventArgs e) => _ = SearchAsync(1);

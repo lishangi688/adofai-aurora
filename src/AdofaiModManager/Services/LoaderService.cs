@@ -14,6 +14,8 @@ public sealed class LoaderStatus
 
     public bool LoaderDllExists { get; init; }
 
+    internal bool HasManagedComponents { get; init; }
+
     public string? LoaderVersion { get; init; }
 
     public bool WinhttpExists { get; init; }
@@ -29,7 +31,7 @@ public sealed class LoaderStatus
 
     /// <summary>有部分文件但不算完整安装。</summary>
     public bool IsPartial =>
-        GameExists && !IsInstalled && (LoaderDllExists || WinhttpExists || DoorstopConfigExists || LoaderFolderExists);
+        GameExists && !IsInstalled && (LoaderDllExists || WinhttpExists || DoorstopConfigExists || HasManagedComponents);
 }
 
 /// <summary>
@@ -87,14 +89,17 @@ public sealed class LoaderService
             // 忽略
         }
 
+        // 恢复其它加载器后代理仍在磁盘上。用与卸载相同的判断，避免把它误报为 UMM 残留。
+        var configIsOurs = File.Exists(DoorstopConfigPath) && DoorstopConfigLooksLikeOurs();
         return new LoaderStatus
         {
             GameExists = File.Exists(ExecutablePath),
             LoaderFolderExists = Directory.Exists(LoaderPath),
             LoaderDllExists = File.Exists(loaderDll),
+            HasManagedComponents = LoaderFiles.Any(name => File.Exists(Path.Combine(LoaderPath, name))),
             LoaderVersion = ReadLoaderVersion(loaderDll),
-            WinhttpExists = File.Exists(WinhttpPath),
-            DoorstopConfigExists = File.Exists(DoorstopConfigPath),
+            WinhttpExists = File.Exists(WinhttpPath) && WinhttpLooksLikeOurs(configIsOurs),
+            DoorstopConfigExists = configIsOurs,
             Is64BitGame = Is64BitExecutable(ExecutablePath),
             LegacyBackups = legacy,
         };
@@ -137,14 +142,13 @@ public sealed class LoaderService
 
         try
         {
+            CheckLoaderPaths();
             // 其它加载器（BepInEx 等）同样用 winhttp.dll + doorstop_config.ini：
             // 不是 Aurora 装的就先备份，卸载 UMM 加载器时再恢复。必须在任何写入之前判断。
             var backedUp = new List<string>();
             var configIsOurs = File.Exists(DoorstopConfigPath) && DoorstopConfigLooksLikeOurs();
 
-            // doorstop_config 指向 UnityModManager 时，旁边的 winhttp 也属于 UMM 这一套
-            //（旧版本 Aurora 部署资源站内核时没留哈希记录，不能因此把它当成别人的）
-            if (File.Exists(WinhttpPath) && !configIsOurs && !WinhttpLooksLikeOurs())
+            if (File.Exists(WinhttpPath) && !WinhttpLooksLikeOurs(configIsOurs))
             {
                 backedUp.Add(BackupForeignFile(WinhttpPath));
             }
@@ -213,6 +217,35 @@ public sealed class LoaderService
     /// <summary>部署时记录 winhttp 哈希的文件（放在 UnityModManager 目录里，卸载时一起删掉）。</summary>
     private string DeployMarkerPath => Path.Combine(LoaderPath, "aurora-winhttp.sha256");
 
+    private void CheckLoaderPaths()
+    {
+        // Steam 库可以是目录联接，但不允许加载器的子目录把写入或删除引向另一个实例。
+        string[] paths =
+        [
+            Path.Combine(GamePath, DataFolderName), ManagedPath, LoaderPath, WinhttpPath, DoorstopConfigPath,
+            .. LoaderFiles.Select(name => Path.Combine(LoaderPath, name)),
+            Path.Combine(LoaderPath, "Config.xml"), DeployMarkerPath,
+        ];
+        foreach (var path in paths)
+        {
+            if (new FileInfo(path).LinkTarget != null)
+                throw new IOException($"加载器路径是符号链接或目录联接，请先检查：{path}");
+        }
+    }
+
+    private void RemoveManagedComponents()
+    {
+        // Params.xml 包含 Mod 启停和快捷键。用户还可能在这里存放自定义配置、日志及预设。
+        // 只移除部署清单中的文件，Config.xml 仅在仍与内置默认文件一致时删除。
+        var config = Path.Combine(LoaderPath, "Config.xml");
+        var bundled = Path.Combine(AppContext.BaseDirectory, "Resources", "UmmLoader", "Config.xml");
+        if (File.Exists(config) && File.Exists(bundled) && FilesEqual(config, bundled))
+            File.Delete(config);
+        foreach (var name in LoaderFiles) File.Delete(Path.Combine(LoaderPath, name));
+        File.Delete(DeployMarkerPath);
+        if (!Directory.EnumerateFileSystemEntries(LoaderPath).Any()) Directory.Delete(LoaderPath);
+    }
+
     /// <summary>把不是 Aurora 装的文件备份成 *.amm-backup（已有备份时不覆盖，另起一个带时间的名字）。</summary>
     private static string BackupForeignFile(string path)
     {
@@ -244,6 +277,7 @@ public sealed class LoaderService
 
         try
         {
+            CheckLoaderPaths();
             var removed = new List<string>();
             var kept = new List<string>();
 
@@ -252,7 +286,7 @@ public sealed class LoaderService
             // 一律删掉会把别人的加载器搞坏。
             // 归属要在删任何东西之前一起判断（winhttp 的判断要参考 doorstop_config，也要读 UnityModManager 目录里的哈希记录）。
             var configIsOurs = File.Exists(DoorstopConfigPath) && DoorstopConfigLooksLikeOurs();
-            var winhttpIsOurs = File.Exists(WinhttpPath) && (configIsOurs || WinhttpLooksLikeOurs());
+            var winhttpIsOurs = File.Exists(WinhttpPath) && WinhttpLooksLikeOurs(configIsOurs);
 
             if (File.Exists(DoorstopConfigPath))
             {
@@ -301,8 +335,9 @@ public sealed class LoaderService
 
             if (Directory.Exists(LoaderPath))
             {
-                Directory.Delete(LoaderPath, true);
-                removed.Add("UnityModManager 目录");
+                RemoveManagedComponents();
+                removed.Add("UnityModManager 组件");
+                if (Directory.Exists(LoaderPath)) kept.Add("UnityModManager 目录中的配置和其它文件");
             }
 
             var message = removed.Count == 0
@@ -334,8 +369,17 @@ public sealed class LoaderService
     {
         try
         {
-            return File.ReadAllText(DoorstopConfigPath)
-                .Contains("UnityModManager", StringComparison.OrdinalIgnoreCase);
+            // 注释、目录名和其它配置项中也可能出现 UnityModManager，只认实际的加载目标。
+            foreach (var line in File.ReadLines(DoorstopConfigPath))
+            {
+                var separator = line.IndexOf('=');
+                if (separator < 0 || !line[..separator].Trim().Equals("target_assembly", StringComparison.OrdinalIgnoreCase))
+                    continue;
+
+                var target = line[(separator + 1)..].Trim().Trim('"').Replace('\\', '/');
+                return Path.GetFileName(target).Equals("UnityModManager.dll", StringComparison.OrdinalIgnoreCase);
+            }
+            return false;
         }
         catch
         {
@@ -348,21 +392,24 @@ public sealed class LoaderService
     /// winhttp.dll 是不是 Aurora 部署的那份：
     /// 和内置的逐字节比较，或者和部署时记下的哈希一致（资源站 / 本地导入的内核）。
     /// </summary>
-    private bool WinhttpLooksLikeOurs()
+    private bool WinhttpLooksLikeOurs(bool configIsOurs)
     {
         try
         {
-            if (File.Exists(DeployMarkerPath) &&
-                string.Equals(File.ReadAllText(DeployMarkerPath).Trim(), Sha256Of(WinhttpPath), StringComparison.OrdinalIgnoreCase))
+            // 部署后其它加载器可能只换掉代理。只要有部署记录，就以实际内容为准。
+            if (File.Exists(DeployMarkerPath))
+            {
+                return string.Equals(File.ReadAllText(DeployMarkerPath).Trim(), Sha256Of(WinhttpPath), StringComparison.OrdinalIgnoreCase);
+            }
+            // 早期 Aurora 没有记录哈希，仍需兼容当时安装的资源站内核。
+            if (configIsOurs)
             {
                 return true;
             }
 
-            var bundled = Path.Combine(AppContext.BaseDirectory, "Resources", "UmmLoader");
-
             foreach (var name in new[] { "winhttp_x64.dll", "winhttp_x86.dll" })
             {
-                var candidate = Path.Combine(bundled, name);
+                var candidate = Path.Combine(AppContext.BaseDirectory, "Resources", "UmmLoader", name);
                 if (File.Exists(candidate) && FilesEqual(candidate, WinhttpPath))
                 {
                     return true;
@@ -379,9 +426,7 @@ public sealed class LoaderService
 
     private static bool FilesEqual(string a, string b)
     {
-        var left = File.ReadAllBytes(a);
-        var right = File.ReadAllBytes(b);
-        return left.Length == right.Length && left.AsSpan().SequenceEqual(right);
+        return new FileInfo(a).Length == new FileInfo(b).Length && Sha256Of(a) == Sha256Of(b);
     }
 
     public void LaunchGame()

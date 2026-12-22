@@ -11,6 +11,47 @@ public sealed class InterruptedInstallTests
 
     private static string NewStagingName() => ".aurora-new-" + Guid.NewGuid().ToString("N");
 
+    [Fact]
+    public void ReinstallBeforeFirstScan_PreservesSettingsInPendingBackup()
+    {
+        using var game = new TestGame();
+        game.AddMod(OldBackupName(), "Foo", "1.0", ("Settings.xml", "mine"));
+
+        var result = game.Mods().InstallFromZip(game.MakeZip("Foo", "2.0"));
+
+        Assert.True(result.Success, result.Message);
+        Assert.Equal("2.0", Assert.Single(game.Mods().Scan()).Version);
+        Assert.Equal("mine", game.Read("Foo", "Settings.xml"));
+        Assert.Empty(game.TempFolders());
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Recovery_LeavesDifferentModAndBackupIntact(bool marked)
+    {
+        using var game = new TestGame();
+        var folder = game.AddMod("Foo", "Other", "1.0");
+        if (marked) File.WriteAllText(Path.Combine(folder, ".aurora-complete"), "");
+        var backup = OldBackupName();
+        game.AddMod(backup, "Foo", "1.0", ("Settings.xml", "mine"));
+
+        Assert.Equal("Other", Assert.Single(game.Mods().Scan()).Id);
+        Assert.Equal("mine", game.Read(backup, "Settings.xml"));
+    }
+
+    [Fact]
+    public void Recovery_KeepsBackupWithMissingManifest()
+    {
+        using var game = new TestGame();
+        var backup = OldBackupName();
+        var folder = game.AddMod(backup, "Foo", "1.0", ("Settings.xml", "mine"));
+        File.Delete(Path.Combine(folder, "Info.json"));
+
+        Assert.Empty(game.Mods().Scan());
+        Assert.Equal("mine", game.Read(backup, "Settings.xml"));
+    }
+
     /// <summary>
     /// 复审发现的回归：0.1.10～0.1.12.2 在正式目录里逐个复制文件，中断后磁盘上是
     /// 「半个正式目录（没有 Info.json）+ 唯一完整的备份」。升级后第一次扫描不能把备份删掉。
