@@ -173,10 +173,10 @@ public sealed class ModDetail
         .Select(a => a.Name ?? a.Nickname ?? a.Username ?? string.Empty)
         .Where(s => s.Length > 0));
 
-    /// <summary>默认跟随作者标记的最新版。指定版本已下架时不能拿另一版的包冒充它。</summary>
+    /// <summary>默认跟随作者标记的最新版；LevelLibrary 的资源包不会冒充 Mod 最新版。指定版本已下架时不能拿另一版的包冒充它。</summary>
     public ModVersion? FindVersion(string? versionId = null)
     {
-        if (string.IsNullOrWhiteSpace(versionId)) versionId = LatestVersion?.VersionId;
+        if (string.IsNullOrWhiteSpace(versionId)) versionId = SiteVersionPolicy.EffectiveLatestVersionId(this);
         if (!string.IsNullOrWhiteSpace(versionId))
             return Versions.FirstOrDefault(v => string.Equals(v.VersionId, versionId, StringComparison.OrdinalIgnoreCase));
 

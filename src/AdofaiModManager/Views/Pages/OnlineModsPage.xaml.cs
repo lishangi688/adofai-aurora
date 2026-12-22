@@ -348,6 +348,14 @@ public partial class OnlineModsPage : Page
         var local = _installedVersions.TryGetValue(matched, out var version) ? version : null;
         var remote = item.LatestVersion?.VersionId;
 
+        // LevelLibrary 的 00 开头版本是资源包，不是 Mod 本体；列表接口只给最新版本号时，
+        // 不能把它当作 Mod 更新，等详情加载后再用有效的 Mod 版本重新判断。
+        if (SiteVersionPolicy.IsResourcePack(item, remote))
+        {
+            item.LocalState = "已安装";
+            return;
+        }
+
         // 版本号写法不同时（例：本地 26w40c / 资源站 26.5.1）不做逐段比较，
         // 只比第一个数字段：能确定更新才标"可更新"，避免误报。
         item.LocalState = VersionScheme.IsRemoteNewer(local, remote) ? "可更新" : "已安装";
@@ -1184,6 +1192,7 @@ public partial class OnlineModsPage : Page
         // 回链：第三方源优先用它自己的详情页（modlist 的作者希望这样署名），否则用 mod 的主页
         SetModPageLink(source.ModPageUrl(item.Slug) ?? detail.Mod.HomepageUrl);
 
+        SyncEffectiveLatestVersion(item, _detail);
         PopulateVersions(_detail);
 
         var melon = detail.Mod.Loader == ModLoader.MelonLoader;
@@ -1431,6 +1440,7 @@ public partial class OnlineModsPage : Page
 
         SetModPageLink(detail.HomepageUrl ?? detail.SourceUrl);
 
+        SyncEffectiveLatestVersion(item, detail);
         PopulateVersions(detail);
 
         InstallStatusText.Text = string.Empty;
@@ -1573,9 +1583,7 @@ public partial class OnlineModsPage : Page
                 Summary = _detail.Summary,
                 IconUrl = _detail.IconUrl,
                 AuthorsLabel = _detail.AuthorsLabel,
-                VersionLabel = string.IsNullOrWhiteSpace(_detail.LatestVersion?.VersionId)
-                    ? null
-                    : _detail.LatestVersion!.VersionId,
+                VersionLabel = SiteVersionPolicy.EffectiveLatestVersionId(_detail),
                 HomepageUrl = _detail.HomepageUrl,
                 SourceUrl = _detail.SourceUrl,
                 AddedAt = DateTime.Now,
@@ -1608,14 +1616,31 @@ public partial class OnlineModsPage : Page
         }
         AppendHistory(detail, 0);
 
-        var ordered = detail.Versions
-            .Where(v => !string.IsNullOrWhiteSpace(v.VersionId))
-            .OrderByDescending(v => v.VersionId!, Comparer<string>.Create(KernelService.CompareVersions))
-            .ToList();
+        var ordered = SiteVersionPolicy.OrderForDisplay(detail);
 
         VersionCombo.ItemsSource = ordered;
         VersionCombo.SelectedItem = detail.FindVersion();
         PopulateFiles(VersionCombo.SelectedItem as ModVersion);
+    }
+
+    /// <summary>如果列表接口给的最新版本是 LevelLibrary 资源包，打开详情后用有效的 Mod 版本修正卡片状态。</summary>
+    private void SyncEffectiveLatestVersion(ModListItem item, ModDetail detail)
+    {
+        var effective = SiteVersionPolicy.EffectiveLatestVersionId(detail);
+        if (string.IsNullOrWhiteSpace(effective)
+            || string.Equals(effective, item.LatestVersion?.VersionId, StringComparison.OrdinalIgnoreCase))
+        {
+            return;
+        }
+
+        var version = detail.Versions.FirstOrDefault(v =>
+            string.Equals(v.VersionId, effective, StringComparison.OrdinalIgnoreCase));
+        item.LatestVersion = new ModLatestVersion
+        {
+            VersionId = effective,
+            PublishedAt = version?.PublishedAt ?? item.LatestVersion?.PublishedAt,
+        };
+        ApplyLocalState(item);
     }
 
     private void MoreHistory_Click(object sender, RoutedEventArgs e)
