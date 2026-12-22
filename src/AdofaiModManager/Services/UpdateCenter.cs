@@ -552,8 +552,11 @@ public sealed class UpdateCenter
             return null;
         }
 
-        // 写法一致：直接逐段比较版本号
-        if (VersionScheme.Same(mod.Version, site.Version))
+        // 写法一致：直接逐段比较版本号。
+        // LevelLibrary 例外：3.4-xxx 按点分段会忽略连字符后的修订号，且历史上还有 5.2.x 编号，
+        // 统一按站点版本列表判断本地是否就是有效的 Mod 最新版本。
+        if (VersionScheme.Same(mod.Version, site.Version)
+            && !SiteVersionPolicy.IsLevelLibrary(site.Slug, site.ResourceType))
         {
             var newer = VersionScheme.Compare(site.Version, mod.Version) > 0;
             return BuildSiteResult(mod, site, newer, schemeMismatch: false);
@@ -637,7 +640,7 @@ public sealed class UpdateCenter
                 return null;
             }
 
-            var latest = NormalizeName(detail.LatestVersion?.VersionId);
+            var latest = NormalizeName(SiteVersionPolicy.EffectiveLatestVersionId(detail));
             return latest.Length > 0 && matched.All(id => id == latest);
         }
         catch
@@ -772,6 +775,27 @@ public sealed class UpdateCenter
                 foreach (var item in result.Items)
                 {
                     var version = item.LatestVersion?.VersionId;
+
+                    // 列表接口只给最新版本号。LevelLibrary 新发资源包时最新版本号可能是 00 开头的资源包，
+                    // 此时查一次详情，改用其中最新的 Mod 本体版本，避免把资源包当成 Mod 更新。
+                    if (SiteVersionPolicy.IsResourcePack(item.Slug, item.ResourceType, version))
+                    {
+                        try
+                        {
+                            var detail = await client.GetModDetailAsync(item.ResourceType ?? "MOD", item.Slug, ct);
+                            version = SiteVersionPolicy.EffectiveLatestVersionId(detail);
+                        }
+                        catch (OperationCanceledException)
+                        {
+                            throw;
+                        }
+                        catch (Exception ex)
+                        {
+                            AppPaths.AppendDebugLog($"[check] 解析 {item.Slug} 的 Mod 版本失败：{ex.Message}");
+                            version = null;
+                        }
+                    }
+
                     if (string.IsNullOrWhiteSpace(version))
                     {
                         continue;

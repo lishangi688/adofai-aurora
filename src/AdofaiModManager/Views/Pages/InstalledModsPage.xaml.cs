@@ -619,7 +619,7 @@ public partial class InstalledModsPage : Page
 
         var version = detail.Versions.FirstOrDefault(v =>
                           string.Equals(v.VersionId, result.RemoteVersion, StringComparison.OrdinalIgnoreCase))
-                      ?? detail.Versions.FirstOrDefault();
+                      ?? SiteVersionPolicy.PickDefaultVersion(detail);
 
         var files = version?.Files ?? [];
         if (files.Count == 0)

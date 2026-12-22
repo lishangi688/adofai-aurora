@@ -16,7 +16,7 @@ public sealed class SiteInstaller(AdofaiToolsClient client, ModService modServic
         CancellationToken ct = default,
         string? expectedId = null)
     {
-        return InstallAsync(detail, detail.PreferredFile, detail.LatestVersion?.VersionId, progress, ct, expectedId);
+        return InstallAsync(detail, detail.PreferredFile, SiteVersionPolicy.EffectiveLatestVersionId(detail), progress, ct, expectedId);
     }
 
     /// <param name="expectedId">更新已安装 mod 时传入它的 Id：包里的 Id 对不上就拒绝（见 ModService.InstallFromZip）</param>

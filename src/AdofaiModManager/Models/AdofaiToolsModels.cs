@@ -173,25 +173,8 @@ public sealed class ModDetail
         .Select(a => a.Name ?? a.Nickname ?? a.Username ?? string.Empty)
         .Where(s => s.Length > 0));
 
-    /// <summary>优先选择 UnityModManager 加载器的文件，其次最新版本的第一个文件。</summary>
-    public ModVersionFile? PreferredFile
-    {
-        get
-        {
-            foreach (var version in Versions)
-            {
-                foreach (var file in version.Files)
-                {
-                    if (file.Loaders.Any(l => l.Equals("unitymodmanager", StringComparison.OrdinalIgnoreCase)))
-                    {
-                        return file;
-                    }
-                }
-            }
-
-            return Versions.FirstOrDefault()?.Files.FirstOrDefault();
-        }
-    }
+    /// <summary>优先选择 UnityModManager 加载器的文件，其次默认版本的第一个文件。</summary>
+    public ModVersionFile? PreferredFile => SiteVersionPolicy.PreferredFile(this);
 }
 
 public sealed class ModVersion

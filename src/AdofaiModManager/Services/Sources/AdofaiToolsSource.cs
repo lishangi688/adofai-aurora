@@ -98,9 +98,14 @@ public sealed class AdofaiToolsSource(
                     .FirstOrDefault(x => !string.IsNullOrWhiteSpace(x)),
                 IsBeta: v.VersionType?.Contains("beta", StringComparison.OrdinalIgnoreCase) ?? false,
                 Platforms: ["windows"],
-                DirectUrl: null))   // ADOFAITools 要申请签名直链，现场解析
+                DirectUrl: null,   // ADOFAITools 要申请签名直链，现场解析
+                PublishedAt: v.PublishedAt,
+                CreatedAt: v.CreatedAt))
             .ToList();
 
+        var latestId = SiteVersionPolicy.EffectiveLatestVersionId(detail);
+        var latestVersion = detail.Versions.FirstOrDefault(v =>
+            string.Equals(v.VersionId, latestId, StringComparison.OrdinalIgnoreCase));
         var mod = ToRemoteMod(new ModListItem
         {
             Id = detail.Id,
@@ -112,7 +117,9 @@ public sealed class AdofaiToolsSource(
             IconUrl = detail.IconUrl,
             DownloadCount = detail.DownloadCount,
             FavoriteCount = detail.FavoriteCount,
-            LatestVersion = detail.LatestVersion,
+            LatestVersion = string.IsNullOrWhiteSpace(latestId)
+                ? detail.LatestVersion
+                : new ModLatestVersion { VersionId = latestId, PublishedAt = latestVersion?.PublishedAt },
         });
 
         return new RemoteModDetail(mod, detail.Description, versions);
