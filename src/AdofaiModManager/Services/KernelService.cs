@@ -434,13 +434,15 @@ public sealed class KernelService
                 var target = Path.Combine(KernelsRoot, Sanitize(kernel.Version));
                 if (Directory.Exists(target))
                 {
-                    if (IsDeployableKernel(target))
+                    var targetKernel = ReadKernel(target, "downloaded");
+                    if (IsDeployableKernel(target) && targetKernel is not null &&
+                        string.Equals(NormalizeVersion(targetKernel.Version), NormalizeVersion(kernel.Version), StringComparison.Ordinal))
                     {
                         RemoveTemporaryDirectory(dir);
                         continue;
                     }
 
-                    // 正式目录不完整，先把坏目录隔离，再恢复唯一可部署的完整备份。
+                    // 正式目录不完整或元数据损坏，先把坏目录隔离，再恢复唯一可部署的完整备份。
                     var aside = Path.Combine(KernelsRoot, $".aurora-recovered-{Guid.NewGuid():N}");
                     Directory.Move(target, aside);
                     try

@@ -50,7 +50,7 @@ public sealed class LoaderServiceTests
         return dir;
     }
 
-    private static byte[] MinimalPe(bool is64, int seed)
+    private static byte[] MinimalPe(bool is64, int seed, ushort? machineOverride = null)
     {
         var bytes = new byte[256];
         bytes[0] = (byte)'M';
@@ -58,11 +58,28 @@ public sealed class LoaderServiceTests
         BitConverter.GetBytes(0x80).CopyTo(bytes, 0x3C);
         bytes[0x80] = (byte)'P';
         bytes[0x81] = (byte)'E';
-        var machine = (ushort)(is64 ? 0x8664 : 0x14C);
+        var machine = machineOverride ?? (ushort)(is64 ? 0x8664 : 0x14C);
         bytes[0x84] = (byte)(machine & 0xff);
         bytes[0x85] = (byte)(machine >> 8);
         bytes[0x86] = (byte)seed;
         return bytes;
+    }
+
+    [Fact]
+    public void Arm64Proxy_IsRejectedForX64Game()
+    {
+        using var game = new TestGame();
+        var loader = new LoaderService(game.Root);
+        var dir = Path.Combine(game.Root, "arm64-kernel");
+        Directory.CreateDirectory(dir);
+        File.WriteAllText(Path.Combine(dir, "UnityModManager.dll"), "umm");
+        File.WriteAllBytes(Path.Combine(dir, "winhttp_x64.dll"), MinimalPe(true, 1, machineOverride: 0xAA64));
+
+        var result = loader.DeployFromDirectory(dir);
+
+        Assert.False(result.Success);
+        Assert.Contains("无效", result.Message);
+        Assert.False(Directory.Exists(loader.LoaderPath));
     }
 
     [Fact]
@@ -158,6 +175,25 @@ public sealed class LoaderServiceTests
         Assert.False(File.Exists(loader.WinhttpPath));
         Assert.True(File.Exists(loader.WinhttpPath + ".amm-backup"));
         Assert.True(File.Exists(Path.Combine(game.Root, "aurora-loader-backups.unresolved.json")));
+    }
+
+    [Fact]
+    public void UnresolvedManifest_DoesNotRestoreOldBackupOnNextDeploymentCycle()
+    {
+        using var game = new TestGame();
+        var loader = new LoaderService(game.Root);
+        File.WriteAllText(loader.WinhttpPath, "proxy-A");
+        Assert.True(loader.DeployFromDirectory(MakeKernel(game)).Success);
+        File.WriteAllText(loader.WinhttpPath, "proxy-B");
+        Assert.True(loader.DeployFromDirectory(MakeKernel(game, winhttp: "second-kernel")).Success);
+        foreach (var file in Directory.GetFiles(game.Root, "winhttp.dll.amm-backup-*")) File.Delete(file);
+        Assert.True(loader.Uninstall().Success);
+        Assert.True(File.Exists(Path.Combine(game.Root, "aurora-loader-backups.unresolved.json")));
+
+        Assert.True(loader.DeployFromDirectory(MakeKernel(game)).Success);
+        Assert.True(loader.Uninstall().Success);
+
+        Assert.False(File.Exists(loader.WinhttpPath));
     }
 
     /// <summary>旧版本没有哈希记录且代理被替换：不能仅凭 doorstop 指向 UMM 就删除代理。</summary>

@@ -48,8 +48,21 @@ public partial class OnlineModsPage : Page
     /// <summary>第三方来源的原始详情（安装时要用它解析下载地址）。</summary>
     private RemoteModDetail? _remoteDetail;
 
-    /// <summary>资源站详情按 slug 缓存，列表刷新时复用有效版本列表，避免 LevelLibrary 状态退回旧比较。</summary>
+    /// <summary>资源站详情按资源类型和 slug 缓存，列表刷新时复用有效版本列表，避免 LevelLibrary 状态退回旧比较。</summary>
     private readonly Dictionary<string, ModDetail> _siteDetails = new(StringComparer.OrdinalIgnoreCase);
+    private int _siteDetailGeneration;
+
+    private static string DetailCacheKey(string? resourceType, string slug) =>
+        $"{resourceType ?? "MOD"}|{slug}";
+
+    private static string DetailCacheKey(ModListItem item) => DetailCacheKey(item.ResourceType, item.Slug);
+    private static string DetailCacheKey(ModDetail detail) => DetailCacheKey(detail.ResourceType, detail.Slug);
+
+    private void InvalidateSiteDetails()
+    {
+        _siteDetailGeneration++;
+        _siteDetails.Clear();
+    }
 
     /// <summary>已安装 mod 按"规范化名字"索引，给第三方来源比对本机状态用。</summary>
     private readonly Dictionary<string, string> _installedByNormalized = new(StringComparer.OrdinalIgnoreCase);
@@ -350,7 +363,7 @@ public partial class OnlineModsPage : Page
 
         var local = _installedVersions.TryGetValue(matched, out var version) ? version : null;
         var remote = item.LatestVersion?.VersionId;
-        if (detail is null) _siteDetails.TryGetValue(item.Slug, out detail);
+        if (detail is null) _siteDetails.TryGetValue(DetailCacheKey(item), out detail);
 
         if (detail is not null && SiteVersionPolicy.IsLevelLibrary(item.Slug, item.ResourceType))
         {
@@ -524,8 +537,9 @@ public partial class OnlineModsPage : Page
     /// <summary>LevelLibrary 列表接口只有最新版本号；只为该条目补取详情，用于准确显示列表更新状态。</summary>
     private async Task HydrateLevelLibraryDetailsAsync(IEnumerable<ModListItem> items)
     {
+        var generation = _siteDetailGeneration;
         var targets = items
-            .Where(i => SiteVersionPolicy.IsLevelLibrary(i.Slug, i.ResourceType) && !_siteDetails.ContainsKey(i.Slug))
+            .Where(i => SiteVersionPolicy.IsLevelLibrary(i.Slug, i.ResourceType) && !_siteDetails.ContainsKey(DetailCacheKey(i)))
             .ToList();
         if (targets.Count == 0 || _remoteSource != null) return;
         var client = BuildClient(out _);
@@ -535,8 +549,8 @@ public partial class OnlineModsPage : Page
             try
             {
                 var detail = await Task.Run(() => client.GetModDetailAsync(item.ResourceType ?? "MOD", item.Slug));
-                if (_remoteSource != null) return;
-                _siteDetails[item.Slug] = detail;
+                if (_remoteSource != null || generation != _siteDetailGeneration) return;
+                _siteDetails[DetailCacheKey(item)] = detail;
                 SyncEffectiveLatestVersion(item, detail);
             }
             catch
@@ -873,6 +887,7 @@ public partial class OnlineModsPage : Page
 
         _remoteSource = (SourceCombo.SelectedItem as SourceChoice)?.Source;
         UpdateSourceCredit();
+        InvalidateSiteDetails();
         _remoteDetail = null;
         _detail = null;
 
@@ -1470,7 +1485,7 @@ public partial class OnlineModsPage : Page
     /// <summary>把资源站的一条详情铺到右侧（缓存里的旧详情 / 刚拉到的新详情共用）。</summary>
     private async void RenderSiteDetail(ModListItem item, ModDetail detail)
     {
-        _siteDetails[detail.Slug] = detail;
+        _siteDetails[DetailCacheKey(detail)] = detail;
         _detail = detail;
         DetailPanel.DataContext = detail;
         DetailEmpty.Visibility = Visibility.Collapsed;
@@ -1725,7 +1740,11 @@ public partial class OnlineModsPage : Page
 
     private void Search_Click(object sender, RoutedEventArgs e) => _ = SearchAsync(1);
 
-    private void Refresh_Click(object sender, RoutedEventArgs e) => _ = SearchAsync(1);
+    private void Refresh_Click(object sender, RoutedEventArgs e)
+    {
+        InvalidateSiteDetails();
+        _ = SearchAsync(1);
+    }
 
     private void LoadMore_Click(object sender, RoutedEventArgs e) => _ = LoadMoreAsync();
 

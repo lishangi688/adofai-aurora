@@ -146,6 +146,27 @@ public sealed class KernelCacheTests
     }
 
     [Fact]
+    public void KernelBackupRecovery_IsolatesDeployableTargetWithBrokenMetadata()
+    {
+        using var game = new TestGame();
+        var service = Kernels(game);
+        var target = Directory.CreateDirectory(Path.Combine(service.KernelsRoot, "2.0")).FullName;
+        File.WriteAllText(Path.Combine(target, "kernel.json"), "{broken");
+        File.Copy(Path.Combine(service.BundledPath, "UnityModManager.dll"), Path.Combine(target, "UnityModManager.dll"));
+        File.Copy(Path.Combine(service.BundledPath, "winhttp_x64.dll"), Path.Combine(target, "winhttp_x64.dll"));
+        var backup = Directory.CreateDirectory(Path.Combine(service.KernelsRoot, ".aurora-old-interrupted")).FullName;
+        File.WriteAllText(Path.Combine(backup, "kernel.json"), """{"version":"2.0"}""");
+        File.Copy(Path.Combine(service.BundledPath, "UnityModManager.dll"), Path.Combine(backup, "UnityModManager.dll"));
+        File.Copy(Path.Combine(service.BundledPath, "winhttp_x64.dll"), Path.Combine(backup, "winhttp_x64.dll"));
+
+        var found = service.FindLocal("2.0");
+
+        Assert.NotNull(found);
+        Assert.Equal("2.0", found!.Version);
+        Assert.Single(Directory.GetDirectories(service.KernelsRoot, ".aurora-recovered-*"));
+    }
+
+    [Fact]
     public async Task ZeroByteProxy_IsRejectedAndKeepsExistingCache()
     {
         using var game = new TestGame();

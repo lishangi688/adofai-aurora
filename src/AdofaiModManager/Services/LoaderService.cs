@@ -149,9 +149,24 @@ public sealed class LoaderService
             // 不是 Aurora 装的就先备份，卸载 UMM 加载器时再恢复。必须在任何写入之前判断。
             var backedUp = new List<string>();
             var configIsOurs = File.Exists(DoorstopConfigPath) && DoorstopConfigLooksLikeOurs();
-            var (_, backups) = ReadBackupManifest();
+            var (manifestExists, backups) = ReadBackupManifest();
+            if (manifestExists && backups is null)
+            {
+                // 损坏记录的副本先保留，下面用新记录接管；保存失败时拒绝继续覆盖。
+                if (!KeepUnresolvedBackupManifest())
+                    throw new IOException("无法保留损坏的代理备份记录，已停止部署以保留原文件。");
+            }
             var winhttpBackup = backups?.WinhttpBackup;
             var doorstopBackup = backups?.DoorstopBackup;
+            if (!manifestExists && !File.Exists(UnresolvedBackupManifestPath))
+            {
+                // 旧版 Aurora 没有 manifest：如果存在固定后缀备份，把它登记到新记录中。
+                // 已有 unresolved 记录时说明历史备份归属未解决，不能再自动重新登记旧备份。
+                var legacyWinhttp = WinhttpPath + ".amm-backup";
+                var legacyDoorstop = DoorstopConfigPath + ".amm-backup";
+                if (winhttpBackup is null && File.Exists(legacyWinhttp)) winhttpBackup = Path.GetFileName(legacyWinhttp);
+                if (doorstopBackup is null && File.Exists(legacyDoorstop)) doorstopBackup = Path.GetFileName(legacyDoorstop);
+            }
 
             if (File.Exists(WinhttpPath) && !WinhttpLooksLikeOurs())
             {
@@ -166,6 +181,7 @@ public sealed class LoaderService
             }
 
             Directory.CreateDirectory(LoaderPath);
+            // 新版部署始终写 manifest（即使两个备份字段为空），避免下次卸载被误判为旧版而回退历史备份。
             WriteBackupManifest(winhttpBackup, doorstopBackup);
 
             foreach (var name in LoaderFiles)
@@ -248,11 +264,6 @@ public sealed class LoaderService
 
     private void WriteBackupManifest(string? winhttpBackup, string? doorstopBackup)
     {
-        if (string.IsNullOrWhiteSpace(winhttpBackup) && string.IsNullOrWhiteSpace(doorstopBackup))
-        {
-            return;
-        }
-
         var temp = BackupManifestPath + $".{Guid.NewGuid():N}.tmp";
         try
         {
@@ -271,16 +282,18 @@ public sealed class LoaderService
 
     private string UnresolvedBackupManifestPath => Path.Combine(GamePath, "aurora-loader-backups.unresolved.json");
 
-    private void KeepUnresolvedBackupManifest()
+    private bool KeepUnresolvedBackupManifest()
     {
         try
         {
-            if (!File.Exists(BackupManifestPath)) return;
+            if (!File.Exists(BackupManifestPath)) return true;
             File.Copy(BackupManifestPath, UnresolvedBackupManifestPath, overwrite: true);
+            return true;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
             AppPaths.AppendDebugLog($"[loader] 无法保留未恢复的备份记录：{ex.Message}");
+            return false;
         }
     }
 
@@ -333,7 +346,7 @@ public sealed class LoaderService
             stream.Position = peOffset;
             if (reader.ReadUInt32() != 0x00004550) return false;
             var machine = reader.ReadUInt16();
-            return is64Bit ? machine is 0x8664 or 0xAA64 : machine == 0x14C;
+            return is64Bit ? machine == 0x8664 : machine == 0x14C;
         }
         catch
         {
@@ -357,7 +370,7 @@ public sealed class LoaderService
         }
     }
 
-    private void RemoveManagedComponents()
+    private void RemoveManagedComponents(bool keepBackupManifest = false)
     {
         // Params.xml 包含 Mod 启停和快捷键。用户还可能在这里存放自定义配置、日志及预设。
         // 只移除部署清单中的文件，Config.xml 仅在仍与内置默认文件一致时删除。
@@ -367,7 +380,7 @@ public sealed class LoaderService
             File.Delete(config);
         foreach (var name in LoaderFiles) File.Delete(Path.Combine(LoaderPath, name));
         File.Delete(DeployMarkerPath);
-        File.Delete(BackupManifestPath);
+        if (!keepBackupManifest) File.Delete(BackupManifestPath);
         if (!Directory.EnumerateFileSystemEntries(LoaderPath).Any()) Directory.Delete(LoaderPath);
     }
 
@@ -476,6 +489,12 @@ public sealed class LoaderService
                 }
                 else
                 {
+                    if (File.Exists(UnresolvedBackupManifestPath))
+                    {
+                        manifestUnresolved = true;
+                        kept.Add("检测到先前未恢复的备份记录，未自动使用旧版备份");
+                        continue;
+                    }
                     var legacy = original + ".amm-backup";
                     backup = File.Exists(legacy) ? legacy : null;
                     if (backup is null) continue;
@@ -483,6 +502,7 @@ public sealed class LoaderService
 
                 if (File.Exists(original))
                 {
+                    manifestUnresolved = true;
                     kept.Add($"{Path.GetFileName(backup)}（原位置已有文件，未恢复）");
                     continue;
                 }
@@ -491,15 +511,21 @@ public sealed class LoaderService
                 removed.Add($"（已恢复原 {Path.GetFileName(original)}）");
             }
 
+            var keepBackupManifest = false;
             if (manifestUnresolved)
             {
-                KeepUnresolvedBackupManifest();
-                kept.Add($"未恢复的备份记录已保存为 {Path.GetFileName(UnresolvedBackupManifestPath)}");
+                var saved = KeepUnresolvedBackupManifest();
+                if (saved) kept.Add($"未恢复的备份记录已保存为 {Path.GetFileName(UnresolvedBackupManifestPath)}");
+                else
+                {
+                    keepBackupManifest = true;
+                    kept.Add("未恢复的备份记录无法另存，已保留原备份记录文件");
+                }
             }
 
             if (Directory.Exists(LoaderPath))
             {
-                RemoveManagedComponents();
+                RemoveManagedComponents(keepBackupManifest);
                 removed.Add("UnityModManager 组件");
                 if (Directory.Exists(LoaderPath)) kept.Add("UnityModManager 目录中的配置和其它文件");
             }
@@ -660,7 +686,7 @@ public sealed class LoaderService
 
             fs.Position = peOffset + 4;
             var machine = reader.ReadUInt16();
-            return machine is 0x8664 or 0xAA64;
+            return machine == 0x8664;
         }
         catch
         {

@@ -69,28 +69,31 @@ public sealed class UpdateCenter
     public UpdateCheckResult? Get(InstalledMod mod) => Get(mod.UpdateKey);
 
     /// <summary>在资源站上找与某个已安装 mod 对应的条目（对站长改名有容错）。</summary>
-    public SiteModMatch? FindSiteMod(InstalledMod mod)
+    public SiteModMatch? FindSiteMod(InstalledMod mod) => FindSiteMod(mod, _siteMap);
+
+    private static SiteModMatch? FindSiteMod(
+        InstalledMod mod, IReadOnlyDictionary<string, SiteModMatch> siteMap)
     {
         // ① 精确匹配：UMM Id / 显示名
-        if (_siteMap.TryGetValue(mod.Id, out var byId))
+        if (siteMap.TryGetValue(mod.Id, out var byId))
         {
             return byId;
         }
 
-        if (_siteMap.TryGetValue(mod.DisplayName, out var byName))
+        if (siteMap.TryGetValue(mod.DisplayName, out var byName))
         {
             return byName;
         }
 
         // ② 规范化后匹配：站长把名字改成 "AccurateJudgementBar (3.4.0 and 3.3.1)" 这种也认得出
         var normalizedId = NormalizeName(mod.Id);
-        if (normalizedId.Length > 0 && _siteMap.TryGetValue(normalizedId, out var normalized))
+        if (normalizedId.Length > 0 && siteMap.TryGetValue(normalizedId, out var normalized))
         {
             return normalized;
         }
 
         var normalizedDisplay = NormalizeName(mod.DisplayName);
-        if (normalizedDisplay.Length > 0 && _siteMap.TryGetValue(normalizedDisplay, out var normalized2))
+        if (normalizedDisplay.Length > 0 && siteMap.TryGetValue(normalizedDisplay, out var normalized2))
         {
             return normalized2;
         }
@@ -296,8 +299,9 @@ public sealed class UpdateCenter
         AppPaths.AppendDebugLog($"[check] 站点映射就绪，{_siteMap.Count} 条（{stopwatch.ElapsedMilliseconds}ms）");
 
         // 第三方源：同样预取一次（并发检查时如果每个 mod 各自去拉，会重复请求同一个站点）
-        await GetRemoteMapAsync(ct);
-        AppPaths.AppendDebugLog($"[check] 第三方源映射就绪，{_remoteMap.Count} 条（{stopwatch.ElapsedMilliseconds}ms）");
+        var siteMapSnapshot = _siteMap;
+        var remoteMapSnapshot = await GetRemoteMapAsync(ct);
+        AppPaths.AppendDebugLog($"[check] 第三方源映射就绪，{remoteMapSnapshot.Count} 条（{stopwatch.ElapsedMilliseconds}ms）");
 
         // 并发检查（限 6 个）：以前是串行，第一个 GitHub 请求的冷启动（DNS + 代理 + TLS + 跳转，
         // 实测约 10 秒）会把总时长整个拉满；其余 mod 明明只要几百毫秒。
@@ -313,7 +317,7 @@ public sealed class UpdateCenter
                 progress?.Report(mod.DisplayName);
 
                 var before = stopwatch.ElapsedMilliseconds;
-                var result = await CheckOneCoreAsync(mod, github, gitHubState, ct);
+                var result = await CheckOneCoreAsync(mod, github, gitHubState, ct, siteMapSnapshot, remoteMapSnapshot);
 
                 var detail = result.Success
                     ? (result.UpdateAvailable ? $"有更新 {result.RemoteVersion}" : "已是最新")
@@ -433,9 +437,11 @@ public sealed class UpdateCenter
         InstalledMod mod,
         GitHubUpdateService github,
         GitHubState gitHubState,
-        CancellationToken ct)
+        CancellationToken ct,
+        IReadOnlyDictionary<string, SiteModMatch>? siteMap = null,
+        IReadOnlyDictionary<string, List<(IRemoteSource Source, RemoteMod Mod)>>? remoteMap = null)
     {
-        var site = await BuildSiteResultAsync(mod, ct);
+        var site = await BuildSiteResultAsync(mod, ct, siteMap);
         UpdateCheckResult? gitHub = null;
         string? gitHubNote = null;
 
@@ -474,7 +480,7 @@ public sealed class UpdateCenter
         var merged = Merge(mod, site, gitHub, gitHubNote);
 
         // 第三方源（TUF / modlist）：谁版本高用谁
-        var remote = await BuildRemoteResultAsync(mod, ct);
+        var remote = await BuildRemoteResultAsync(mod, ct, remoteMap);
         return remote is null ? merged : Best(merged, remote);
     }
 
@@ -596,9 +602,11 @@ public sealed class UpdateCenter
     }
 
     /// <summary>第三方源里这个 mod 的最高版本结果（没有就返回 null）。</summary>
-    private async Task<UpdateCheckResult?> BuildRemoteResultAsync(InstalledMod mod, CancellationToken ct)
+    private async Task<UpdateCheckResult?> BuildRemoteResultAsync(
+        InstalledMod mod, CancellationToken ct,
+        IReadOnlyDictionary<string, List<(IRemoteSource Source, RemoteMod Mod)>>? snapshot = null)
     {
-        var map = await GetRemoteMapAsync(ct);
+        var map = snapshot ?? await GetRemoteMapAsync(ct);
 
         List<(IRemoteSource Source, RemoteMod Mod)>? candidates = null;
         foreach (var key in new[] { mod.Id, mod.DisplayName, NormalizeName(mod.DisplayName) })
@@ -662,9 +670,11 @@ public sealed class UpdateCenter
     }
 
     /// <summary>把"已安装 mod"转成资源站侧的检查结果（没有匹配则为 null）。</summary>
-    private async Task<UpdateCheckResult?> BuildSiteResultAsync(InstalledMod mod, CancellationToken ct)
+    private async Task<UpdateCheckResult?> BuildSiteResultAsync(
+        InstalledMod mod, CancellationToken ct,
+        IReadOnlyDictionary<string, SiteModMatch>? siteMap = null)
     {
-        if (FindSiteMod(mod) is not { } site)
+        if (FindSiteMod(mod, siteMap ?? _siteMap) is not { } site)
         {
             return null;
         }
