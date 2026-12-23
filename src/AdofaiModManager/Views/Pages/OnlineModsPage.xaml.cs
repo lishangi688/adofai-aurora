@@ -1361,6 +1361,7 @@ public partial class OnlineModsPage : Page
 
             if (result.Success)
             {
+                AppServices.Updates.ClearForMod(result.ModId);
                 SetInstalled(await Task.Run(service.Scan));
 
                 foreach (var mod in _mods)
@@ -1571,6 +1572,7 @@ public partial class OnlineModsPage : Page
             InstallStatusText.Text = result.Message;
 
             SetInstalled(await Task.Run(service.Scan));
+            if (result.Success) AppServices.Updates.ClearForMod(result.ModId);
             foreach (var item in _mods)
             {
                 ApplyLocalState(item);
