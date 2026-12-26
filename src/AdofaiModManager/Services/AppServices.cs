@@ -21,10 +21,21 @@ public static class AppServices
     internal static event Action<UpdateCenter>? InstanceChanged;
     internal static bool InstanceBusy => CriticalWork.IsActive || CriticalWork.Exiting || _operations > 0;
     private static int _operations;
+    internal const string ModBusyMessage = "另一个操作正在进行，请等待完成后再试。";
+
+    // 各页面在第一次 await 之前占用实例，直到下载、换源和安装全部结束。
+    // ModService 仍独立保护后台写入；这里也覆盖尚未取得下载地址的时间窗口。
+    internal static IDisposable? TryBeginModOperation()
+    {
+        if (CriticalWork.IsActive || CriticalWork.Exiting || Interlocked.CompareExchange(ref _operations, 1, 0) != 0)
+            return null;
+        return new InstanceLease();
+    }
+
     // UI 线程上的目录操作，包括尚未进入实际写入阶段的下载解析。
     internal static IDisposable HoldInstance()
     {
-        ++_operations;
+        Interlocked.Increment(ref _operations);
         return new InstanceLease();
     }
     private sealed class InstanceLease : IDisposable
@@ -35,7 +46,7 @@ public static class AppServices
         {
             if (_disposed) return;
             _disposed = true;
-            --_operations;
+            Interlocked.Decrement(ref _operations);
         }
     }
 

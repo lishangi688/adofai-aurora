@@ -23,6 +23,10 @@ public static class RemoteSources
     internal static string InstallKey(IRemoteSource source, string slug) => source is AdofaiToolsSource custom
         ? $"{source.Id}:{custom.SiteIdentity}:{slug}" : $"{source.Id}:{slug}";
 
+    internal static string FavoriteKey(IRemoteSource source, string slug, string? type) =>
+        source is ModriftSource && !string.IsNullOrWhiteSpace(type) && !type.Equals("mod", StringComparison.OrdinalIgnoreCase)
+            ? $"{source.Id}:{type}:{slug}" : InstallKey(source, slug);
+
     internal static int PreferredIndex(IReadOnlyList<SourceChoice> choices, string? preference)
     {
         for (var i = 0; i < choices.Count; i++)
@@ -110,11 +114,7 @@ public static class RemoteSources
             .Where(s => IsEnabled(s.Id))
             .ToList();
 
-    /// <summary>按 id 找源（更新已安装的 mod 时要用它解析下载地址）。</summary>
-    /// <remarks>
-    /// 这里**不过滤**"是否启用"：用户只是不想在列表里看到某个源，
-    /// 之前从它装的 mod 仍然要能按原来源更新。
-    /// </remarks>
+    /// <summary>按 ID 找收藏或更新的原来源。更新流程另外检查来源开关和站点身份。</summary>
     public static IRemoteSource? ById(string? id) =>
         string.IsNullOrWhiteSpace(id)
             ? null
@@ -142,10 +142,14 @@ public static class RemoteSources
 /// </summary>
 public static class RemoteCatalog
 {
+    internal static Task<RemoteModDetail?> GetResourceAsync(this IRemoteSource source, string slug,
+        string? type, CancellationToken ct = default) => source is ModriftSource modrift
+        ? modrift.GetDetailByTypeAsync(slug, type, ct) : source.GetModDetailAsync(slug, ct);
+
     public static ModListItem ToListItem(RemoteMod mod) => new()
     {
         Id = mod.Id,
-        ResourceType = "MOD",
+        ResourceType = mod.ResourceType,
         Slug = mod.Slug,
         DisplayName = mod.Name,
         Summary = mod.Summary,
@@ -163,7 +167,7 @@ public static class RemoteCatalog
     public static ModDetail ToDetail(RemoteModDetail detail, string? listedVersion = null) => new()
     {
         Id = detail.Mod.Id,
-        ResourceType = "MOD",
+        ResourceType = detail.Mod.ResourceType,
         Slug = detail.Mod.Slug,
         DisplayName = detail.Mod.Name,
         Summary = detail.Mod.Summary,
@@ -261,12 +265,13 @@ public sealed class RemoteInstaller(IRemoteSource source, ModService modService)
         CancellationToken ct = default,
         string? expectedId = null)
     {
-        if (!version.HasInstallFile || !mod.ResourceType.Equals("mod", StringComparison.OrdinalIgnoreCase))
-            return InstallResult.DownloadFailed("所选版本没有对应的 UMM 安装包。");
+        ct.ThrowIfCancellationRequested();
         if (mod.Loader == ModLoader.MelonLoader)
         {
-            return InstallResult.DownloadFailed("这个 mod 需要 MelonLoader 加载器，Aurora 目前只支持 UMM，无法自动安装。可到该 mod 的发布页（简介里有链接）手动下载。");
+            return new(false, "这个 mod 需要 MelonLoader 加载器，Aurora 目前只支持 UMM，无法自动安装。可到该 mod 的发布页（简介里有链接）手动下载。");
         }
+        if (!version.HasInstallFile || !mod.ResourceType.Equals("mod", StringComparison.OrdinalIgnoreCase))
+            return InstallResult.DownloadFailed("所选版本没有对应的 UMM 安装包。");
 
         RemoteDownload? download;
         progress?.Report(new("正在获取下载地址…"));

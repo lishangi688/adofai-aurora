@@ -86,7 +86,7 @@ public sealed record RemoteModDetail(
             if (string.IsNullOrWhiteSpace(versionId)) return Versions.FirstOrDefault();
         }
 
-        return Versions.FirstOrDefault(v => string.Equals(v.VersionId, versionId, StringComparison.OrdinalIgnoreCase));
+        return VersionScheme.FindUnique(Versions, versionId, v => v.VersionId);
     }
 }
 
@@ -267,6 +267,8 @@ public static class SourceHttp
                 return JsonDocument.Parse(stale);
             }
 
+            if (ex is TaskCanceledException && !ct.IsCancellationRequested)
+                throw new TimeoutException("获取站点信息超时。", ex);
             throw;
         }
     }

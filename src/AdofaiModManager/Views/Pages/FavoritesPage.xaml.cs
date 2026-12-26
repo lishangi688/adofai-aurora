@@ -67,9 +67,11 @@ public partial class FavoritesPage : Page
 
         try
         {
-            var index = await Task.Run(() => new FavoriteInstallIndex(service.Scan()));
+            var mods = await Task.Run(service.Scan);
             if (revision != _scanRevision || !IsLoaded || service.GamePath != AppServices.Settings.Settings.GamePath)
                 return false;
+            AppServices.Updates.DiscardStaleResults(mods);
+            var index = new FavoriteInstallIndex(mods);
             foreach (var item in _items)
                 item.IsInstalled = index.Contains(item, AppServices.InstallMap.GetUmmId(item.SiteId));
             SummaryText.Text = $"共 {_items.Count} 个收藏 · {_items.Count(i => i.IsInstalled == true)} 个已安装";
@@ -136,7 +138,8 @@ public partial class FavoritesPage : Page
             return;
         }
 
-        using var lease = AppServices.HoldInstance();
+        using var lease = AppServices.TryBeginModOperation();
+        if (lease is null) { Report(false, AppServices.ModBusyMessage); return; }
         _busy = true;
         try
         {
@@ -170,7 +173,7 @@ public partial class FavoritesPage : Page
         var progress = ProgressDisplay.Start(InstallProgress, text => StatusBar.Message = text, "正在获取版本信息…");
         if (source != null)
         {
-            var remoteDetail = await source.GetModDetailAsync(favorite.Slug);
+            var remoteDetail = await source.GetResourceAsync(favorite.Slug, favorite.ResourceType ?? "mod");
             if (remoteDetail is null || !string.Equals(remoteDetail.Mod.Slug, favorite.Slug, StringComparison.OrdinalIgnoreCase))
             {
                 Report(false, $"在 {source.DisplayName} 上找不到这个 Mod。");
@@ -195,12 +198,12 @@ public partial class FavoritesPage : Page
 
         var detail = await client.GetModDetailAsync(favorite.ResourceType ?? "MOD", favorite.Slug);
         var selected = detail.FindVersion(favorite.VersionLabel);
-        if (client.InstallKey(detail.Id) != favorite.SiteId || selected?.PreferredFile == null)
+        if (client.InstallKey(detail.Id) != favorite.SiteId || selected?.FindFile(favorite.FileId) is not { } file)
         {
-            Report(false, "收藏的条目或版本已不可用，请在「在线 Mod」中重新选择。");
+            Report(false, "收藏的条目、版本或文件已不可用，请在「在线 Mod」中重新选择。");
             return null;
         }
-        var installed = await new SiteInstaller(client, service).InstallAsync(detail, selected.PreferredFile,
+        var installed = await new SiteInstaller(client, service).InstallAsync(detail, file,
             selected.VersionId, progress, expectedId: expectedId);
         Report(installed.Success, installed.Message);
         return installed;

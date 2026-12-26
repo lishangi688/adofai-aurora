@@ -16,9 +16,8 @@ public partial class OnlineModsPage : Page
 {
     private readonly ObservableCollection<ModListItem> _mods = [];
 
-    private readonly HashSet<string> _installedIds = new(StringComparer.OrdinalIgnoreCase);
-
-    private readonly Dictionary<string, string> _installedVersions = new(StringComparer.OrdinalIgnoreCase);
+    private FavoriteInstallIndex _installed = new([]);
+    private readonly Dictionary<string, string?> _installedVersions = new(StringComparer.OrdinalIgnoreCase);
 
     private readonly bool _ready;
 
@@ -79,9 +78,6 @@ public partial class OnlineModsPage : Page
         _historyRequests = new();
         _siteDetails.Clear();
     }
-
-    /// <summary>已安装 mod 按"规范化名字"索引，给第三方来源比对本机状态用。</summary>
-    private readonly Dictionary<string, string> _installedByNormalized = new(StringComparer.OrdinalIgnoreCase);
 
     public OnlineModsPage()
     {
@@ -329,61 +325,29 @@ public partial class OnlineModsPage : Page
     private void SetInstalled(IReadOnlyList<InstalledMod>? mods)
     {
         ++_scanRevision;
-        _installedIds.Clear();
+        _installed = new(mods ?? []);
         _installedVersions.Clear();
-        _installedByNormalized.Clear();   // 不清的话卸载过的 mod 还会被标成"已安装"
 
         if (mods is null)
         {
             return;
         }
 
+        AppServices.Updates.DiscardStaleResults(mods);
         foreach (var mod in mods)
         {
-            _installedIds.Add(mod.Id);
-            if (!string.IsNullOrWhiteSpace(mod.Version))
-            {
-                _installedVersions[mod.Id] = mod.Version!;
-            }
-
-            // 第三方来源没有资源站那种 Id 映射，只能按显示名 / 规范化名字比对
-            if (!string.IsNullOrWhiteSpace(mod.DisplayName))
-            {
-                _installedIds.Add(mod.DisplayName);
-                if (!string.IsNullOrWhiteSpace(mod.Version))
-                {
-                    _installedVersions[mod.DisplayName] = mod.Version!;
-                }
-
-                var normalized = UpdateCenter.NormalizeName(mod.DisplayName);
-                if (normalized.Length > 0)
-                {
-                    _installedByNormalized[normalized] = mod.DisplayName;
-                }
-            }
+            if (!_installedVersions.TryAdd(mod.Id, mod.Version) &&
+                !VersionScheme.SameLocalVersion(_installedVersions[mod.Id], mod.Version)) _installedVersions[mod.Id] = null;
         }
     }
 
     private string? InstalledKey(ModListItem item)
     {
+        if (_remoteSource != null && !string.Equals(item.ResourceType, "mod", StringComparison.OrdinalIgnoreCase)) return null;
         var ummId = AppServices.InstallMap.GetUmmId(_remoteSource != null
             ? RemoteSources.InstallKey(_remoteSource, item.Slug) : _siteClient?.InstallKey(item.Id) ?? item.Id);
 
-        string? matched = null;
-        if (ummId is not null && _installedIds.Contains(ummId))
-        {
-            matched = ummId;
-        }
-        else if (_installedIds.Contains(item.DisplayName))
-        {
-            matched = item.DisplayName;
-        }
-        else if (_installedByNormalized.TryGetValue(UpdateCenter.NormalizeName(item.DisplayName), out var normalizedMatch))
-        {
-            matched = normalizedMatch;
-        }
-
-        return matched;
+        return _installed.Resolve(item.DisplayName, ummId);
     }
 
     private void ApplyLocalState(ModListItem item, ModDetail? detail = null)
@@ -598,7 +562,7 @@ public partial class OnlineModsPage : Page
                 {
                     detail = await Task.Run(async () => source is null
                         ? await client!.GetModDetailAsync(item.ResourceType ?? "MOD", item.Slug, ct)
-                        : await source.GetModDetailAsync(item.Slug, ct) is { } full
+                        : await source.GetResourceAsync(item.Slug, item.ResourceType, ct) is { } full
                             ? RemoteCatalog.ToDetail(full, item.LatestVersion?.VersionId) : null, ct);
                 }
                 finally { _historyGate.Release(); }
@@ -1246,7 +1210,7 @@ public partial class OnlineModsPage : Page
     {
         var ct = _historyRequests.Token;
         var generation = ApiCache.Generation;
-        var cacheKey = ApiCache.Key("remotedetail", CacheIdOf(source), item.Slug);
+        var cacheKey = ApiCache.Key("remotedetail", CacheIdOf(source), DetailCacheKey(item));
         var cachedDetail = await Task.Run(() => ApiCache.TryGetStale<RemoteModDetail>(cacheKey, out var hit) ? hit : null);
         if (requestId != _detailRequestId) return;
         var fromCache = cachedDetail is not null;
@@ -1267,15 +1231,19 @@ public partial class OnlineModsPage : Page
                 DetailScroll.Visibility = Visibility.Collapsed;
             }
 
-            var detail = await Task.Run(() => source.GetModDetailAsync(item.Slug, ct), ct);
+            var detail = await Task.Run(() => source.GetResourceAsync(item.Slug, item.ResourceType, ct), ct);
 
             if (requestId != _detailRequestId)
             {
                 return;
             }
 
-            if (detail is null)
+            if (detail is null || !string.Equals(detail.Mod.Slug, item.Slug, StringComparison.OrdinalIgnoreCase) ||
+                !string.Equals(detail.Mod.ResourceType, item.ResourceType, StringComparison.OrdinalIgnoreCase))
             {
+                _detail = null;
+                _remoteDetail = null;
+                DetailScroll.Visibility = Visibility.Collapsed;
                 ResetDetailPlaceholder();
                 Report(false, $"{source.DisplayName} 上没有找到这个 mod 的详情。");
                 return;
@@ -1432,6 +1400,11 @@ public partial class OnlineModsPage : Page
     }
 
     private int _detailRequestId;
+    // ItemsSource 重绑也会触发 SelectionChanged，只记录用户明确选过的版本和文件。
+    private bool _populatingSelection;
+    private (string? Source, string? Scope, string Key)? _selectionOwner;
+    private string? _chosenVersion;
+    private string? _chosenFile;
 
     private static void DebugLog(string message) => AppPaths.AppendDebugLog("[detail] " + message);
 
@@ -1546,7 +1519,8 @@ public partial class OnlineModsPage : Page
     private async void Install_Click(object sender, RoutedEventArgs e)
     {
         if (_installing || _detail is null || !InstallButton.IsEnabled) return;
-        using var lease = AppServices.HoldInstance();
+        using var lease = AppServices.TryBeginModOperation();
+        if (lease is null) { Report(false, AppServices.ModBusyMessage); return; }
         // 从缓存详情开始安装时，后台刷新的详情不能在下载中更换版本或覆盖进度。
         _detailRequestId++;
         var finished = _installFinished = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -1591,9 +1565,7 @@ public partial class OnlineModsPage : Page
             return;
         }
 
-        var selected = VersionCombo.SelectedItem as ModVersion ?? _detail.FindVersion();
-        var file = FileCombo.SelectedItem as ModVersionFile ?? selected?.PreferredFile;
-        if (file is null)
+        if (VersionCombo.SelectedItem is not ModVersion selected || FileCombo.SelectedItem is not ModVersionFile file)
         {
             Report(false, "该版本没有可用的 UMM 安装包，请选择其他版本。");
             return;
@@ -1604,7 +1576,7 @@ public partial class OnlineModsPage : Page
             var progress = ProgressDisplay.Start(InstallProgress, text => InstallStatusText.Text = text, "正在获取下载地址…");
 
             var installer = new SiteInstaller(client, service);
-            var selectedVersion = selected?.VersionId;
+            var selectedVersion = selected.VersionId;
             var result = await installer.InstallAsync(_detail, file, selectedVersion, progress);
 
             await FinishInstallAsync(service, result);
@@ -1637,7 +1609,7 @@ public partial class OnlineModsPage : Page
     /// </summary>
     private string FavoriteKey(string fallbackId) =>
         _remoteSource is { } source
-            ? RemoteSources.InstallKey(source, _detail?.Slug ?? fallbackId)
+            ? RemoteSources.FavoriteKey(source, _detail?.Slug ?? fallbackId, _detail?.ResourceType)
             : _siteClient?.InstallKey(fallbackId) ?? fallbackId;
 
     private void Favorite_Click(object sender, RoutedEventArgs e)
@@ -1656,6 +1628,11 @@ public partial class OnlineModsPage : Page
         }
         else
         {
+            if (_chosenVersion != null && (VersionCombo.SelectedItem == null || _chosenFile != null && FileCombo.SelectedItem == null))
+            {
+                Report(false, "原选版本或文件已不可用，请重新选择后再收藏。");
+                return;
+            }
             AppServices.Favorites.Add(new FavoriteMod
             {
                 SiteId = key,
@@ -1667,7 +1644,8 @@ public partial class OnlineModsPage : Page
                 Summary = _detail.Summary,
                 IconUrl = _detail.IconUrl,
                 AuthorsLabel = _detail.AuthorsLabel,
-                VersionLabel = SiteVersionPolicy.EffectiveLatestVersionId(_detail),
+                VersionLabel = (VersionCombo.SelectedItem as ModVersion)?.VersionId ?? SiteVersionPolicy.EffectiveLatestVersionId(_detail),
+                FileId = _chosenFile,
                 HomepageUrl = _detail.HomepageUrl,
                 SourceUrl = _detail.SourceUrl,
                 AddedAt = DateTime.Now,
@@ -1702,9 +1680,20 @@ public partial class OnlineModsPage : Page
 
         var ordered = SiteVersionPolicy.OrderForDisplay(detail);
 
-        VersionCombo.ItemsSource = ordered;
-        VersionCombo.SelectedItem = detail.FindVersion();
-        PopulateFiles(VersionCombo.SelectedItem as ModVersion);
+        var owner = (_remoteSource is { } source ? CacheIdOf(source) : _siteClient?.CatalogCacheId, _cacheScope, DetailCacheKey(detail));
+        if (_selectionOwner != owner)
+        {
+            _selectionOwner = owner;
+            _chosenVersion = _chosenFile = null;
+        }
+        _populatingSelection = true;
+        try
+        {
+            VersionCombo.ItemsSource = ordered;
+            VersionCombo.SelectedItem = detail.FindVersion(_chosenVersion);
+            PopulateFiles(VersionCombo.SelectedItem as ModVersion);
+        }
+        finally { _populatingSelection = false; }
         RefreshInstallButton(resetStatus: true);
     }
 
@@ -1722,8 +1711,7 @@ public partial class OnlineModsPage : Page
 
         if (!string.Equals(effective, item.LatestVersion?.VersionId, StringComparison.OrdinalIgnoreCase))
         {
-            var version = detail.Versions.FirstOrDefault(v =>
-                string.Equals(v.VersionId, effective, StringComparison.OrdinalIgnoreCase));
+            var version = detail.FindVersion(effective);
             item.LatestVersion = new ModLatestVersion
             {
                 VersionId = effective,
@@ -1751,7 +1739,21 @@ public partial class OnlineModsPage : Page
 
     private void VersionCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
-        PopulateFiles(VersionCombo.SelectedItem as ModVersion);
+        if (_populatingSelection) return;
+        var selected = VersionCombo.SelectedItem as ModVersion;
+        _chosenVersion = selected?.VersionId;
+        _chosenFile = selected?.PreferredFile?.Id;
+        _populatingSelection = true;
+        try { PopulateFiles(selected); }
+        finally { _populatingSelection = false; }
+        RefreshInstallButton(resetStatus: true);
+    }
+
+    private void FileCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_populatingSelection || VersionCombo.SelectedItem is not ModVersion selected) return;
+        _chosenVersion = selected.VersionId;
+        _chosenFile = (FileCombo.SelectedItem as ModVersionFile)?.Id;
         RefreshInstallButton(resetStatus: true);
     }
 
@@ -1765,8 +1767,10 @@ public partial class OnlineModsPage : Page
             { } m when !m.ResourceType.Equals("mod", StringComparison.OrdinalIgnoreCase) =>
                 ("不是 Mod", $"这是 {_remoteSource?.DisplayName} 上的「{ResourceTypeLabel(m.ResourceType)}」，请打开原站页面手动下载。"),
             { Loader: ModLoader.MelonLoader } => ("需要 MelonLoader", "这个 Mod 需要 MelonLoader，Aurora 目前只支持 UMM。请到发布页确认加载器和版本。"),
+            _ when selected == null && _chosenVersion != null => ("请重选版本", "原选版本已不可用，请重新选择版本。"),
             _ when selected == null => ("请选择版本", "没有可默认安装的版本，请手动选择或刷新列表。"),
             _ when !selected.HasInstallFile => ("暂无安装包", "该版本暂无可用的 UMM 安装包，请选择其他版本或到原站查看。"),
+            _ when mod == null && FileCombo.SelectedItem == null => ("请重选文件", "原选文件已不可用，请重新选择文件。"),
             _ when item.LocalState == "可更新" && selected == _detail.FindVersion() => ("更新", ""),
             _ => (item.LocalState == null ? "安装" : "重新安装", ""),
         };
@@ -1783,8 +1787,8 @@ public partial class OnlineModsPage : Page
     {
         var files = version?.Files.Where(f => f.CanInstall).ToList() ?? [];
         FileCombo.ItemsSource = files;
-        FileCombo.SelectedItem = version?.PreferredFile;
-        FileCombo.IsEnabled = files.Count > 1;
+        FileCombo.SelectedItem = version?.FindFile(_chosenFile);
+        FileCombo.IsEnabled = files.Count > 1 || FileCombo.SelectedItem == null;
         FileRow.Visibility = files.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
     }
 

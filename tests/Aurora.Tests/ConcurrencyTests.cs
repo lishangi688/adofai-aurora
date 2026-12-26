@@ -2,6 +2,7 @@ using System.IO;
 using System.Net;
 using System.Net.Sockets;
 using System.Net.Http;
+using AdofaiModManager.Models;
 using AdofaiModManager.Services;
 using AdofaiModManager.Services.Sources;
 using Xunit;
@@ -11,6 +12,140 @@ namespace AdofaiModManager.Tests;
 /// <summary>F13：同一时间只允许一个修改 Mods 目录的操作。</summary>
 public sealed class ConcurrencyTests
 {
+    [Fact]
+    public async Task FirstCheckIsInvalidatedByChangedScanBeforeAnyResultExists()
+    {
+        var updates = new UpdateCenter();
+        var old = new InstalledMod { Id = "Demo", Version = "1.0" };
+        var invalidated = 0;
+        updates.Invalidated += () => ++invalidated;
+        var progress = new InlineProgress<ModCheckProgress>(_ =>
+        {
+            updates.DiscardStaleResults([new() { Id = "Demo", Version = "v1.0" }]);
+            Assert.Equal(0, invalidated);
+            updates.DiscardStaleResults([new() { Id = "Demo", Version = "3.0" }]);
+            updates.DiscardStaleResults([]);
+        });
+        Assert.False(await updates.CheckAllAsync([old], progress, TestContext.Current.CancellationToken));
+        Assert.Equal(1, invalidated);
+        Assert.False(updates.HasChecked);
+        Assert.Empty(updates.Results);
+    }
+
+    [Fact]
+    public async Task CorruptManifestAfterIntentPreventsDownloadAndPreservesFolder()
+    {
+        using var game = new TestGame();
+        var folder = game.AddMod("Demo", "Demo", "1.0", ("preset.txt", "keep"));
+        var service = game.Mods();
+        var update = service.ForUpdate(Assert.Single(service.Scan()), () => true);
+        Assert.Null(update.ValidateUpdate());
+        File.WriteAllText(Path.Combine(folder, "Info.json"), "{");
+        var result = await update.InstallFromUrlAsync("invalid", ct: TestContext.Current.CancellationToken);
+        Assert.False(result.CanRetryDownload);
+        Assert.False(result.Success);
+        Assert.Contains("重新检查", result.Message);
+        Assert.Equal("keep", game.Read("Demo", "preset.txt"));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task PendingIntentBlocksAnotherPageAndReleasesOnErrorOrCancellation(bool cancel)
+    {
+        using var game = new TestGame();
+        game.AddMod("Demo", "Demo", "1.0");
+        var intent = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        async Task ResolveAsync()
+        {
+            using var operation = AppServices.TryBeginModOperation();
+            Assert.NotNull(operation);
+            await intent.Task;
+        }
+
+        var pending = ResolveAsync();
+        Assert.True(AppServices.InstanceBusy);
+        Assert.False(CriticalWork.IsActive);
+        using (var second = AppServices.TryBeginModOperation()) Assert.Null(second);
+        if (cancel)
+        {
+            intent.SetCanceled(TestContext.Current.CancellationToken);
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => pending);
+        }
+        else
+        {
+            intent.SetException(new HttpRequestException());
+            await Assert.ThrowsAsync<HttpRequestException>(() => pending);
+        }
+        Assert.False(AppServices.InstanceBusy);
+        using var retry = AppServices.TryBeginModOperation();
+        Assert.NotNull(retry);
+        Assert.True(game.Mods().InstallFromZip(game.MakeZip("Demo", "3.0")).Success);
+    }
+
+    [Theory]
+    [InlineData("Demo", "3.0")]
+    [InlineData("Other", "1.0")]
+    [InlineData(null, null)]
+    public void ScanRemovesChangedOrDeletedFolderWithoutClearingOtherResults(string? id, string? version)
+    {
+        using var game = new TestGame();
+        var folder = game.AddMod("legacy", "Demo", "1.0");
+        game.AddMod("keep", "OtherMod", "2.0");
+        var service = game.Mods();
+        var original = service.Scan();
+        var updates = new UpdateCenter();
+        foreach (var mod in original)
+            updates.Set(mod.UpdateKey, mod.Id, new() { Success = true, LocalVersion = mod.Version, UpdateAvailable = true });
+        var old = original.Single(m => m.Id == "Demo");
+        var bound = service.ForUpdate(old, () => updates.Get(old) != null);
+        Assert.Null(bound.ValidateUpdate());
+        updates.DiscardStaleResults(original);
+        Assert.Equal(2, updates.UpdatableCount);
+        if (id == null) Directory.Delete(folder, true);
+        else game.AddMod("legacy", id, version!);
+        Assert.NotNull(bound.ValidateUpdate());
+        var current = service.Scan();
+        if (id != null) Assert.Null(updates.Get(current.Single(m => m.UpdateKey == "legacy")));
+        updates.DiscardStaleResults(current);
+        Assert.Null(updates.Get(old));
+        Assert.NotNull(updates.Get("keep"));
+        Assert.Equal(1, updates.UpdatableCount);
+        Assert.False(bound.InstallFromZip(game.MakeZip("Demo", "2.0")).Success);
+    }
+
+    [Theory]
+    [InlineData("disk")]
+    [InlineData("result")]
+    [InlineData("duplicate")]
+    public async Task UpdateRevalidatesBeforeReplacingFilesAndNeverRetriesAStaleWrite(string change)
+    {
+        using var game = new TestGame();
+        game.AddMod("Demo", "Demo", "1.0", ("preset.txt", "keep"));
+        var service = game.Mods();
+        var mod = Assert.Single(service.Scan());
+        var current = true;
+        var update = service.ForUpdate(mod, () => current);
+        Assert.Null(update.ValidateUpdate());
+        var zip = game.MakeZip("Demo", "2.0");
+        using var server = new SlowServer(File.ReadAllBytes(zip));
+        var pending = update.InstallFromUrlAsync(server.Url, ct: TestContext.Current.CancellationToken);
+        await server.Requested.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+        if (change == "disk") game.AddMod("Demo", "Demo", "3.0");
+        else if (change == "duplicate") game.AddMod("other", "Demo", "3.0");
+        else current = false;
+        server.Release();
+        var result = await pending;
+        Assert.False(result.Success);
+        Assert.False(result.CanRetryDownload);
+        Assert.Contains("重新检查", result.Message);
+        Assert.Equal("keep", game.Read("Demo", "preset.txt"));
+        Assert.Empty(game.TempFolders());
+        Assert.DoesNotContain(service.Scan(), m => m.Version == "2.0");
+        Assert.True(service.InstallFromZip(zip).Success); // 仍允许用户明确手选历史版本。
+        Assert.Equal("keep", game.Read("Demo", "preset.txt"));
+    }
+
     [Fact]
     public async Task OnlyExternalChangesInvalidateBatchAndOnlyInstallNotifiesLocalPages()
     {
@@ -85,6 +220,8 @@ public sealed class ConcurrencyTests
     private sealed class SlowServer : IDisposable
     {
         private readonly HttpListener _listener = new();
+        private readonly TaskCompletionSource _requested = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public Task Requested => _requested.Task;
         private readonly TaskCompletionSource _release = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
         public SlowServer(byte[] body, string? mediaType = null, string? attachment = null, bool chunked = false, int status = 200)
@@ -97,6 +234,7 @@ public sealed class ConcurrencyTests
             _ = Task.Run(async () =>
             {
                 var context = await _listener.GetContextAsync();
+                _requested.TrySetResult();
                 await _release.Task;
                 context.Response.StatusCode = status;
                 if (chunked) context.Response.SendChunked = true;
@@ -218,7 +356,7 @@ public sealed class ConcurrencyTests
         var result = await game.Mods().InstallFromUrlAsync(server.Url, expectedId: "Demo", ct: timeout.Token,
             validateResponse: response => RemoteInstaller.Validate(response, "Demo.zip", "测试来源"));
         Assert.Equal(accepted, result.Success);
-        Assert.False(result.CanRetryDownload);
+        Assert.Equal(mediaType == "text/html", result.CanRetryDownload);
         Assert.Equal(accepted ? "2.0" : "1.0", Assert.Single(game.Mods().Scan()).Version);
         Assert.Equal("keep", File.ReadAllText(Path.Combine(folder, "preset.txt")));
         if (!accepted) Assert.Contains(mediaType == "text/html" ? "压缩包" : "MelonLoader", result.Message);

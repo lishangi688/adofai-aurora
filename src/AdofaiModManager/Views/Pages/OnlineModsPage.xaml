@@ -298,6 +298,7 @@
                                        Opacity="0.75"
                                        Text="文件" />
                             <ComboBox x:Name="FileCombo"
+                                      SelectionChanged="FileCombo_SelectionChanged"
                                       Grid.Column="1"
                                       Margin="8,0,0,0"
                                       MaxDropDownHeight="320"

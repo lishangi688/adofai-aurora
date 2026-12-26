@@ -38,6 +38,7 @@ public sealed class FavoriteMod : INotifyPropertyChanged
     public string? AuthorsLabel { get; set; }
 
     public string? VersionLabel { get; set; }
+    public string? FileId { get; set; }
 
     public string? HomepageUrl { get; set; }
 

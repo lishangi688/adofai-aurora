@@ -384,7 +384,7 @@ public partial class MainWindow : FluentWindow
                 return (false, "更新来源或本地 Mod 已改变，请重新检查。");
             if (updates != AppServices.Updates) return (false, "游戏目录已更改");
             if (mods.Count == 0) return (true, "尚未安装 Mod");
-            var failed = mods.Count(m => updates.Get(m.UpdateKey)?.Success != true);
+            var failed = mods.Count(m => updates.Get(m)?.Success != true);
             var summary = $"已检查 {mods.Count} 个 Mod，{updates.UpdatableCount} 个可更新";
             return (failed == 0, failed == 0 ? summary : $"{summary}，{failed} 个检查失败");
         }

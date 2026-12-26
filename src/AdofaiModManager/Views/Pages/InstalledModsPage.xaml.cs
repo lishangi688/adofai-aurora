@@ -133,6 +133,7 @@ public partial class InstalledModsPage : Page
             return;
         }
 
+        AppServices.Updates.DiscardStaleResults(scanned);
         if (!Directory.Exists(service.ModsPath))
         {
             _mods.Clear();
@@ -435,19 +436,20 @@ public partial class InstalledModsPage : Page
             return;
         }
 
+        using var lease = AppServices.TryBeginModOperation();
+        if (lease is null) { Report(false, AppServices.ModBusyMessage); return; }
         if (!ConfirmDialog.Confirm(this, "卸载 Mod",
             $"将删除「{mod.DisplayName}」的整个文件夹，包括其中的配置和预设。\n\n{mod.FolderPath}", "确认卸载"))
         {
             return;
         }
 
-        using var lease = AppServices.HoldInstance();
         _busy = true;
         try
         {
             var result = await Task.Run(() => service.Uninstall(mod));
             Report(result.Success, result.Message);
-            if (result.Success) AppServices.Updates.Clear(mod);
+            if (result.Success) AppServices.Updates.Uninstalled(mod);
         }
         catch (Exception ex)
         {
@@ -468,8 +470,10 @@ public partial class InstalledModsPage : Page
         }
 
         var service = CreateService();
-        if (_busy || service is null)
+        using var lease = AppServices.TryBeginModOperation();
+        if (_busy || service is null || lease is null)
         {
+            if (lease is null) Report(false, AppServices.ModBusyMessage);
             checkBox.GetBindingExpression(CheckBox.IsCheckedProperty)?.UpdateTarget();
             return;
         }
@@ -657,8 +661,8 @@ public partial class InstalledModsPage : Page
             return null;
         }
 
-        var detail = await source.GetModDetailAsync(result.RemoteSlug!);
-        if (detail is null)
+        var detail = await source.GetResourceAsync(result.RemoteSlug, "mod");
+        if (detail is null || !string.Equals(detail.Mod.Slug, result.RemoteSlug, StringComparison.OrdinalIgnoreCase))
         {
             return null;
         }
@@ -696,7 +700,11 @@ public partial class InstalledModsPage : Page
             return;
         }
 
-        using var lease = AppServices.HoldInstance();
+        using var lease = AppServices.TryBeginModOperation();
+        if (lease is null) { Report(false, AppServices.ModBusyMessage); return; }
+        var gamePath = service.GamePath;
+        bool IsCurrent(UpdateCheckResult candidate) => updates == AppServices.Updates && updates.Get(mod) == result &&
+            gamePath == AppServices.Settings.Settings.GamePath && ModUpdateDownload.Matches(candidate, AppServices.Settings.Settings);
         _busy = true;
         StatusBar.Severity = InfoBarSeverity.Informational;
         StatusBar.Title = "正在更新";
@@ -705,25 +713,29 @@ public partial class InstalledModsPage : Page
 
         try
         {
+            if (await Task.Run(service.ForUpdate(mod, () => IsCurrent(result)).ValidateUpdate) is { } error)
+            {
+                if (updates.Get(mod) == result) updates.Clear(mod);
+                Report(false, error);
+                return;
+            }
             var targetVersion = result.RemoteVersion;
             var progress = ProgressDisplay.Start(ModProgress,
                 text => StatusBar.Message = $"{mod.DisplayName} → {targetVersion}　{text}", "正在获取下载地址…");
 
-            var install = await ModUpdateDownload.RunAsync(result, candidate =>
-                updates == AppServices.Updates && updates.Get(mod) == result &&
-                service.GamePath == AppServices.Settings.Settings.GamePath &&
-                ModUpdateDownload.Matches(candidate, AppServices.Settings.Settings), async candidate =>
+            var install = await ModUpdateDownload.RunAsync(result, IsCurrent, async candidate =>
             {
+                var update = service.ForUpdate(mod, () => IsCurrent(candidate));
                 targetVersion = candidate.RemoteVersion;
                 progress.Report(new($"正在获取 {candidate.SourceLabel} 下载地址…"));
                 if (candidate.DownloadUrl is { } url)
                 {
                     var cacheName = $"{mod.Id}-{targetVersion}";
-                    return await service.InstallFromUrlAsync(url, progress, default, cacheName, mod.Id);
+                    return await update.InstallFromUrlAsync(url, progress, default, cacheName, mod.Id);
                 }
                 var installed = candidate.RemoteSourceId != null
-                    ? await InstallFromRemoteAsync(service, candidate, progress, mod.Id)
-                    : await InstallFromSiteAsync(service, candidate, progress, mod.Id);
+                    ? await InstallFromRemoteAsync(update, candidate, progress, mod.Id)
+                    : await InstallFromSiteAsync(update, candidate, progress, mod.Id);
                 return installed ?? InstallResult.DownloadFailed($"{candidate.SourceLabel} 未提供可用下载，请重新检查更新。");
             });
             Report(install.Success, install.Message);

@@ -142,11 +142,12 @@ public sealed class GitHubUpdateService
         return new UpdateSource { Kind = UpdateSourceKind.None };
     }
 
-    public async Task<UpdateCheckResult> CheckAsync(UpdateSource source, string modId, string? localVersion, CancellationToken ct = default)
+    public async Task<UpdateCheckResult> CheckAsync(UpdateSource source, string modId, string? localVersion,
+        CancellationToken ct = default, string? confirmedTag = null)
     {
         ct.ThrowIfCancellationRequested();
         var cache = _resultCache;
-        var cacheKey = $"{_platform}|{source.Kind}|{source.Url}|{source.Owner}/{source.Repo}|{modId}|{localVersion}";
+        var cacheKey = $"{_platform}|{source.Kind}|{source.Url}|{source.Owner}/{source.Repo}|{modId}|{localVersion}|{confirmedTag}";
 
         if (cache.TryGetValue(cacheKey, out var hit))
         {
@@ -157,20 +158,20 @@ public sealed class GitHubUpdateService
             }
         }
 
-        var result = await CheckCoreAsync(source, modId, localVersion, ct);
+        var result = await CheckCoreAsync(source, modId, localVersion, ct, confirmedTag);
         ct.ThrowIfCancellationRequested();
         cache[cacheKey] = (DateTime.UtcNow, result);
         return result;
     }
 
-    private async Task<UpdateCheckResult> CheckCoreAsync(UpdateSource source, string modId, string? localVersion, CancellationToken ct)
+    private async Task<UpdateCheckResult> CheckCoreAsync(UpdateSource source, string modId, string? localVersion, CancellationToken ct, string? confirmedTag)
     {
         try
         {
             return source.Kind switch
             {
                 UpdateSourceKind.RepositoryJson => await CheckRepositoryAsync(source.Url!, modId, localVersion, ct),
-                UpdateSourceKind.GitHubRepo => await CheckGitHubAsync(source.Owner!, source.Repo!, modId, localVersion, ct),
+                UpdateSourceKind.GitHubRepo => await CheckGitHubAsync(source.Owner!, source.Repo!, modId, localVersion, ct, confirmedTag),
                 _ => new UpdateCheckResult { Success = false, Message = "该 mod 没有可用的更新源。" },
             };
         }
@@ -257,13 +258,14 @@ public sealed class GitHubUpdateService
         };
     }
 
-    private async Task<UpdateCheckResult> CheckGitHubAsync(string owner, string repo, string modId, string? localVersion, CancellationToken ct)
+    private async Task<UpdateCheckResult> CheckGitHubAsync(string owner, string repo, string modId, string? localVersion, CancellationToken ct,
+        string? confirmedTag = null)
     {
         // 版本号用「302 跳转」取，不消耗 API 额度：
         //   GET https://github.com/{owner}/{repo}/releases/latest
         //   → 302 Location: https://github.com/{owner}/{repo}/releases/tag/v1.2.3
         // 匿名 api.github.com 只有 60 次/小时，以前每次检查都要打一次，很容易被限流。
-        var tag = await TryGetLatestTagAsync(owner, repo, ct);
+        var tag = confirmedTag ?? await TryGetLatestTagAsync(owner, repo, ct);
 
         if (tag is null)
         {
@@ -277,7 +279,7 @@ public sealed class GitHubUpdateService
         var relation = VersionScheme.Evaluate(localVersion, tag);
 
         // 没有更新：到此为止，完全不碰 API
-        if (relation != VersionRelation.RemoteNewer)
+        if (relation != VersionRelation.RemoteNewer && confirmedTag == null)
         {
             return new UpdateCheckResult
             {

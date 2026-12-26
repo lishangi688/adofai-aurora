@@ -107,8 +107,7 @@ public sealed class AdofaiToolsSource(
             .ToList();
 
         var latestId = SiteVersionPolicy.EffectiveLatestVersionId(detail);
-        var latestVersion = detail.Versions.FirstOrDefault(v =>
-            string.Equals(v.VersionId, latestId, StringComparison.OrdinalIgnoreCase));
+        var latestVersion = detail.FindVersion(latestId);
         var mod = ToRemoteMod(new ModListItem
         {
             Id = detail.Id,

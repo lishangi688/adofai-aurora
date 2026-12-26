@@ -114,6 +114,100 @@ public sealed class ModVersionHistoryTests
     }
 
     [Fact]
+    public void HistoryConfirmsHotfixWhileAnotherSourceSuppliesTheFile()
+    {
+        var mod = new InstalledMod { Id = "Demo", Version = "2.1.2" };
+        const string version = "2.1.2_hotfix1";
+        var site = new UpdateCheckResult
+        {
+            Success = true, LocalVersion = mod.Version, RemoteVersion = version, SiteSlug = "demo",
+            UpdateAvailable = true, HasInstallFile = false, History = [Stamp(version, 25), Stamp(mod.Version, 12)],
+        };
+        var repository = GitHubUpdateService.ParseRepositoryJson(
+            """{"Releases":[{"Id":"Demo","Version":"v2.1.2_hotfix1","DownloadUrl":"https://example.org/hotfix.zip"}]}""",
+            mod.Id, mod.Version);
+        Assert.True(repository.VersionSchemeMismatch);
+        var result = UpdateCenter.Merge(mod, site, [], repository, null);
+        Assert.True(result.UpdateAvailable);
+        Assert.False(result.VersionSchemeMismatch);
+        Assert.Same(site.History, result.History);
+        Assert.Equal(repository.DownloadUrl, result.DownloadUrl);
+        Assert.False(repository.UpdateAvailable);
+        var rollback = Result(mod.Version, version, Stamp(version, 12), Stamp(mod.Version, 25));
+        Assert.False(UpdateCenter.Merge(mod, site, [rollback], repository, null).UpdateAvailable);
+    }
+
+    [Fact]
+    public void SiteMappingBeatsNamesAndAmbiguousMatchesAreSkipped()
+    {
+        var local = new InstalledMod { Id = "Demo", DisplayName = "Demo Plus" };
+        var byId = new SiteModMatch("2.0", "a", "MOD", null, "Demo");
+        var byName = new SiteModMatch("3.0", "b", "MOD", null, "Demo Plus");
+        var mapped = new SiteModMatch("4.0", "c", "MOD", null, "Renamed", InstalledId: "Demo");
+        var map = new Dictionary<string, List<SiteModMatch>>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["Demo"] = [byId], ["Demo Plus"] = [byName], ["demoplus"] = [byName],
+        };
+        Assert.Null(UpdateCenter.FindSiteMod(local, map));
+        map["Demo"].Add(mapped);
+        Assert.Same(mapped, UpdateCenter.FindSiteMod(local, map));
+        map["Demo"] = [mapped with { InstalledId = "Unrelated" }];
+        Assert.Same(byName, UpdateCenter.FindSiteMod(local, map));
+    }
+
+    [Fact]
+    public void MatchEachSourceByIdDisplayNameOrMappingAndRejectAmbiguity()
+    {
+        var local = new InstalledMod { Id = "Demo", DisplayName = "Demo Plus", Version = "1.0" };
+        var tuf = new TufSource();
+        var modlist = new ModlistSource();
+        var a = new RemoteMod("tuf", "a", "a", "Demo", null, null, null, [], "3", null, 0, 0, null, null, ModLoader.Umm);
+        var b = a with { SourceId = "modlist", Id = "b", Slug = "b", Name = "Demo Plus" };
+        var map = new Dictionary<string, List<(IRemoteSource, RemoteMod)>>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["Demo"] = [(tuf, a)], ["Demo Plus"] = [(modlist, b)], ["demoplus"] = [(modlist, b)],
+        };
+        string? owner = null;
+        string[] Matches() => UpdateCenter.MatchRemoteMods(local, map, [tuf, modlist], k => k == "modlist:b" ? owner : null)
+            .Select(e => e.Mod.Id).ToArray();
+        Assert.Equal(["a", "b"], Matches());
+        map["Demo Plus"].Add((modlist, b with { Id = "c", Slug = "c" }));
+        Assert.Equal(["a"], Matches());
+        owner = local.Id;
+        Assert.Equal(["a", "b"], Matches());
+        owner = "Other";
+        Assert.Equal(["a", "c"], Matches());
+        map.Remove("Demo Plus");
+        map.Remove("demoplus");
+        map["Demo"].Add((modlist, b with { Name = "Renamed" }));
+        owner = local.Id;
+        Assert.Equal(["a", "b"], Matches());
+    }
+
+    [Theory]
+    [InlineData("timeout")]
+    [InlineData("json")]
+    [InlineData("http")]
+    public async Task UnavailableDetailsTryAnotherCopy(string fault)
+    {
+        var attempts = 0;
+        var result = new UpdateCheckResult { Alternatives = [new() { RemoteVersion = "2.0", SourceLabel = "TUF" }] };
+        var install = await ModUpdateDownload.RunAsync(result, _ => true, _ =>
+        {
+            if (++attempts == 2) return Task.FromResult(new InstallResult(true, "完成"));
+            throw fault switch
+            {
+                "timeout" => new TaskCanceledException("timeout", new TimeoutException()),
+                "json" => new JsonException(),
+                _ => (Exception)new HttpRequestException(),
+            };
+        }, TestContext.Current.CancellationToken);
+        Assert.True(install.Success);
+        Assert.Contains("TUF 版本 2.0", install.Message);
+        Assert.Equal(2, attempts);
+    }
+
+    [Fact]
     public void DownloadPreferenceChoosesOnlyAnAvailableCopyOfTheWinningVersion()
     {
         var mod = new InstalledMod { Id = "Demo", Version = "1.0" };
@@ -191,7 +285,7 @@ public sealed class ModVersionHistoryTests
             attempts.Add(candidate.SourceLabel);
             if (candidate.DownloadUrl != null) throw new HttpRequestException();
             return Task.FromResult(candidate == site ? new InstallResult(true, "完成", "Demo") : InstallResult.DownloadFailed("未提供链接"));
-        });
+        }, TestContext.Current.CancellationToken);
         Assert.Equal(["GitHub", "modrift", "ATL"], attempts);
         Assert.True(install.Success);
         Assert.Contains("ATL 版本 2.0", install.Message);
@@ -214,15 +308,40 @@ public sealed class ModVersionHistoryTests
             ++attempts;
             settings.CustomSiteUrl = "https://two.example";
             return Task.FromResult(InstallResult.DownloadFailed("不可用"));
-        });
+        }, TestContext.Current.CancellationToken);
         Assert.False(changed.Success);
         Assert.Contains("重新检查", changed.Message);
         Assert.Equal(1, attempts);
         await Assert.ThrowsAsync<OperationCanceledException>(() => ModUpdateDownload.RunAsync(result, _ => true,
-            _ => { ++attempts; throw new OperationCanceledException(); }));
+            _ => { ++attempts; throw new OperationCanceledException(); }, TestContext.Current.CancellationToken));
         Assert.Equal(2, attempts);
-        await ModUpdateDownload.RunAsync(result, _ => true, _ => { ++attempts; return Task.FromResult(new InstallResult(false, "拒绝写入")); });
+        await ModUpdateDownload.RunAsync(result, _ => true, _ => { ++attempts; return Task.FromResult(new InstallResult(false, "拒绝写入")); },
+            TestContext.Current.CancellationToken);
         Assert.Equal(3, attempts);
+    }
+
+    [Fact]
+    public async Task BrowsingSameSlugResourcePackCannotChangeModDownload()
+    {
+        var slug = Guid.NewGuid().ToString("N");
+        using var http = new HttpClient(new Reply(uri =>
+        {
+            var kind = uri.Query == "?type=resourcepack" ? "resourcepack" : "mod";
+            return uri.AbsolutePath.EndsWith("/versions", StringComparison.Ordinal)
+                ? $$"""[{"version":"1","files":[{"downloadUrls":[{"loader":"UMM","url":"/{{kind}}.zip"}]}]}]"""
+                : $$"""{"_id":"{{kind}}","slug":"{{slug}}","title":"Demo","resourceType":"{{kind}}"}""";
+        }));
+        var source = new ModriftSource(http);
+        var ct = TestContext.Current.CancellationToken;
+        var mod = await source.GetResourceAsync(slug, "MOD", ct);
+        var pack = await source.GetResourceAsync(slug, "resourcepack", ct);
+        Assert.NotNull(mod);
+        Assert.NotNull(pack);
+        Assert.Equal("resourcepack", RemoteCatalog.ToListItem(pack.Mod).ResourceType);
+        Assert.Equal("resourcepack", RemoteCatalog.ToDetail(pack).ResourceType);
+        Assert.NotEqual(RemoteSources.FavoriteKey(source, slug, pack.Mod.ResourceType), RemoteSources.InstallKey(source, slug));
+        Assert.Equal(RemoteSources.InstallKey(source, slug), RemoteSources.FavoriteKey(source, slug, "MOD"));
+        Assert.Equal("https://modrift.org/mod.zip", (await source.ResolveDownloadAsync(slug, mod.FindVersion()!, "windows", ct))?.Url);
     }
 
     [Fact]

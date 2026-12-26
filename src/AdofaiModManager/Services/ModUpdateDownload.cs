@@ -1,4 +1,5 @@
 using System.Net.Http;
+using System.Text.Json;
 using AdofaiModManager.Models;
 using AdofaiModManager.Services.Sources;
 
@@ -19,16 +20,24 @@ internal static class ModUpdateDownload
     }
 
     internal static async Task<InstallResult> RunAsync(UpdateCheckResult result,
-        Func<UpdateCheckResult, bool> valid, Func<UpdateCheckResult, Task<InstallResult>> attempt)
+        Func<UpdateCheckResult, bool> valid, Func<UpdateCheckResult, Task<InstallResult>> attempt,
+        CancellationToken ct = default)
     {
         InstallResult? last = null;
         foreach (var candidate in result.Alternatives.Prepend(result))
         {
+            ct.ThrowIfCancellationRequested();
             if (!valid(candidate)) return new(false, "更新来源或本地 Mod 已改变，请重新检查更新。");
             try { last = await attempt(candidate); }
-            catch (Exception ex) when (ex is AdofaiToolsException or HttpRequestException or HttpIOException)
+            catch (Exception ex) when (!ct.IsCancellationRequested && ex is AdofaiToolsException or HttpRequestException
+                or HttpIOException or JsonException or TimeoutException or OperationCanceledException { InnerException: TimeoutException })
             {
-                last = InstallResult.DownloadFailed(ex.Message);
+                last = InstallResult.DownloadFailed(ex switch
+                {
+                    JsonException => "站点返回的版本信息无效。",
+                    TimeoutException or OperationCanceledException => "获取下载信息超时。",
+                    _ => ex.Message,
+                });
             }
             if (last.Success && candidate != result)
                 return last with { Message = $"{last.Message}\n（已改用 {candidate.SourceLabel} 版本 {candidate.RemoteVersion}）" };

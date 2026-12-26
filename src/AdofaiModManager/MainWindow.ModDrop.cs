@@ -64,7 +64,8 @@ public partial class MainWindow
 
     internal async Task InstallLocalZipAsync(string file, bool confirm)
     {
-        if (AppServices.InstanceBusy)
+        using var lease = AppServices.TryBeginModOperation();
+        if (lease is null)
         {
             ShowZipStatus(InfoBarSeverity.Warning, "暂时无法安装", "请等待当前操作完成后再试。");
             return;
@@ -86,7 +87,6 @@ public partial class MainWindow
             return;
         }
 
-        using var lease = AppServices.HoldInstance();
         var name = Path.GetFileName(file);
         var instance = AppServices.Instances.Active?.Name ?? Path.GetFileName(path);
         if (confirm && !ConfirmDialog.Confirm(this, "安装本地 Mod",

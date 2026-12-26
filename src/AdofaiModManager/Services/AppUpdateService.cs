@@ -474,14 +474,7 @@ public static partial class AppUpdateService
             return null;
         }
 
-        var files = version.Files.Count > 0
-            ? version.Files
-            : version.File is null ? [] : [version.File];
-
-        if (files.Count == 0)
-        {
-            return null;
-        }
+        var files = version.File is { } legacy ? version.Files.Append(legacy) : version.Files;
 
         // GitHub 与资源站使用同一份分发规则。显式识别发布产物，避免把调试符号等附件当主程序。
         int Rank(ToolVersionFile file)
@@ -498,7 +491,7 @@ public static partial class AppUpdateService
             return distribution == AppDistribution.Portable &&
                 (name.EndsWith("-win-x64.zip") || name.EndsWith("-portable.zip")) ? 2 : 0;
         }
-        return files.Where(f => Rank(f) > 0).MaxBy(Rank);
+        return files.Where(f => !string.IsNullOrWhiteSpace(f?.Id) && Rank(f) > 0).MaxBy(Rank);
     }
 
     private static HttpClient CreateHttpClient()

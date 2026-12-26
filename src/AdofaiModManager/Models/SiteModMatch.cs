@@ -10,4 +10,5 @@ public sealed record SiteModMatch(
     string ResourceType,
     string? IconUrl,
     string DisplayName,
-    string? SiteIdentity = null);
+    string? SiteIdentity = null,
+    string? InstalledId = null);

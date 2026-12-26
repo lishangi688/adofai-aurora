@@ -105,7 +105,7 @@ public class AppUpdateTests
     [InlineData(AppDistribution.Portable, "Helper-win-x64.zip")]
     [InlineData(AppDistribution.Portable, "SHA256SUMS.txt")]
     public void WrongPackageIsNotADownloadCandidate(AppDistribution distribution, string name) =>
-        Assert.Null(AppUpdateService.SelectSiteFile(new ToolVersion { File = new() { Name = name } }, distribution));
+        Assert.Null(AppUpdateService.SelectSiteFile(new ToolVersion { File = new() { Id = "valid", Name = name } }, distribution));
 
     [Fact]
     public async Task SignedLinkCannotChangeCombinedPackageIntoExecutable()
@@ -200,14 +200,21 @@ public class AppUpdateTests
     [InlineData(AppDistribution.Portable)]
     public void SiteFilesMatchDistributionAndSupportLegacyCombinedFile(AppDistribution distribution)
     {
-        var combined = new ToolVersionFile { Name = "Aurora-1.0-all.zip" };
-        var portable = new ToolVersionFile { Name = "Aurora-v1.0-win-x64.zip" };
+        var combined = new ToolVersionFile { Id = "combined", Name = "Aurora-1.0-all.zip" };
+        var portable = new ToolVersionFile { Id = "portable", Name = "Aurora-v1.0-win-x64.zip" };
         var version = new ToolVersion { File = combined };
         Assert.Same(combined, AppUpdateService.SelectSiteFile(version, distribution));
 
         version.Files = [combined, portable];
         Assert.Same(distribution == AppDistribution.Portable ? portable : combined,
             AppUpdateService.SelectSiteFile(version, distribution));
+
+        version.Files = [new() { Name = portable.Name }, new() { Id = " ", Name = "Aurora-1.0-Setup.exe" }];
+        Assert.Same(combined, AppUpdateService.SelectSiteFile(version, distribution));
+        version.File = null;
+        Assert.Null(AppUpdateService.SelectSiteFile(version, distribution));
+        version.Files.Add(combined);
+        Assert.Same(combined, AppUpdateService.SelectSiteFile(version, distribution));
     }
 
     [Theory]

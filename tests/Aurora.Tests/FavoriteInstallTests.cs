@@ -44,6 +44,19 @@ public class FavoriteInstallTests
     private readonly FavoriteInstallIndex _index = new([new InstalledMod { Id = "ExampleId", DisplayName = "Example Mod", IsEnabled = false }]);
 
     [Fact]
+    public void OnlineBadgesRequireOneLocalIdAndRespectExplicitMapping()
+    {
+        var index = new FavoriteInstallIndex([new() { Id = "Demo", DisplayName = "Extra Mod" },
+            new() { Id = "Other", DisplayName = "Demo" }, new() { Id = "Third", DisplayName = "Extra.Mod" }]);
+        Assert.Null(index.Resolve("Demo", null));
+        Assert.Null(index.Resolve("extra-mod", null));
+        Assert.Null(index.Resolve("Extra Mod", "Missing"));
+        Assert.Equal("Demo", index.Resolve("Extra Mod", null));
+        Assert.Equal("Other", index.Resolve("Demo", "Other"));
+        Assert.True(index.Contains(new() { DisplayName = "extra-mod" }, null));
+    }
+
+    [Fact]
     public void MappingRequiresActualInstallationEvenWhenDisabled()
     {
         var item = new FavoriteMod { DisplayName = "Renamed" };

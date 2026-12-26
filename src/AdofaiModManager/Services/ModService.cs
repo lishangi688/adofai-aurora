@@ -29,6 +29,27 @@ public sealed class ModService
 
     public UmmParamsService Params { get; }
 
+    // 只有已安装页的「更新」绑定检查时的本地版本。用户仍可从在线页或 ZIP 主动换版。
+    private InstalledMod? UpdateTarget { get; init; }
+    private Func<bool>? IsCurrentUpdate { get; init; }
+
+    internal ModService ForUpdate(InstalledMod mod, Func<bool> isCurrent) =>
+        new(GamePath) { UpdateTarget = mod, IsCurrentUpdate = isCurrent };
+
+    internal string? ValidateUpdate()
+    {
+        if (UpdateTarget is not { } mod) return null;
+        try
+        {
+            if (IsCurrentUpdate?.Invoke() == true && ValidateInstalledMod(mod, checkVersion: true) == null) return null;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
+        {
+            return "无法核对本地 Mod，请检查 Info.json 后重新检查更新。";
+        }
+        return "本地 Mod 或更新来源已变化，请重新检查更新。";
+    }
+
     public ModService(string gamePath)
     {
         GamePath = gamePath;
@@ -198,6 +219,7 @@ public sealed class ModService
 
         try
         {
+            if (ValidateUpdate() is { } error) return new(false, error);
             ModInfoJson? info;
 
             using (var archive = ZipFile.OpenRead(zipPath))
@@ -230,6 +252,7 @@ public sealed class ModService
                     return new InstallResult(false, $"Info.json 里的 Id「{info.Id}」不能用作文件夹名，已拒绝安装。");
                 }
 
+                expectedId = UpdateTarget?.Id ?? expectedId;
                 if (expectedId is not null && !string.Equals(info.Id, expectedId, StringComparison.OrdinalIgnoreCase))
                 {
                     return new InstallResult(
@@ -270,6 +293,9 @@ public sealed class ModService
             {
                 RejectLinkedFolder(folder);
             }
+            if (UpdateTarget is { } original && oldFolders.Any(folder =>
+                !VersionScheme.SameLocalVersion(ReadManifest(folder)?.Version, original.Version)))
+                return new(false, "存在不同版本的副本，请检查安装目录后重新检查更新。");
 
             // ② 覆盖安装：在临时文件夹里把旧版本的内容补进来。
             //    mod 常把自己的配置（各种 json / 子文件夹）写在自己的文件夹里，
@@ -307,7 +333,15 @@ public sealed class ModService
             // CleanupTempFolders 只在正式目录带着这个标记时才删旧版本备份（见 RecoverOldBackup）
             File.Open(Path.Combine(staging, CompleteMarkerName), FileMode.CreateNew).Dispose();
 
-            // ③ 旧版本整个挪开（失败就还原，保证不会出现"删了一半"）
+            // 下载、解压和合并期间，其他程序仍可能修改本地文件。
+            if (ValidateUpdate() is { } changed) return new(false, changed);
+            if (UpdateTarget is { } target && (!oldFolders.Contains(target.FolderPath, SteamGameLocator.PathComparer) ||
+                oldFolders.Any(folder => ReadManifest(folder) is not { } existing ||
+                    !string.Equals(existing.Id, target.Id, StringComparison.OrdinalIgnoreCase) ||
+                    !VersionScheme.SameLocalVersion(existing.Version, target.Version))))
+                return new(false, "本地 Mod 已变化或存在不同版本的副本，请检查安装目录后重新检查更新。");
+
+            // ③ 旧版本整个挪开（失败就还原，保证不会出现“删了一半”）
             var moved = new List<(string Original, string Backup)>();
             foreach (var folder in oldFolders)
             {
@@ -943,12 +977,20 @@ public sealed class ModService
         string? temp = null;
         try
         {
+            // 取得下载意图期间，检查结果可能已失效，或用户已在外部换版。
+            if (ValidateUpdate() is { } changed) return new(false, changed);
             temp = Path.Combine(Path.GetTempPath(), $"amm-mod-{Guid.NewGuid():N}.zip");
 
             // ResponseHeadersRead 模式下 HttpClient.Timeout 只管响应头，读取正文也必须有超时。
             using (var response = await Http.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, token))
             {
                 response.EnsureSuccessStatusCode();
+                token.ThrowIfCancellationRequested();
+                // 200 也可能是登录页或项目主页。只在读取文件之前认定入口不可用。
+                var type = response.Content.Headers.ContentType?.MediaType;
+                if (string.Equals(type, "text/html", StringComparison.OrdinalIgnoreCase) ||
+                    string.Equals(type, "application/xhtml+xml", StringComparison.OrdinalIgnoreCase))
+                    return InstallResult.DownloadFailed("下载地址返回了网页，未取得压缩包。");
                 if (validateResponse?.Invoke(response) is { } error) return new InstallResult(false, error);
                 await InstallProgress.SaveAsync(response.Content, temp, progress, token);
             }
@@ -1072,7 +1114,7 @@ public sealed class ModService
 
     // 列表可能来自切换前的实例，也可能在用户确认时被其它工具改动。启停和卸载
     // 都要核对当前 Mods 的直接子目录及磁盘上的 Id，不能只信界面里缓存的对象。
-    private string? ValidateInstalledMod(InstalledMod mod)
+    private string? ValidateInstalledMod(InstalledMod mod, bool checkVersion = false)
     {
         if (string.IsNullOrWhiteSpace(mod.FolderPath) ||
             !string.Equals(Directory.GetParent(mod.FolderPath)?.FullName, Path.GetFullPath(ModsPath),
@@ -1083,8 +1125,9 @@ public sealed class ModService
             new DirectoryInfo(mod.FolderPath).LinkTarget is not null)
             return "Mod 目录是符号链接或目录联接，请手动处理。";
 
-        if (IsTempFolder(mod.FolderPath) ||
-            !string.Equals(ReadManifest(mod.FolderPath)?.Id, mod.Id, StringComparison.OrdinalIgnoreCase))
+        if (IsTempFolder(mod.FolderPath) || ReadManifest(mod.FolderPath) is not { } manifest ||
+            !string.Equals(manifest.Id, mod.Id, StringComparison.OrdinalIgnoreCase) ||
+            checkVersion && !VersionScheme.SameLocalVersion(manifest.Version, mod.Version))
             return "Mod 目录内容已变化，请刷新后重试。";
 
         return null;

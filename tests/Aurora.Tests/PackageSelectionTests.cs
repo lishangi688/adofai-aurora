@@ -94,6 +94,9 @@ public sealed class PackageSelectionTests
         var detail = await source.GetModDetailAsync(slug, ct);
         Assert.NotNull(detail);
         var old = detail.FindVersion("1.0")!;
+        Assert.False(old.HasInstallFile);
+        Assert.True(detail.FindVersion("v2.0")!.HasInstallFile);
+        Assert.True(detail.FindVersion()!.HasInstallFile);
         Assert.Null(await source.ResolveDownloadAsync(slug, old, "windows", ct));
         var direct = old with { DirectUrl = "https://example.invalid/1.zip" };
         Assert.Equal(direct.DirectUrl, (await source.ResolveDownloadAsync(slug, direct, "windows", ct))?.Url);
@@ -101,6 +104,49 @@ public sealed class PackageSelectionTests
         Assert.Equal("https://example.invalid/2.zip", second?.Url);
         var current = await source.ResolveDownloadAsync(slug, detail.FindVersion()!, "windows", ct);
         Assert.EndsWith("/download?platform=windows", current?.Url);
+    }
+
+    [Fact]
+    public async Task TufUsesEquivalentLabelOnlyForUniquePlatformLink()
+    {
+        using var http = new HttpClient(new Reply("""
+            {"mod":{"latestVersion":{"version":"v3.0","platformDownloadUrls":{"windows":"https://example.invalid/3.zip"}},
+              "versions":[{"version":"3.0"},{"version":"v2.0"},{"version":"2.0"},
+                {"version":"1.0","platformDownloadUrls":{"linux":"https://example.invalid/linux.zip"}}]}}
+            """));
+        var source = new TufSource(http);
+        var slug = Guid.NewGuid().ToString("N");
+        var ct = TestContext.Current.CancellationToken;
+        var detail = await source.GetModDetailAsync(slug, ct);
+        Assert.NotNull(detail);
+        var current = detail.FindVersion()!;
+        Assert.Equal("3.0", current.VersionId);
+        Assert.True(current.HasInstallFile);
+        Assert.Equal("https://example.invalid/3.zip", (await source.ResolveDownloadAsync(slug, current, "windows", ct))?.Url);
+        Assert.Null(await source.ResolveDownloadAsync(slug, current with { VersionId = " 2.0 " }, "windows", ct));
+        Assert.False(detail.FindVersion("1.0")!.HasInstallFile);
+    }
+
+    [Fact]
+    public async Task ModlistRetainsLinuxHistoryWithoutOfferingWindowsDownloads()
+    {
+        using var http = new HttpClient(new Reply("""
+            {"mod":{"name":"Demo","latestVersion":"v3.0","versions":[
+              {"version":"3.0","availablePlatforms":["linux"]},
+              {"version":"2.0","availablePlatforms":[{"name":"Windows"}]},
+              {"version":"1.0"}]}}
+            """));
+        var source = new ModlistSource(http);
+        var slug = Guid.NewGuid().ToString("N");
+        var ct = TestContext.Current.CancellationToken;
+        var detail = await source.GetModDetailAsync(slug, ct);
+        Assert.NotNull(detail);
+        Assert.False(detail.Mod.HasInstallFile);
+        Assert.Equal(3, detail.Mod.History!.Count);
+        Assert.Equal([false, true, true], detail.Versions.Select(v => v.HasInstallFile));
+        Assert.Null(await source.ResolveDownloadAsync(slug, detail.FindVersion()!, "windows", ct));
+        Assert.NotNull(await source.ResolveDownloadAsync(slug, detail.FindVersion()!, "linux", ct));
+        Assert.EndsWith("&version=2.0", (await source.ResolveDownloadAsync(slug, detail.FindVersion("v2.0")!, "windows", ct))?.Url);
     }
 
     [Fact]
@@ -178,6 +224,36 @@ public sealed class PackageSelectionTests
         var detail = Detail(Package(name, loader));
         detail.Versions.RemoveAt(0);
         Assert.Null(detail.PreferredFile);
+    }
+
+    [Fact]
+    public void PreserveExplicitFileAcrossRefreshAndNeverReplaceAMissingVariant()
+    {
+        var detail = Detail(Package("full.zip"), Package("basic.zip"));
+        var favorite = new FavoriteMod { VersionLabel = "v2.0", FileId = "full.zip" };
+        var refreshed = Detail(Package("basic.zip"), Package("full.zip"));
+        var version = refreshed.FindVersion(favorite.VersionLabel)!;
+        Assert.Equal(detail.PreferredFile?.Id, version.FindFile(favorite.FileId)?.Id);
+        version.Files.RemoveAt(1);
+        Assert.Null(version.FindFile(favorite.FileId));
+        Assert.Equal("basic.zip", version.FindFile(null)?.Id);
+        version.Files.Add(Package("full.zip", "melonloader"));
+        Assert.Null(version.FindFile(favorite.FileId));
+    }
+
+    [Fact]
+    public void EquivalentVersionMustBeUniqueUnlessTheRawLabelMatches()
+    {
+        var detail = Detail(Package("stable.zip"));
+        detail.LatestVersion!.VersionId = " v2.0 ";
+        Assert.Equal("stable.zip", detail.PreferredFile?.Id);
+        detail.Versions.Add(new() { VersionId = "v2.0", Files = [Package("other.zip")] });
+        Assert.Null(detail.FindVersion());
+        Assert.Equal("other.zip", detail.FindVersion("v2.0")?.PreferredFile?.Id);
+        Assert.Equal("stable.zip", detail.FindVersion("2.0")?.PreferredFile?.Id);
+        detail.Versions.Add(new() { VersionId = "2.0" });
+        Assert.Null(detail.FindVersion("2.0"));
+        Assert.Null(detail.FindVersion("20"));
     }
 
     [Fact]
