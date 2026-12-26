@@ -17,13 +17,37 @@ public static class VersionScheme
     internal static bool Identical(string? left, string? right) => !string.IsNullOrWhiteSpace(left) &&
         string.Equals(Identity(left), Identity(right), StringComparison.OrdinalIgnoreCase);
 
+    internal static bool SameLocalVersion(string? left, string? right) =>
+        Identical(left, right) || string.IsNullOrWhiteSpace(left) && string.IsNullOrWhiteSpace(right);
+
+    // 优先使用站内原始标识。仅在没有精确匹配且规范化后唯一时，接受 v 前缀等差异。
+    internal static T? FindUnique<T>(IEnumerable<T> versions, string? target, Func<T, string?> label) where T : class
+    {
+        if (string.IsNullOrWhiteSpace(target)) return null;
+        T? exact = null, equivalent = null;
+        var ambiguous = false;
+        foreach (var version in versions)
+        {
+            var id = label(version);
+            if (!Identical(id, target)) continue;
+            if (string.Equals(id, target, StringComparison.OrdinalIgnoreCase))
+            {
+                if (exact != null) return null;
+                exact = version;
+            }
+            if (equivalent != null) ambiguous = true;
+            equivalent = version;
+        }
+        return exact ?? (ambiguous ? null : equivalent);
+    }
+
     internal static bool NeedsHistory(string? local, string? remote) =>
         !string.IsNullOrWhiteSpace(local) && !string.IsNullOrWhiteSpace(remote) && !Identical(local, remote);
 
-    internal static string Badge(string? local, string? remote, IReadOnlyList<VersionStamp>? history) =>
+    internal static string Badge(string? local, string? remote, IReadOnlyList<VersionStamp>? history, bool hasInstallFile = true) =>
         Evaluate(local, remote, history) switch
         {
-            VersionRelation.RemoteNewer => "可更新",
+            VersionRelation.RemoteNewer => hasInstallFile ? "可更新" : "暂无安装包",
             VersionRelation.Unknown when NeedsHistory(local, remote) => "版本不同",
             _ => "已安装",
         };

@@ -21,7 +21,7 @@ public static class SiteVersionPolicy
     public static bool IsResourcePack(string? slug, string? resourceType, string? versionId) =>
         IsLevelLibrary(slug, resourceType)
         && !string.IsNullOrWhiteSpace(versionId)
-        && versionId.Trim().StartsWith("00", StringComparison.Ordinal);
+        && VersionScheme.Identity(versionId).StartsWith("00", StringComparison.Ordinal);
 
     public static bool IsResourcePack(ModDetail detail, ModVersion version) =>
         IsResourcePack(detail.Slug, detail.ResourceType, version.VersionId);
@@ -42,10 +42,10 @@ public static class SiteVersionPolicy
             return versions.OrderByDescending(v => v.VersionId!, comparer).ToList();
         }
 
-        var declared = detail.LatestVersion?.VersionId?.Trim();
+        var declared = VersionScheme.FindUnique(versions, detail.LatestVersion?.VersionId, v => v.VersionId);
         var modVersions = versions
             .Where(v => !IsResourcePack(detail, v))
-            .OrderByDescending(v => IsDeclaredLatest(v, declared))
+            .OrderByDescending(v => v == declared)
             .ThenByDescending(v => v.PublishedAt ?? DateTime.MinValue)
             .ThenByDescending(v => v.VersionId!, comparer)
             .ToList();
@@ -67,14 +67,16 @@ public static class SiteVersionPolicy
         if (!detail.AllowDefaultVersion) return null;
         if (IsLevelLibrary(detail.Slug, detail.ResourceType))
         {
+            if (detail.LatestVersion?.VersionId is { } target && !string.IsNullOrWhiteSpace(target) &&
+                !IsResourcePack(detail.Slug, detail.ResourceType, target))
+                return VersionScheme.FindUnique(detail.Versions, target, v => v.VersionId);
             return OrderForDisplay(detail).FirstOrDefault(v => !IsResourcePack(detail, v));
         }
 
         var declared = detail.LatestVersion?.VersionId;
         if (!string.IsNullOrWhiteSpace(declared))
         {
-            return detail.Versions.FirstOrDefault(v =>
-                string.Equals(v.VersionId, declared, StringComparison.OrdinalIgnoreCase));
+            return VersionScheme.FindUnique(detail.Versions, declared, v => v.VersionId);
         }
 
         if (!string.IsNullOrWhiteSpace(detail.LatestVersion?.Id))
@@ -110,7 +112,4 @@ public static class SiteVersionPolicy
         return VersionScheme.Evaluate(local, remote, History(detail)) == VersionRelation.RemoteNewer;
     }
 
-    private static int IsDeclaredLatest(ModVersion version, string? declared) =>
-        !string.IsNullOrWhiteSpace(declared)
-        && string.Equals(version.VersionId?.Trim(), declared, StringComparison.OrdinalIgnoreCase) ? 1 : 0;
 }

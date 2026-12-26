@@ -74,6 +74,8 @@ public partial class LaunchPage : Page
         _timer.Start();
     }
 
+    internal void RefreshAfterInstall() => LoadState(this, new RoutedEventArgs());
+
     private async void LoadState(object sender, RoutedEventArgs e)
     {
         var generation = ++_generation;
@@ -126,8 +128,10 @@ public partial class LaunchPage : Page
             Kernel.Text = status.IsInstalled ? status.LoaderVersion is { } v ? KernelService.ToDisplayVersion(v) : "已安装"
                 : status.IsPartial ? "去修复 ›" : "去安装 ›";
             Feedback.Text = status.IsInstalled ? "" : status.IsPartial ? "加载器不完整" : "加载器未安装";
-            var count = await Task.Run(() => new ModService(loader.GamePath).Scan().Count);
-            if (generation == _generation) Mods.Text = count.ToString();
+            var mods = await Task.Run(() => new ModService(loader.GamePath).Scan());
+            if (generation != _generation || loader.GamePath != AppServices.Settings.Settings.GamePath) return;
+            AppServices.Updates.DiscardStaleResults(mods);
+            Mods.Text = mods.Count.ToString();
         }
         catch (Exception ex)
         {
@@ -212,7 +216,7 @@ public partial class LaunchPage : Page
         if (_checking != context) return;
         _checking = null;
         if (context != AppServices.Updates) return;
-        if (generation == _generation) Feedback.Text = result;
+        if (generation == _generation) Feedback.Text = result.Message;
         Check.Content = "检查更新";
         Check.IsEnabled = _loader != null;
     }

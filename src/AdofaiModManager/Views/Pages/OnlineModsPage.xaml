@@ -60,7 +60,7 @@
                        Visibility="Collapsed" />
         </StackPanel>
 
-        <Grid Grid.Row="1" Margin="0,14,0,0">
+        <Grid x:Name="Filters" Grid.Row="1" Margin="0,14,0,0">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="Auto" />
                 <ColumnDefinition Width="*" />
@@ -298,6 +298,7 @@
                                        Opacity="0.75"
                                        Text="文件" />
                             <ComboBox x:Name="FileCombo"
+                                      SelectionChanged="FileCombo_SelectionChanged"
                                       Grid.Column="1"
                                       Margin="8,0,0,0"
                                       MaxDropDownHeight="320"
@@ -329,6 +330,7 @@
                         </StackPanel>
 
                         <ProgressBar x:Name="InstallProgress"
+                                     AutomationProperties.Name="在线 Mod 安装进度"
                                      Height="4"
                                      Margin="0,10,0,0"
                                      Maximum="100"

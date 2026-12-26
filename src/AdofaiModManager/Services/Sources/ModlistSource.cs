@@ -83,7 +83,7 @@ public sealed class ModlistSource : IRemoteSource
         {
             foreach (var mod in mods.EnumerateArray())
             {
-                items.Add(MapMod(mod, Id));
+                items.Add(MapMod(mod, Id, out _));
             }
         }
 
@@ -101,16 +101,8 @@ public sealed class ModlistSource : IRemoteSource
             return null;
         }
 
-        var versions = new List<RemoteVersion>();
-        if (mod.TryGetProperty("versions", out var list) && list.ValueKind == JsonValueKind.Array)
-        {
-            foreach (var version in list.EnumerateArray())
-            {
-                versions.Add(MapVersion(version));
-            }
-        }
-
-        return new RemoteModDetail(MapMod(mod, Id), Json.Text(mod, "description"), versions);
+        var mapped = MapMod(mod, Id, out var versions);
+        return new RemoteModDetail(mapped, Json.Text(mod, "description"), versions);
     }
 
     public Task<RemoteDownload?> ResolveDownloadAsync(
@@ -119,12 +111,12 @@ public sealed class ModlistSource : IRemoteSource
         string platform,
         CancellationToken ct = default)
     {
+        ct.ThrowIfCancellationRequested();
+        if (!Supports(version.Platforms, platform) || string.IsNullOrWhiteSpace(version.VersionId))
+            return Task.FromResult<RemoteDownload?>(null);
         // modlist 的接口不带下载链接，只能走它自己的 /download 端点（会 302 到真实文件）
         var url = $"{BaseUrl}/api/mods/{Uri.EscapeDataString(slug)}/download?platform={Uri.EscapeDataString(platform)}";
-        if (!string.IsNullOrWhiteSpace(version.VersionId))
-        {
-            url += "&version=" + Uri.EscapeDataString(version.VersionId);
-        }
+        url += "&version=" + Uri.EscapeDataString(version.VersionId);
 
         return Task.FromResult<RemoteDownload?>(
             RemoteDownload.Unverified(url, $"{slug}-{version.VersionId}.zip"));
@@ -146,7 +138,7 @@ public sealed class ModlistSource : IRemoteSource
         };
     }
 
-    private static RemoteMod MapMod(JsonElement mod, string sourceId)
+    private static RemoteMod MapMod(JsonElement mod, string sourceId, out RemoteVersion[] versions)
     {
         var name = Json.Text(mod, "name");
         var description = Json.Text(mod, "description");
@@ -156,6 +148,17 @@ public sealed class ModlistSource : IRemoteSource
         var logo = Json.Text(mod, "logo");
         var iconUrl = logo.StartsWith('/') ? BaseUrl + logo : logo;
 
+        var latest = LatestVersionOf(mod);
+        versions = mod.TryGetProperty("versions", out var list) && list.ValueKind == JsonValueKind.Array
+            ? list.EnumerateArray().Where(v => v.ValueKind == JsonValueKind.Object).Select(MapVersion).ToArray() : [];
+        var recommended = VersionScheme.FindUnique(versions, latest, v => v.VersionId);
+        var platforms = mod.TryGetProperty("latestVersion", out var current) && current.ValueKind == JsonValueKind.Object
+            ? Json.Strings(current, "availablePlatforms", "name") : [];
+        if (recommended is { Platforms.Count: 0 } && platforms.Count > 0)
+        {
+            var index = Array.IndexOf(versions, recommended);
+            versions[index] = recommended = recommended with { Platforms = platforms, HasInstallFile = Supports(platforms, "windows") };
+        }
         return new RemoteMod(
             SourceId: sourceId,
             Id: Json.Text(mod, "_id"),
@@ -165,28 +168,34 @@ public sealed class ModlistSource : IRemoteSource
             Summary: summary.Length > 0 ? summary : Json.FirstLine(description),
             IconUrl: iconUrl.Length > 0 ? iconUrl : null,
             Categories: Json.Strings(mod, "categories", "name"),
-            LatestVersion: LatestVersionOf(mod),
+            LatestVersion: latest,
             GameVersion: null,
             Downloads: Json.Long(mod, "downloads"),
             Likes: 0,
             HomepageUrl: Json.Text(mod, "sourceUrl"),
             UpdatedAt: Json.DateTime(mod, "updatedAt"),
             Loader: ModLoaderHeuristics.Guess(name, summary, description),
-            History: mod.TryGetProperty("versions", out var list) && list.ValueKind == JsonValueKind.Array
-                ? list.EnumerateArray().Where(v => v.ValueKind == JsonValueKind.Object)
-                    .Select(v => new VersionStamp(Json.Text(v, "version"), Json.DateTime(v, "createdAt"))).ToArray()
-                : null);
+            History: versions.Select(v => new VersionStamp(v.VersionId, v.CreatedAt)).ToArray(),
+            HasInstallFile: recommended?.HasInstallFile ?? (versions.Length == 0 && Supports(platforms, "windows")));
     }
 
-    private static RemoteVersion MapVersion(JsonElement version) =>
-        new(
+    private static bool Supports(IReadOnlyList<string> platforms, string platform) => platforms.Count == 0 ||
+        platforms.Any(p => p.Trim().Equals(platform, StringComparison.OrdinalIgnoreCase) ||
+            p.Trim().Equals("all", StringComparison.OrdinalIgnoreCase));
+
+    private static RemoteVersion MapVersion(JsonElement version)
+    {
+        var platforms = Json.Strings(version, "availablePlatforms", "name");
+        return new(
             VersionId: Json.Text(version, "version"),
             Changelog: Json.Text(version, "changelog"),
             GameVersion: Json.Text(version, "gameVersion"),
             IsBeta: Json.Bool(version, "isBeta"),
-            Platforms: Json.Strings(version, "availablePlatforms", "name"),
+            Platforms: platforms,
             DirectUrl: null,   // 被接口剥掉了，只能走 /download
-            CreatedAt: Json.DateTime(version, "createdAt"));
+            CreatedAt: Json.DateTime(version, "createdAt"),
+            HasInstallFile: Supports(platforms, "windows"));
+    }
 
     private static string AuthorName(JsonElement mod)
     {

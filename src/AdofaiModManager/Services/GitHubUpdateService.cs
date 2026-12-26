@@ -142,11 +142,12 @@ public sealed class GitHubUpdateService
         return new UpdateSource { Kind = UpdateSourceKind.None };
     }
 
-    public async Task<UpdateCheckResult> CheckAsync(UpdateSource source, string modId, string? localVersion, CancellationToken ct = default)
+    public async Task<UpdateCheckResult> CheckAsync(UpdateSource source, string modId, string? localVersion,
+        CancellationToken ct = default, string? confirmedTag = null)
     {
         ct.ThrowIfCancellationRequested();
         var cache = _resultCache;
-        var cacheKey = $"{_platform}|{source.Kind}|{source.Url}|{source.Owner}/{source.Repo}|{modId}|{localVersion}";
+        var cacheKey = $"{_platform}|{source.Kind}|{source.Url}|{source.Owner}/{source.Repo}|{modId}|{localVersion}|{confirmedTag}";
 
         if (cache.TryGetValue(cacheKey, out var hit))
         {
@@ -157,20 +158,20 @@ public sealed class GitHubUpdateService
             }
         }
 
-        var result = await CheckCoreAsync(source, modId, localVersion, ct);
+        var result = await CheckCoreAsync(source, modId, localVersion, ct, confirmedTag);
         ct.ThrowIfCancellationRequested();
         cache[cacheKey] = (DateTime.UtcNow, result);
         return result;
     }
 
-    private async Task<UpdateCheckResult> CheckCoreAsync(UpdateSource source, string modId, string? localVersion, CancellationToken ct)
+    private async Task<UpdateCheckResult> CheckCoreAsync(UpdateSource source, string modId, string? localVersion, CancellationToken ct, string? confirmedTag)
     {
         try
         {
             return source.Kind switch
             {
                 UpdateSourceKind.RepositoryJson => await CheckRepositoryAsync(source.Url!, modId, localVersion, ct),
-                UpdateSourceKind.GitHubRepo => await CheckGitHubAsync(source.Owner!, source.Repo!, modId, localVersion, ct),
+                UpdateSourceKind.GitHubRepo => await CheckGitHubAsync(source.Owner!, source.Repo!, modId, localVersion, ct, confirmedTag),
                 _ => new UpdateCheckResult { Success = false, Message = "该 mod 没有可用的更新源。" },
             };
         }
@@ -232,14 +233,15 @@ public sealed class GitHubUpdateService
             return new UpdateCheckResult { Success = false, Message = $"Repository.json 里没有 {modId} 这个 mod。" };
         }
 
-        if (string.IsNullOrWhiteSpace(release.DownloadUrl))
+        if (string.IsNullOrWhiteSpace(release.Version))
         {
-            return new UpdateCheckResult { Success = false, Message = "Repository.json 里没有下载地址。" };
+            return new UpdateCheckResult { Success = false, Message = "Repository.json 里没有版本号。" };
         }
 
         var remote = release.Version;
         var relation = VersionScheme.Evaluate(localVersion, remote);
         var available = relation == VersionRelation.RemoteNewer;
+        var hasFile = ExternalLinks.IsHttpUrl(release.DownloadUrl);
 
         return new UpdateCheckResult
         {
@@ -248,19 +250,22 @@ public sealed class GitHubUpdateService
             LocalVersion = localVersion,
             RemoteVersion = remote,
             VersionSchemeMismatch = relation == VersionRelation.Unknown,
-            DownloadUrl = release.DownloadUrl,
-            Message = available ? $"发现新版本 {remote}" : relation == VersionRelation.Unknown
+            HasInstallFile = hasFile,
+            DownloadUrl = hasFile ? release.DownloadUrl : null,
+            Message = available && !hasFile ? $"发现新版本 {remote}，但 Repository.json 未提供有效下载地址。"
+                : available ? $"发现新版本 {remote}" : relation == VersionRelation.Unknown
                 ? "版本不同，无法判断先后" : $"已是最新（{localVersion}）",
         };
     }
 
-    private async Task<UpdateCheckResult> CheckGitHubAsync(string owner, string repo, string modId, string? localVersion, CancellationToken ct)
+    private async Task<UpdateCheckResult> CheckGitHubAsync(string owner, string repo, string modId, string? localVersion, CancellationToken ct,
+        string? confirmedTag = null)
     {
         // 版本号用「302 跳转」取，不消耗 API 额度：
         //   GET https://github.com/{owner}/{repo}/releases/latest
         //   → 302 Location: https://github.com/{owner}/{repo}/releases/tag/v1.2.3
         // 匿名 api.github.com 只有 60 次/小时，以前每次检查都要打一次，很容易被限流。
-        var tag = await TryGetLatestTagAsync(owner, repo, ct);
+        var tag = confirmedTag ?? await TryGetLatestTagAsync(owner, repo, ct);
 
         if (tag is null)
         {
@@ -274,7 +279,7 @@ public sealed class GitHubUpdateService
         var relation = VersionScheme.Evaluate(localVersion, tag);
 
         // 没有更新：到此为止，完全不碰 API
-        if (relation != VersionRelation.RemoteNewer)
+        if (relation != VersionRelation.RemoteNewer && confirmedTag == null)
         {
             return new UpdateCheckResult
             {
@@ -300,6 +305,7 @@ public sealed class GitHubUpdateService
             {
                 Success = true,
                 UpdateAvailable = true,
+                HasInstallFile = false,
                 LocalVersion = localVersion,
                 RemoteVersion = tag,
                 Message = $"发现新版本 {tag}，但获取下载地址失败（{ex.Message}）。可到发布页手动下载。",
@@ -330,19 +336,43 @@ public sealed class GitHubUpdateService
 
         if (repositoryJsonUrl is not null)
         {
-            var result = await CheckRepositoryAsync(repositoryJsonUrl, modId, localVersion, ct, allowApiFallback: false);
-            if (result.Success)
+            try
             {
-                return result;
+                var result = await CheckRepositoryAsync(repositoryJsonUrl, modId, localVersion, ct, allowApiFallback: false);
+                return SelectReleaseDownload(root, modId, _platform, localVersion, tag, result);
+            }
+            catch (InvalidOperationException) when (!ct.IsCancellationRequested)
+            {
+                // 无法读取作者清单时保留已确认的标签，不能把更旧的站点版本当作最新。
+                return new UpdateCheckResult
+                {
+                    Success = true, UpdateAvailable = true, HasInstallFile = false,
+                    LocalVersion = localVersion, RemoteVersion = tag,
+                    Message = $"发现新版本 {tag}，但无法读取发布附件 Repository.json，请到发布页确认。",
+                };
             }
         }
 
-        if (GitHubReleaseAssets.SelectZip(root, modId, _platform) is not { } zip)
+        return SelectReleaseDownload(root, modId, _platform, localVersion, tag);
+    }
+
+    internal static UpdateCheckResult SelectReleaseDownload(JsonElement root, string modId, string platform,
+        string? localVersion, string tag, UpdateCheckResult? repository = null)
+    {
+        // 同版的 Repository.json 缺地址时，还可用这次发布的唯一匹配附件。
+        if (repository is { Success: true } && (repository.HasInstallFile || !VersionScheme.Identical(repository.RemoteVersion, tag)))
+            return repository;
+
+        if (GitHubReleaseAssets.SelectZip(root, modId, platform) is not { } zip)
         {
             return new UpdateCheckResult
             {
-                Success = false,
-                Message = $"仓库 {owner}/{repo} 的最新 Release 没有唯一匹配当前平台的 UMM 压缩包，请手动选择。",
+                Success = true,
+                UpdateAvailable = true,
+                HasInstallFile = false,
+                LocalVersion = localVersion,
+                RemoteVersion = tag,
+                Message = $"GitHub 版本 {tag} 没有唯一匹配当前平台的 UMM 压缩包，请手动选择。",
             };
         }
 

@@ -127,7 +127,9 @@ public static class ApiCache
                 if (modified.Ticks < Volatile.Read(ref _freshAfter) || DateTime.UtcNow - modified > ttl) return false;
             }
 
-            value = JsonSerializer.Deserialize<T>(File.ReadAllText(path), Options);
+            // 读取旧快照时允许后台原子替换路径；已打开的句柄仍然读取完整的旧文件。
+            using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
+            value = JsonSerializer.Deserialize<T>(stream, Options);
             return value is not null;
         }
         catch

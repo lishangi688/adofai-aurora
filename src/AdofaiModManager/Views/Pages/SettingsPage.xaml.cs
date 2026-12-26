@@ -112,6 +112,8 @@ public partial class SettingsPage : Page
 
         CheckOnStartupBox.IsChecked = settings.CheckUpdatesOnStartup;
         SourceGitHubCheck.IsChecked = settings.CheckGitHubUpdates;
+        (settings.PreferGitHubForAppUpdates ? PreferAppGitHub : PreferAppSite).IsChecked = true;
+        RefreshAppDownloadHint();
         DiagnosticLogBox.IsChecked = settings.DiagnosticLogging;
         SyncSourceChecks();
 
@@ -252,9 +254,10 @@ public partial class SettingsPage : Page
 
         SourceSiteHyperlink.Inlines.Clear();
         var siteUrl = settings.ApiBaseUrl;
-        if (!string.IsNullOrWhiteSpace(siteUrl))
+        SourceSiteHyperlink.NavigateUri = null;
+        if (Uri.TryCreate(siteUrl, UriKind.Absolute, out var siteUri) && siteUri.Scheme is "http" or "https")
         {
-            SourceSiteHyperlink.NavigateUri = new Uri(siteUrl.TrimEnd('/'));
+            SourceSiteHyperlink.NavigateUri = siteUri;
             SourceSiteHyperlink.Inlines.Add(new System.Windows.Documents.Run(siteUrl.TrimEnd('/')));
         }
         else
@@ -273,7 +276,7 @@ public partial class SettingsPage : Page
             CustomSourceNameText.Text = string.IsNullOrWhiteSpace(settings.CustomSiteName)
                 ? "自定义站点"
                 : settings.CustomSiteName.Trim();
-            CustomSourceUrlText.Text = customUrl.Trim();
+            CustomSourceUrlText.Text = ExternalLinks.IsHttpUrl(customUrl) ? customUrl.Trim() : "请填写完整的 http 或 https 网址。";
         }
     }
 
@@ -288,6 +291,7 @@ public partial class SettingsPage : Page
         AppServices.Settings.Settings.SiteName = SiteNameBox.Text.Trim();
         AppServices.Settings.Save();
         RefreshSourceOverview();
+        SyncSourceChecks();
     }
 
     /// <summary>自定义站点：名称 / 地址（留空表示不启用）。</summary>
@@ -301,8 +305,16 @@ public partial class SettingsPage : Page
         var settings = AppServices.Settings.Settings;
         settings.CustomSiteName = CustomSiteNameBox.Text.Trim();
         settings.CustomSiteUrl = CustomSiteUrlBox.Text.Trim();
+        if (RemoteSources.Choices.Count == 0)
+        {
+            settings.DisabledSources.RemoveAll(id => RemoteSources.SiteId.Equals(id, StringComparison.OrdinalIgnoreCase));
+            SourceToggleHint.Text = "自定义来源不可用，已重新启用默认站点。";
+            ResetAppUpdateSource();
+        }
         AppServices.Settings.Save();
         RefreshSourceOverview();
+        SyncSourceChecks();
+        AppServices.Updates.SourcesChanged();
     }
 
     private void CustomSiteKey_Changed(object sender, RoutedEventArgs e)
@@ -314,7 +326,7 @@ public partial class SettingsPage : Page
 
         AppServices.Settings.Settings.CustomSiteApiKey =
             string.IsNullOrWhiteSpace(CustomSiteKeyBox.Password) ? null : CustomSiteKeyBox.Password;
-        AppServices.Settings.Save();
+        AppServices.AccessChanged();
     }
 
     private void Theme_Checked(object sender, RoutedEventArgs e)
@@ -460,6 +472,9 @@ public partial class SettingsPage : Page
         AppServices.Settings.Settings.ApiBaseUrl = ApiBaseUrlBox.Text.Trim();
         AppServices.Settings.Save();
         RefreshSourceOverview();
+        SyncSourceChecks();
+        AppServices.Updates.SourcesChanged();
+        ResetAppUpdateSource();
     }
 
     private void ApiKeyBox_PasswordChanged(object sender, RoutedEventArgs e)
@@ -470,7 +485,8 @@ public partial class SettingsPage : Page
         }
 
         AppServices.Settings.Settings.ApiKey = ApiKeyBox.Password.Trim();
-        AppServices.Settings.Save();
+        AppServices.AccessChanged();
+        ResetAppUpdateSource();
     }
 
     private async void TestApi_Click(object sender, RoutedEventArgs e)
@@ -478,7 +494,7 @@ public partial class SettingsPage : Page
         var client = AppServices.CreateApiClient();
         if (client is null)
         {
-            ApiStatusText.Text = "✗ 请先填写站点地址。";
+            ApiStatusText.Text = "✗ 请先填写完整的 http 或 https 站点地址。";
             return;
         }
 
@@ -536,16 +552,45 @@ public partial class SettingsPage : Page
         AppServices.Settings.Settings.CheckGitHubUpdates = SourceGitHubCheck.IsChecked == true;
         AppServices.Settings.Save();
         AppServices.Updates.ClearAll();
+        SyncModPreference();
+        ResetAppUpdateSource();
 
         if (SourceGitHubCheck.IsChecked != true)
         {
-            SourceToggleHint.Text = "已关闭 GitHub：检查更新时不再查询各 mod 的 GitHub 仓库。";
+            SourceToggleHint.Text = "已关闭 GitHub：检查 Mod 和 Aurora 版本时将跳过 GitHub。";
         }
+        else SourceToggleHint.Text = "已启用 GitHub 更新检查。";
     }
 
     // ---------------- 诊断与反馈 ----------------
 
     private bool _syncingSourceChecks;
+
+    private bool _syncingPreference;
+
+    private void SyncModPreference()
+    {
+        var settings = AppServices.Settings.Settings;
+        var options = new Dictionary<string, string> { [""] = "自动（默认）" };
+        foreach (var source in RemoteSources.Choices) options[source.Id] = source.Title;
+        if (settings.CheckGitHubUpdates) options[RemoteSources.RepositoryId] = "GitHub / Repository.json（仅更新）";
+        _syncingPreference = true;
+        try
+        {
+            ModDownloadSource.ItemsSource = options;
+            ModDownloadSource.SelectedValue = settings.PreferredModSource is { } id && options.ContainsKey(id) ? id : "";
+        }
+        finally { _syncingPreference = false; }
+    }
+
+    private void ModDownloadSource_Changed(object sender, SelectionChangedEventArgs e)
+    {
+        if (!_ready || _syncingPreference || ModDownloadSource.SelectedValue is not string id) return;
+        AppServices.Settings.Settings.PreferredModSource = id.Length == 0 ? null : id;
+        AppServices.Settings.Save();
+        AppServices.Updates.ClearAll();
+        SourceToggleHint.Text = "已保存下载偏好，请重新检查 Mod 更新。";
+    }
 
     /// <summary>把「启用的来源」勾选状态刷成设置里的值。</summary>
     private void SyncSourceChecks()
@@ -562,6 +607,7 @@ public partial class SettingsPage : Page
             var custom = AdofaiToolsSource.CreateCustomSite();
             SourceCustomCheck.Visibility = custom is null ? Visibility.Collapsed : Visibility.Visible;
             SourceCustomCheck.IsChecked = custom is not null && RemoteSources.IsEnabled(custom.Id);
+            SyncModPreference();
         }
         finally
         {
@@ -615,6 +661,8 @@ public partial class SettingsPage : Page
 
         AppServices.Settings.Save();
 
+        if (sender == SourceSiteCheck) ResetAppUpdateSource();
+        SyncModPreference();
         AppServices.Updates.SourcesChanged();
         SourceToggleHint.Text = "已保存，下次检查更新时将使用已启用的来源。";
     }
@@ -796,34 +844,67 @@ public partial class SettingsPage : Page
     // ---------------- 关于 ----------------
 
     private AppUpdateInfo? _pendingUpdate;
+    private int _appCheckRevision;
+
+    private void AppDownloadSource_Checked(object sender, RoutedEventArgs e)
+    {
+        if (!_ready) return;
+        AppServices.Settings.Settings.PreferGitHubForAppUpdates = sender == PreferAppGitHub;
+        AppServices.Settings.Save();
+        ResetAppUpdateSource();
+    }
+
+    private void RefreshAppDownloadHint()
+    {
+        var github = AppServices.Settings.Settings.CheckGitHubUpdates;
+        var site = AppUpdateService.SiteEnabled;
+        AppDownloadHint.Text = (site, github) switch
+        {
+            (true, true) => "两个来源版本相同时优先从所选站点下载，版本不同时选择较新版。仅影响 Aurora 自身更新。",
+            (false, false) => "当前没有可用的 Aurora 更新源，请在「Mod 来源」中启用 ADOFAITools 或 GitHub。",
+            _ => $"当前仅使用 {(site ? "ADOFAITools" : "GitHub")}。在「Mod 来源」中启用两个站点后，下载偏好才会生效。",
+        };
+        CheckAppUpdateButton.IsEnabled = (site || github) && AppUpdateNowButton.IsEnabled;
+    }
+
+    private void ResetAppUpdateSource()
+    {
+        _appCheckRevision++;
+        _pendingUpdate = null;
+        AppUpdateNowButton.Visibility = Visibility.Collapsed;
+        RefreshAppDownloadHint();
+        if (AppUpdateNowButton.IsEnabled)
+            AppUpdateStatusText.Text = CheckAppUpdateButton.IsEnabled ? "更新来源已更改，请重新检查更新。" : "";
+        (Window.GetWindow(this) as MainWindow)?.ResetAppUpdateBar();
+    }
 
     private async void CheckAppUpdate_Click(object sender, RoutedEventArgs e)
     {
+        var revision = ++_appCheckRevision;
+        _pendingUpdate = null;
+        AppUpdateNowButton.Visibility = Visibility.Collapsed;
         AppUpdateStatusText.Text = "正在检查…";
 
         var info = await AppUpdateService.CheckAsync();
+        if (revision != _appCheckRevision) return;
 
         if (info is null)
         {
-            _pendingUpdate = null;
-            AppUpdateNowButton.Visibility = Visibility.Collapsed;
-            AppUpdateStatusText.Text = $"✓ 已是最新版本（v{AppUpdateService.CurrentVersion}）";
+            AppUpdateStatusText.Text = $"未发现新版本（当前 v{AppUpdateService.CurrentVersion}）。";
             return;
         }
 
-        _pendingUpdate = info;
-        AppUpdateNowButton.Visibility = Visibility.Visible;
+        var canDownload = !string.IsNullOrWhiteSpace(info.UrlFor(AppUpdateService.Distribution));
+        _pendingUpdate = canDownload ? info : null;
+        AppUpdateNowButton.Visibility = canDownload ? Visibility.Visible : Visibility.Collapsed;
         AppUpdateStatusText.Text = $"发现新版本 v{info.Version}（来源：{info.SourceLabel}）。";
-
-        // 资源站能给出免鉴权直链时，优先引导走资源站（国内速度稳定）
-        var canDownloadFromSite = info.UrlFor(AppUpdateService.Distribution) is not null;
 
         var text =
             $"发现 Aurora 新版本 v{info.Version}（来源：{info.SourceLabel}）\n"
             + $"当前版本：v{AppUpdateService.CurrentVersion}\n\n"
             + AppUpdateService.DistributionHint + "\n\n";
 
-        if (canDownloadFromSite)
+        if (canDownload)
         {
             text += "选择「立即更新」后将开始下载。绿色版会自动替换并重启，安装版会打开安装程序。";
         }
@@ -834,9 +915,9 @@ public partial class SettingsPage : Page
         }
 
         var choice = ConfirmDialog.Ask(this, "发现新版本", text,
-            canDownloadFromSite ? "立即更新" : "打开下载页", canDownloadFromSite ? "打开发布页" : null);
+            canDownload ? "立即更新" : "打开下载页", canDownload ? "打开发布页" : null);
 
-        if (choice == ConfirmDialog.Choice.Confirm && canDownloadFromSite)
+        if (choice == ConfirmDialog.Choice.Confirm && canDownload)
         {
             AppUpdateNow_Click(sender, e);
             return;
@@ -844,7 +925,7 @@ public partial class SettingsPage : Page
 
         var target = choice == ConfirmDialog.Choice.Confirm
             ? info.PageUrl
-            : choice == ConfirmDialog.Choice.Other && canDownloadFromSite
+            : choice == ConfirmDialog.Choice.Other && canDownload
                 ? AppUpdateService.ReleasesPageUrl
                 : null;
 
@@ -874,29 +955,22 @@ public partial class SettingsPage : Page
         }
 
         AppUpdateNowButton.IsEnabled = false;
-        AppUpdateProgress.Visibility = Visibility.Visible;
-        AppUpdateProgress.IsIndeterminate = true;
+        CheckAppUpdateButton.IsEnabled = false;
 
         try
         {
-            var progress = new InlineProgress<string>(
-                text => AppUpdateStatusText.Text = text,
-                Dispatcher);
+            var progress = ProgressDisplay.Start(AppUpdateProgress, text => AppUpdateStatusText.Text = text, "正在准备更新…");
 
             var result = await AppSelfUpdater.ApplyAsync(
                 _pendingUpdate,
                 AppUpdateService.Distribution,
                 progress);
 
-            AppUpdateProgress.IsIndeterminate = false;
+            ProgressDisplay.Finish(AppUpdateProgress);
             AppUpdateStatusText.Text = result.Message;
 
             if (result.ShouldExit)
             {
-                AppUpdateProgress.Value = 100;
-                await Task.Delay(1500);
-
-                // 退出程序，把"替换文件"交给更新脚本 / 安装程序
                 Application.Current.Shutdown();
                 return;
             }
@@ -904,6 +978,7 @@ public partial class SettingsPage : Page
         finally
         {
             AppUpdateNowButton.IsEnabled = true;
+            RefreshAppDownloadHint();
         }
     }
 

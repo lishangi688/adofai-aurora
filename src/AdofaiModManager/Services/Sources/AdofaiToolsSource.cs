@@ -24,7 +24,8 @@ public sealed class AdofaiToolsSource(
     /// 缓存用的来源标识：自定义站点的 Id 固定是 "custom"，换了站点地址也不变，
     /// 所以要带上接口地址，否则换站后会先显示上一个站点的缓存。
     /// </summary>
-    public string CacheId => $"{id}|{client.ApiRoot}";
+    public string CacheId => $"{id}|{client.CatalogCacheId}";
+    internal string SiteIdentity => client.SiteIdentity;
 
     public string DisplayName => displayName
         ?? (id == "adofaitools" ? "ADOFAITools" : "自定义站点");
@@ -41,7 +42,7 @@ public sealed class AdofaiToolsSource(
     public static IRemoteSource? CreateCustomSite()
     {
         var settings = AppServices.Settings.Settings;
-        if (string.IsNullOrWhiteSpace(settings.CustomSiteUrl))
+        if (string.IsNullOrWhiteSpace(settings.CustomSiteUrl) || !ExternalLinks.IsHttpUrl(settings.CustomSiteUrl))
         {
             return null;
         }
@@ -51,7 +52,8 @@ public sealed class AdofaiToolsSource(
             : settings.CustomSiteName.Trim();
 
         return new AdofaiToolsSource(
-            new AdofaiToolsClient(settings.CustomSiteUrl.Trim(), settings.CustomSiteApiKey),
+            // 即使两个入口指向同一地址，也可能使用不同账户。
+            new AdofaiToolsClient(settings.CustomSiteUrl.Trim(), settings.CustomSiteApiKey, "custom:" + settings.SiteCacheScope),
             "custom",
             name);
     }
@@ -100,12 +102,12 @@ public sealed class AdofaiToolsSource(
                 Platforms: ["windows"],
                 DirectUrl: null,   // ADOFAITools 要申请签名直链，现场解析
                 PublishedAt: v.PublishedAt,
-                CreatedAt: v.CreatedAt))
+                CreatedAt: v.CreatedAt,
+                HasInstallFile: v.PreferredFile != null))
             .ToList();
 
         var latestId = SiteVersionPolicy.EffectiveLatestVersionId(detail);
-        var latestVersion = detail.Versions.FirstOrDefault(v =>
-            string.Equals(v.VersionId, latestId, StringComparison.OrdinalIgnoreCase));
+        var latestVersion = detail.FindVersion(latestId);
         var mod = ToRemoteMod(new ModListItem
         {
             Id = detail.Id,
@@ -149,7 +151,8 @@ public sealed class AdofaiToolsSource(
             intent.FileName ?? file.Name ?? $"{slug}-{version.VersionId}.zip",
             file.Size,
             file.MimeType,
-            IsArchive: true);   // ADOFAITools 的文件是服务端管着的，不需要像第三方源那样防"跳到网页"
+            IsArchive: true,
+            Sha256: file.Sha256);
     }
 
     private RemoteMod ToRemoteMod(ModListItem item) => new(

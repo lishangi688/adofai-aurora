@@ -9,4 +9,6 @@ public sealed record SiteModMatch(
     string Slug,
     string ResourceType,
     string? IconUrl,
-    string DisplayName);
+    string DisplayName,
+    string? SiteIdentity = null,
+    string? InstalledId = null);

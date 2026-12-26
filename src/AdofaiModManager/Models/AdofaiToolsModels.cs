@@ -1,6 +1,7 @@
 using System.ComponentModel;
 using System.Text.Json.Serialization;
 using System.Windows.Media;
+using AdofaiModManager.Services;
 using AdofaiModManager.Services.Sources;
 
 namespace AdofaiModManager.Models;
@@ -96,6 +97,7 @@ public sealed class ModListItem : INotifyPropertyChanged
 
     [JsonIgnore] public bool IsUploadDate { get; init; }
     [JsonIgnore] internal IReadOnlyList<VersionStamp>? History { get; init; }
+    [JsonIgnore] internal bool HasInstallFile { get; init; } = true;
     [JsonIgnore] public ModDate? ListDate => ModDate.From("发布", LatestVersion?.PublishedAt)
         ?? ModDate.From(IsUploadDate ? "上传" : "更新", UpdatedAt);
 
@@ -198,7 +200,7 @@ public sealed class ModDetail
         }
 
         if (!string.IsNullOrWhiteSpace(versionId))
-            return Versions.FirstOrDefault(v => string.Equals(v.VersionId, versionId, StringComparison.OrdinalIgnoreCase));
+            return VersionScheme.FindUnique(Versions, versionId, v => v.VersionId);
 
         // 部分旧条目只有站内记录 Id，两个标识都没有时才按站点返回顺序选择。
         return !string.IsNullOrWhiteSpace(LatestVersion?.Id)
@@ -226,11 +228,21 @@ public sealed class ModVersion
     public DateTime? PublishedAt { get; set; }
 
     [JsonIgnore] public DateTime? CreatedAt { get; init; }
+    // 第三方来源在下载时解析 URL，不能用本站的 Files 集合推断是否有包。
+    [JsonIgnore] internal bool? RemoteHasInstallFile { get; init; }
+    [JsonIgnore] internal bool HasInstallFile => RemoteHasInstallFile ?? PreferredFile != null;
     [JsonIgnore] public ModDate? VersionDate => ModDate.From("发布", PublishedAt) ?? ModDate.From("创建", CreatedAt);
 
     // 有明确 UMM 标记的包优先。未声明加载器的老包仍会由安装流程校验清单。
     [JsonIgnore] public ModVersionFile? PreferredFile => Files.Where(f => f.CanInstall)
         .OrderByDescending(f => f.Loaders.Count > 0).FirstOrDefault();
+
+    internal ModVersionFile? FindFile(string? fileId)
+    {
+        if (fileId == null) return PreferredFile;
+        var matches = Files.Where(f => f.CanInstall && f.Id == fileId).Take(2).ToArray();
+        return matches.Length == 1 ? matches[0] : null;
+    }
 }
 
 public sealed class ModVersionFile

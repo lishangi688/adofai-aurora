@@ -37,7 +37,7 @@
                            Click="Refresh_Click"
                            Content="刷新"
                            Icon="{ui:SymbolIcon Symbol=ArrowClockwise24}" />
-                <ui:Button Appearance="Primary"
+                <ui:Button x:Name="InstallZipButton" Appearance="Primary" ToolTip="选择一个 UMM Mod ZIP，也可直接拖入 Aurora 窗口"
                            Click="InstallZip_Click"
                            Content="安装本地 ZIP"
                            Icon="{ui:SymbolIcon Symbol=ArrowDownload24}" />
@@ -62,11 +62,11 @@
                 <ui:TextBox x:Name="LocalSearch" PlaceholderText="搜索名称、ID 或作者" AutomationProperties.Name="搜索已安装的 Mod" />
             </DockPanel>
         </Grid>
-        <ui:InfoBar x:Name="StatusBar"
-                    Grid.Row="2"
-                    Margin="0,12,0,0"
-                    IsClosable="True"
-                    IsOpen="False" />
+        <StackPanel Grid.Row="2">
+            <ui:InfoBar x:Name="StatusBar" Margin="0,12,0,0" IsClosable="True" IsOpen="False" />
+            <ProgressBar x:Name="ModProgress" Margin="0,6,0,0" Height="4" Visibility="Collapsed"
+                         AutomationProperties.Name="Mod 操作进度" />
+        </StackPanel>
 
         <Grid Grid.Row="3" Margin="0,18,0,0">
                 <ListBox x:Name="ModsList" BorderThickness="0" Background="Transparent" Padding="0"

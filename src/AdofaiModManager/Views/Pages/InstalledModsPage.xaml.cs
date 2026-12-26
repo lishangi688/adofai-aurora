@@ -120,6 +120,8 @@ public partial class InstalledModsPage : Page
         QueueRefresh();
     }
 
+    internal void RefreshAfterInstall() => Reload();
+
     private void ApplyScan(IReadOnlyList<InstalledMod> scanned)
     {
         var service = CreateService();
@@ -131,11 +133,12 @@ public partial class InstalledModsPage : Page
             return;
         }
 
+        AppServices.Updates.DiscardStaleResults(scanned);
         if (!Directory.Exists(service.ModsPath))
         {
             _mods.Clear();
             SummaryText.Text = $"没有找到 Mods 文件夹：{service.ModsPath}";
-            ShowHint("游戏目录里还没有 Mods 文件夹。\n装过至少一个 mod（或运行过一次游戏）后就会出现。");
+            ShowHint("还没有 Mods 文件夹。\n拖入一个 UMM Mod ZIP，或点击右上角「安装本地 ZIP」。");
             return;
         }
 
@@ -201,7 +204,7 @@ public partial class InstalledModsPage : Page
 
         if (_mods.Count == 0)
         {
-            ShowHint("Mods 文件夹是空的。\n点右上角「安装本地 zip」安装一个 mod。");
+            ShowHint("还没有安装 Mod。\n拖入一个 UMM Mod ZIP，或点击右上角「安装本地 ZIP」。");
         }
         else
         {
@@ -283,7 +286,7 @@ public partial class InstalledModsPage : Page
         {
             var via = string.IsNullOrWhiteSpace(result.SourceLabel) ? string.Empty : $"（{result.SourceLabel}）";
 
-            mod.UpdateStatus = result.Success
+            mod.UpdateStatus = !result.HasInstallFile ? result.Message : result.Success
                 ? result.UpdateAvailable
                     ? $"可更新 → {result.RemoteVersion}{via}"
                     : string.IsNullOrWhiteSpace(result.RemoteVersion)
@@ -390,8 +393,7 @@ public partial class InstalledModsPage : Page
             return;
         }
 
-        var service = CreateService();
-        if (service is null)
+        if (CreateService() is null || Window.GetWindow(this) is not MainWindow shell)
         {
             Report(false, "请先在「设置」里指定游戏目录。");
             return;
@@ -408,40 +410,16 @@ public partial class InstalledModsPage : Page
             return;
         }
 
-        // 安装可能要处理很大的旧 Mod 目录（硬链接通常很快，但不要阻塞 UI 线程）
-        using var lease = AppServices.HoldInstance();
         _busy = true;
-        var button = sender as FrameworkElement;
-        if (button is not null)
-        {
-            button.IsEnabled = false;
-        }
-
-        StatusBar.Severity = InfoBarSeverity.Informational;
-        StatusBar.Title = "正在安装";
-        StatusBar.Message = $"{Path.GetFileName(dialog.FileName)}";
-        StatusBar.IsOpen = true;
-
+        InstallZipButton.IsEnabled = false;
         try
         {
-            var result = await Task.Run(() => service.InstallFromZip(dialog.FileName));
-            Report(result.Success, result.Message);
-            if (result.Success) AppServices.Updates.ClearForMod(result.ModId);
-        }
-        catch (Exception ex)
-        {
-            AppPaths.AppendDebugLog($"[install] 本地 zip 安装失败：{ex}");
-            Report(false, $"安装失败：{ex.Message}");
+            await shell.InstallLocalZipAsync(dialog.FileName, confirm: false);
         }
         finally
         {
             _busy = false;
-            if (button is not null)
-            {
-                button.IsEnabled = true;
-            }
-
-            Reload();
+            InstallZipButton.IsEnabled = true;
         }
     }
 
@@ -458,19 +436,20 @@ public partial class InstalledModsPage : Page
             return;
         }
 
+        using var lease = AppServices.TryBeginModOperation();
+        if (lease is null) { Report(false, AppServices.ModBusyMessage); return; }
         if (!ConfirmDialog.Confirm(this, "卸载 Mod",
             $"将删除「{mod.DisplayName}」的整个文件夹，包括其中的配置和预设。\n\n{mod.FolderPath}", "确认卸载"))
         {
             return;
         }
 
-        using var lease = AppServices.HoldInstance();
         _busy = true;
         try
         {
             var result = await Task.Run(() => service.Uninstall(mod));
             Report(result.Success, result.Message);
-            if (result.Success) AppServices.Updates.Clear(mod);
+            if (result.Success) AppServices.Updates.Uninstalled(mod);
         }
         catch (Exception ex)
         {
@@ -491,8 +470,10 @@ public partial class InstalledModsPage : Page
         }
 
         var service = CreateService();
-        if (_busy || service is null)
+        using var lease = AppServices.TryBeginModOperation();
+        if (_busy || service is null || lease is null)
         {
+            if (lease is null) Report(false, AppServices.ModBusyMessage);
             checkBox.GetBindingExpression(CheckBox.IsCheckedProperty)?.UpdateTarget();
             return;
         }
@@ -554,9 +535,18 @@ public partial class InstalledModsPage : Page
         _busy = true;
         try
         {
+            StatusBar.Severity = InfoBarSeverity.Informational;
+            StatusBar.Title = "正在检查更新";
+            StatusBar.IsOpen = true;
+            ProgressDisplay.Show(ModProgress);
+            StatusBar.Message = mod.DisplayName;
             // 单条检查也走"资源站 + GitHub 双来源"，与整体检查保持一致
             var result = await updates.CheckOneAsync(mod, forceRefresh: true);
-            if (updates == AppServices.Updates) Report(result.Success, result.Message);
+            if (updates == AppServices.Updates)
+            {
+                if (updates.Get(mod) == result) Report(result.Success, result.Message);
+                else Report(false, "检查结果已失效，请重新检查更新。");
+            }
         }
         catch (Exception ex)
         {
@@ -564,6 +554,7 @@ public partial class InstalledModsPage : Page
         }
         finally
         {
+            ProgressDisplay.Finish(ModProgress);
             _busy = false;
             Reload();
         }
@@ -571,17 +562,7 @@ public partial class InstalledModsPage : Page
 
     private async void CheckAll_Click(object sender, RoutedEventArgs e)
     {
-        if (_busy)
-        {
-            return;
-        }
-
-        var service = CreateService();
-        if (service is null)
-        {
-            Report(false, "请先在「设置」里指定游戏目录。");
-            return;
-        }
+        if (_busy || Window.GetWindow(this) is not MainWindow shell) return;
 
         var updates = AppServices.Updates;
         _busy = true;
@@ -589,30 +570,14 @@ public partial class InstalledModsPage : Page
 
         try
         {
-            var mods = await Task.Run(service.Scan);
-            if (updates != AppServices.Updates) return;
-            var progress = new InlineProgress<string>(name =>
-            {
-                if (updates != AppServices.Updates) return;
-                StatusBar.Severity = InfoBarSeverity.Informational;
-                StatusBar.Title = "正在检查更新";
-                StatusBar.Message = name;
-                StatusBar.IsOpen = true;
-            }, Dispatcher);
-
-            await updates.CheckAllAsync(mods, progress, forceRefresh: true);
-            if (updates != AppServices.Updates) return;
-
-            var updatable = mods.Count(m => updates.Get(m) is { Success: true, UpdateAvailable: true });
-            Report(true, $"检查完成：{mods.Count} 个 mod，{updatable} 个可更新。");
-        }
-        catch (Exception ex)
-        {
-            if (updates == AppServices.Updates) Report(false, $"检查更新失败：{ex.Message}");
+            CheckAllButton.Content = "正在检查…";
+            var result = await shell.CheckModsAsync(true);
+            if (updates == AppServices.Updates) Report(result.Success, result.Message);
         }
         finally
         {
             _busy = false;
+            CheckAllButton.Content = "检查全部更新";
             CheckAllButton.IsEnabled = true;
             Reload();
         }
@@ -627,11 +592,12 @@ public partial class InstalledModsPage : Page
     private async Task<InstallResult?> InstallFromSiteAsync(
         ModService service,
         UpdateCheckResult result,
-        IProgress<int>? progress,
+        IProgress<InstallProgress>? progress,
         string expectedId)
     {
         var client = BuildSiteClient();
-        if (client is null || string.IsNullOrWhiteSpace(result.SiteSlug))
+        if (client is null || client.SiteIdentity != result.SiteIdentity || !RemoteSources.IsSiteEnabled()
+            || string.IsNullOrWhiteSpace(result.SiteSlug))
         {
             return null;
         }
@@ -642,7 +608,7 @@ public partial class InstalledModsPage : Page
         var files = version?.Files.Where(f => f.CanInstall).ToList() ?? [];
         if (version is null || files.Count == 0)
         {
-            return new InstallResult(false, "目标版本没有可用的 UMM 安装包，请重新检查更新。");
+            return InstallResult.DownloadFailed("目标版本没有可用的 UMM 安装包，请重新检查更新。");
         }
 
         var settings = AppServices.Settings.Settings;
@@ -685,17 +651,18 @@ public partial class InstalledModsPage : Page
     private static async Task<InstallResult?> InstallFromRemoteAsync(
         ModService service,
         UpdateCheckResult result,
-        IProgress<int>? progress,
+        IProgress<InstallProgress>? progress,
         string expectedId)
     {
         var source = RemoteSources.ById(result.RemoteSourceId);
-        if (source is null || string.IsNullOrWhiteSpace(result.RemoteSlug))
+        if (source is null || string.IsNullOrWhiteSpace(result.RemoteSlug) || !RemoteSources.IsEnabled(source.Id)
+            || source is AdofaiToolsSource custom && custom.SiteIdentity != result.SiteIdentity)
         {
             return null;
         }
 
-        var detail = await source.GetModDetailAsync(result.RemoteSlug!);
-        if (detail is null)
+        var detail = await source.GetResourceAsync(result.RemoteSlug, "mod");
+        if (detail is null || !string.Equals(detail.Mod.Slug, result.RemoteSlug, StringComparison.OrdinalIgnoreCase))
         {
             return null;
         }
@@ -704,7 +671,7 @@ public partial class InstalledModsPage : Page
 
         if (version is null)
         {
-            return new InstallResult(false, "目标版本已不可用，请重新检查更新。");
+            return InstallResult.DownloadFailed("目标版本已不可用，请重新检查更新。");
         }
 
         return await new RemoteInstaller(source, service).InstallAsync(detail.Mod, version, progress, expectedId: expectedId);
@@ -718,7 +685,8 @@ public partial class InstalledModsPage : Page
             return;
         }
 
-        var result = AppServices.Updates.Get(mod);
+        var updates = AppServices.Updates;
+        var result = updates.Get(mod);
         if (result is null || !result.UpdateAvailable)
         {
             Report(false, "请先「检查更新」。");
@@ -732,7 +700,11 @@ public partial class InstalledModsPage : Page
             return;
         }
 
-        using var lease = AppServices.HoldInstance();
+        using var lease = AppServices.TryBeginModOperation();
+        if (lease is null) { Report(false, AppServices.ModBusyMessage); return; }
+        var gamePath = service.GamePath;
+        bool IsCurrent(UpdateCheckResult candidate) => updates == AppServices.Updates && updates.Get(mod) == result &&
+            gamePath == AppServices.Settings.Settings.GamePath && ModUpdateDownload.Matches(candidate, AppServices.Settings.Settings);
         _busy = true;
         StatusBar.Severity = InfoBarSeverity.Informational;
         StatusBar.Title = "正在更新";
@@ -741,76 +713,34 @@ public partial class InstalledModsPage : Page
 
         try
         {
-            var targetVersion = result.RemoteVersion;
-            var progress = new InlineProgress<int>(percent =>
-                StatusBar.Message = $"{mod.DisplayName} → {targetVersion}　下载中 {percent}%", Dispatcher);
-
-            InstallResult install;
-            var usedSiteFallback = false;
-
-            if (!string.IsNullOrWhiteSpace(result.RemoteSourceId))
+            if (await Task.Run(service.ForUpdate(mod, () => IsCurrent(result)).ValidateUpdate) is { } error)
             {
-                // 更新来自第三方源（TUF / modlist）：解析下载地址 → 校验 → 安装
-                var fromRemote = await InstallFromRemoteAsync(service, result, progress, mod.Id);
-                if (fromRemote is null)
-                {
-                    Report(false, $"该更新来自 {result.SourceLabel}，但没能解析出可用的下载地址。");
-                    return;
-                }
-
-                install = fromRemote;
-            }
-            else if (!string.IsNullOrWhiteSpace(result.DownloadUrl))
-            {
-                var cacheName = string.IsNullOrWhiteSpace(result.RemoteVersion)
-                    ? null
-                    : $"{mod.Id}-{result.RemoteVersion}";
-
-                install = await service.InstallFromUrlAsync(result.DownloadUrl, progress, default, cacheName, mod.Id);
-
-                // GitHub 下载失败（代理挂了 / 被墙）→ 自动改用资源站那一版，别让用户卡住
-                if (!install.Success && result.HasSiteFallback)
-                {
-                    targetVersion = result.SiteVersion;
-                    var fallback = await InstallFromSiteAsync(service, result, progress, mod.Id);
-                    if (fallback is not null)
-                    {
-                        install = fallback;
-                        usedSiteFallback = true;
-                    }
-                }
-            }
-            else if (result.HasSiteFallback)
-            {
-                var fromSite = await InstallFromSiteAsync(service, result, progress, mod.Id);
-                if (fromSite is null)
-                {
-                    Report(false, $"该更新来自 {AppServices.SiteDisplayName}，但未配置 API key。");
-                    return;
-                }
-
-                install = fromSite;
-            }
-            else
-            {
-                Report(false, "该更新没有可用的下载来源。");
+                if (updates.Get(mod) == result) updates.Clear(mod);
+                Report(false, error);
                 return;
             }
+            var targetVersion = result.RemoteVersion;
+            var progress = ProgressDisplay.Start(ModProgress,
+                text => StatusBar.Message = $"{mod.DisplayName} → {targetVersion}　{text}", "正在获取下载地址…");
 
-            if (usedSiteFallback)
+            var install = await ModUpdateDownload.RunAsync(result, IsCurrent, async candidate =>
             {
-                Report(
-                    install.Success,
-                    install.Success
-                        ? $"{install.Message}\n（GitHub 下载失败，已改用 {AppServices.SiteDisplayName} 版本 {result.SiteVersion}）"
-                        : install.Message);
-            }
-            else
-            {
-                Report(install.Success, install.Message);
-            }
+                var update = service.ForUpdate(mod, () => IsCurrent(candidate));
+                targetVersion = candidate.RemoteVersion;
+                progress.Report(new($"正在获取 {candidate.SourceLabel} 下载地址…"));
+                if (candidate.DownloadUrl is { } url)
+                {
+                    var cacheName = $"{mod.Id}-{targetVersion}";
+                    return await update.InstallFromUrlAsync(url, progress, default, cacheName, mod.Id);
+                }
+                var installed = candidate.RemoteSourceId != null
+                    ? await InstallFromRemoteAsync(update, candidate, progress, mod.Id)
+                    : await InstallFromSiteAsync(update, candidate, progress, mod.Id);
+                return installed ?? InstallResult.DownloadFailed($"{candidate.SourceLabel} 未提供可用下载，请重新检查更新。");
+            });
+            Report(install.Success, install.Message);
 
-            if (install.Success) AppServices.Updates.ClearForMod(install.ModId ?? mod.Id);
+            if (install.Success) AppServices.Updates.Installed(install.ModId ?? mod.Id);
         }
         catch (AdofaiToolsException ex)
         {
@@ -823,6 +753,7 @@ public partial class InstalledModsPage : Page
         }
         finally
         {
+            ProgressDisplay.Finish(ModProgress);
             _busy = false;
             Reload();
         }

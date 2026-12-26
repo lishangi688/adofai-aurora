@@ -17,6 +17,34 @@ public static class CriticalWork
     private static Mutex? _installerMarker;
 
     private static int _count;
+    private static bool _exiting;
+    internal const string ExitMessage = "Aurora 即将重启更新，请重启后再操作。";
+    internal static bool Exiting { get { lock (Gate) return _exiting; } }
+
+    // 交给外部脚本后，它会一直等待进程结束。检查和禁止新写入必须在同一个锁内完成。
+    internal static IDisposable? TryReserveExit()
+    {
+        lock (Gate)
+        {
+            if (_count != 0 || _exiting) return null;
+            _exiting = true;
+            return new ExitReservation();
+        }
+    }
+
+    private sealed class ExitReservation : IDisposable
+    {
+        private bool _released;
+        public void Dispose()
+        {
+            lock (Gate)
+            {
+                if (_released) return;
+                _released = true;
+                _exiting = false;
+            }
+        }
+    }
 
     private static string? _description;
 
@@ -44,10 +72,13 @@ public static class CriticalWork
     }
 
     /// <summary>开始一段关键操作；用 using 包住，结束后自动清除标记。</summary>
-    public static IDisposable Begin(string description)
+    public static IDisposable Begin(string description) => TryBegin(description) ?? throw new InvalidOperationException(ExitMessage);
+
+    internal static IDisposable? TryBegin(string description)
     {
         lock (Gate)
         {
+            if (_exiting) return null;
             if (_count == 0)
             {
                 if (OperatingSystem.IsWindows())
