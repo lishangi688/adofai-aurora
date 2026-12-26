@@ -83,6 +83,29 @@ public class SourceDownloadTests
         Assert.Equal(1, center.UpdatableCount);
     }
 
+    [Fact]
+    public void ClearForMod_RemovesAllFolderResultsOwnedByThatMod()
+    {
+        var center = new UpdateCenter();
+        center.Set("legacy-folder", "Foo", new UpdateCheckResult { Success = true, UpdateAvailable = true });
+        center.Set("Foo", "Foo", new UpdateCheckResult { Success = true, UpdateAvailable = true });
+        center.Set("Bar", "Bar", new UpdateCheckResult { Success = true, UpdateAvailable = true });
+        var changes = 0;
+        center.Changed += () => changes++;
+
+        center.ClearForMod("foo");
+
+        Assert.Null(center.Get("legacy-folder"));
+        Assert.Null(center.Get("Foo"));
+        Assert.NotNull(center.Get("Bar"));
+        Assert.Equal(1, center.UpdatableCount);
+        Assert.Equal(1, changes);
+
+        center.ClearForMod("foo");
+        center.ClearForMod("");
+        Assert.Equal(1, changes);
+    }
+
     [Theory]
     [InlineData("text/html", "v3.2.0", false)]
     [InlineData("TEXT/HTML", "mod.zip", false)]

@@ -18,6 +18,10 @@ public sealed class UpdateCenter
 
     private readonly Dictionary<string, UpdateCheckResult> _results = new(StringComparer.OrdinalIgnoreCase);
 
+    // 检查结果的键是文件夹名（兼容重复安装），这里额外记住它属于哪个 UMM Id，
+    // 安装 / 更新 / 卸载后才能按 Mod 清掉全部旧结果（包括改名前的旧文件夹）。
+    private readonly Dictionary<string, string> _resultOwners = new(StringComparer.OrdinalIgnoreCase);
+
     /// <summary>更新检查现在会并发写 _results，读写都要拿这把锁。</summary>
     private readonly object _resultsLock = new();
 
@@ -128,12 +132,15 @@ public sealed class UpdateCenter
         return builder.ToString();
     }
 
-    public void Set(string modId, UpdateCheckResult result)
+    public void Set(string modId, UpdateCheckResult result) => Set(modId, modId, result);
+
+    internal void Set(string modKey, string ownerModId, UpdateCheckResult result)
     {
         lock (_resultsLock)
         {
             _revision++;
-            _results[modId] = result;
+            _results[modKey] = result;
+            _resultOwners[modKey] = ownerModId;
         }
 
         Recount();
@@ -147,6 +154,7 @@ public sealed class UpdateCenter
         {
             _revision++;
             removed = _results.Remove(modId);
+            _resultOwners.Remove(modId);
         }
 
         if (removed)
@@ -158,12 +166,52 @@ public sealed class UpdateCenter
 
     public void Clear(InstalledMod mod) => Clear(mod.UpdateKey);
 
+    /// <summary>
+    /// 某个 Mod 的本地文件发生变化后（安装 / 更新 / 重新安装 / 改更新源），
+    /// 清掉它名下的全部旧检查结果。结果按文件夹名保存，所以这里按 Mod Id 查找，
+    /// 连同历史上旧文件夹名对应的结果一起清掉，避免「已安装」页和角标继续提示更新。
+    /// 同时递增 revision，让进行中的旧版本检查结果不会再写回来。
+    /// </summary>
+    public void ClearForMod(string? modId)
+    {
+        if (string.IsNullOrWhiteSpace(modId))
+        {
+            return;
+        }
+
+        bool removed;
+        lock (_resultsLock)
+        {
+            _revision++;
+            var keys = _results.Keys
+                .Where(key => key.Equals(modId, StringComparison.OrdinalIgnoreCase)
+                    || (_resultOwners.TryGetValue(key, out var owner)
+                        && owner.Equals(modId, StringComparison.OrdinalIgnoreCase)))
+                .ToList();
+
+            foreach (var key in keys)
+            {
+                _results.Remove(key);
+                _resultOwners.Remove(key);
+            }
+
+            removed = keys.Count > 0;
+        }
+
+        if (removed)
+        {
+            Recount();
+            Changed?.Invoke();
+        }
+    }
+
     public void ClearAll()
     {
         lock (_resultsLock)
         {
             _revision++;
             _results.Clear();
+            _resultOwners.Clear();
             HasChecked = false;
         }
 
@@ -330,7 +378,7 @@ public sealed class UpdateCenter
                     ? (result.UpdateAvailable ? $"有更新 {result.RemoteVersion}" : "已是最新")
                     : $"失败：{result.Message}";
                 AppPaths.AppendDebugLog($"[check] {mod.Id} 用时 {stopwatch.ElapsedMilliseconds - before}ms · {detail}");
-                return (mod.UpdateKey, result);
+                return (mod.UpdateKey, mod.Id, result);
             }
             finally
             {
@@ -344,7 +392,7 @@ public sealed class UpdateCenter
     }
 
     private void PublishResults(
-        long revision, Dictionary<string, long> keySnapshot, (string Key, UpdateCheckResult Result)[] results)
+        long revision, Dictionary<string, long> keySnapshot, (string Key, string ModId, UpdateCheckResult Result)[] results)
     {
         // 整批提交，取消时保留上次完整结果，同时剔除已被外部工具移除的目录。
         // 批量检查期间被单条强制刷新过的键保留单条结果，不被旧批量覆盖。
@@ -352,20 +400,31 @@ public sealed class UpdateCenter
         {
             if (revision != _revision) return;
             var next = new Dictionary<string, UpdateCheckResult>(StringComparer.OrdinalIgnoreCase);
+            var nextOwners = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
             foreach (var (key, value) in _results)
             {
                 var before = keySnapshot.TryGetValue(key, out var ticket) ? ticket : 0;
                 var current = _keyCommitted.TryGetValue(key, out var now) ? now : 0;
-                if (current != before) next[key] = value;
+                if (current != before)
+                {
+                    next[key] = value;
+                    if (_resultOwners.TryGetValue(key, out var owner)) nextOwners[key] = owner;
+                }
             }
-            foreach (var (key, result) in results)
+            foreach (var (key, modId, result) in results)
             {
                 var before = keySnapshot.TryGetValue(key, out var ticket) ? ticket : 0;
                 var current = _keyCommitted.TryGetValue(key, out var now) ? now : 0;
-                if (current == before) next[key] = result;
+                if (current == before)
+                {
+                    next[key] = result;
+                    nextOwners[key] = modId;
+                }
             }
             _results.Clear();
+            _resultOwners.Clear();
             foreach (var pair in next) _results[pair.Key] = pair.Value;
+            foreach (var pair in nextOwners) _resultOwners[pair.Key] = pair.Value;
             HasChecked = true;
             Recount();
         }
@@ -406,6 +465,7 @@ public sealed class UpdateCenter
                 return result;
             }
             _results[mod.UpdateKey] = result;
+            _resultOwners[mod.UpdateKey] = mod.Id;
             _keyCommitted[mod.UpdateKey] = keyRevision;
         }
 

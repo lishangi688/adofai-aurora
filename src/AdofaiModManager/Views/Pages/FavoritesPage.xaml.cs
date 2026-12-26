@@ -150,7 +150,8 @@ public partial class FavoritesPage : Page
         {
             // 列表停留期间可能通过外部工具安装，下载前再核对一次。
             if (!await RefreshInstalledAsync() || !favorite.CanInstall || !_items.Contains(favorite)) return;
-            await InstallFavoriteAsync(favorite, service);
+            var result = await InstallFavoriteAsync(favorite, service);
+            if (result is { Success: true }) AppServices.Updates.ClearForMod(result.ModId);
         }
         catch (Exception ex) { Report(false, ex.Message); }
         finally
@@ -160,7 +161,7 @@ public partial class FavoritesPage : Page
         }
     }
 
-    private async Task InstallFavoriteAsync(FavoriteMod favorite, ModService service)
+    private async Task<InstallResult?> InstallFavoriteAsync(FavoriteMod favorite, ModService service)
     {
         Report(true, $"正在获取「{favorite.DisplayName}」…");
         if (RemoteSources.ById(favorite.SourceId) is { } source)
@@ -169,29 +170,30 @@ public partial class FavoritesPage : Page
             if (remoteDetail is null)
             {
                 Report(false, $"在 {source.DisplayName} 上找不到这个 Mod。");
-                return;
+                return null;
             }
             var version = remoteDetail.FindVersion(favorite.VersionLabel);
             if (version is null)
             {
                 Report(false, "收藏时的版本已不可用，请在「在线 Mod」中重新选择版本。");
-                return;
+                return null;
             }
             var result = await new RemoteInstaller(source, service).InstallAsync(remoteDetail.Mod, version);
             Report(result.Success, result.Message);
-            return;
+            return result;
         }
 
         var client = BuildClient(out var error);
         if (client is null)
         {
             Report(false, error);
-            return;
+            return null;
         }
 
         var detail = await client.GetModDetailAsync(favorite.ResourceType ?? "MOD", favorite.Slug);
         var installed = await new SiteInstaller(client, service).InstallAsync(detail);
         Report(installed.Success, installed.Message);
+        return installed;
     }
 
     private void Open_Click(object sender, RoutedEventArgs e)

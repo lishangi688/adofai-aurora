@@ -426,6 +426,7 @@ public partial class InstalledModsPage : Page
         {
             var result = await Task.Run(() => service.InstallFromZip(dialog.FileName));
             Report(result.Success, result.Message);
+            if (result.Success) AppServices.Updates.ClearForMod(result.ModId);
         }
         catch (Exception ex)
         {
@@ -809,7 +810,7 @@ public partial class InstalledModsPage : Page
                 Report(install.Success, install.Message);
             }
 
-            if (install.Success) AppServices.Updates.Clear(mod);
+            if (install.Success) AppServices.Updates.ClearForMod(install.ModId ?? mod.Id);
         }
         catch (AdofaiToolsException ex)
         {
@@ -855,7 +856,7 @@ public partial class InstalledModsPage : Page
         }
 
         AppServices.UpdateSources.SetOverride(mod.Id, dialog.InputText);
-        AppServices.Updates.Clear(mod);
+        AppServices.Updates.ClearForMod(mod.Id);
         Reload();
     }
 }
