@@ -9,7 +9,8 @@ internal sealed class SingleInstance : IDisposable
 {
     private readonly EventWaitHandle _activation;
     private readonly MemoryMappedFile _process;
-    private RegisteredWaitHandle? _listener;
+    private Thread? _listener;
+    private volatile bool _stopping;
 
     internal bool IsPrimary { get; }
 
@@ -42,17 +43,26 @@ internal sealed class SingleInstance : IDisposable
     internal void Listen(Action activate)
     {
         if (!IsPrimary || _listener != null) throw new InvalidOperationException("只能由首个实例监听一次。");
-        _listener = ThreadPool.RegisterWaitForSingleObject(_activation, (_, _) => activate(),
-            null, Timeout.Infinite, executeOnlyOnce: false);
+        // 线程池注销回调完成后，等待线程仍可能短暂持有命名事件的句柄。
+        // 由可等待退出的后台线程持有监听，确保立即重启时首实例判定已释放。
+        _listener = new Thread(() =>
+        {
+            while (!_stopping)
+            {
+                _activation.WaitOne();
+                if (!_stopping) activate(); // 仅向 UI 线程投递消息
+            }
+        }) { IsBackground = true, Name = "Aurora.Activation" };
+        _listener.Start();
     }
 
     public void Dispose()
     {
         if (_listener is not null)
         {
-            using var finished = new ManualResetEvent(false);
-            _listener.Unregister(finished);
-            finished.WaitOne(1000);
+            _stopping = true;
+            _activation.Set();
+            if (Thread.CurrentThread != _listener) _listener.Join();
             _listener = null;
         }
         _process.Dispose();

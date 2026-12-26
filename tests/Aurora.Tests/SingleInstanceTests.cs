@@ -19,6 +19,21 @@ public sealed class SingleInstanceTests
     }
 
     [Fact]
+    public async Task ImmediateRestartAfterActivationReleasesTheNamedEvent()
+    {
+        var key = $"Aurora.Tests.{Guid.NewGuid():N}";
+        for (var i = 0; i < 100; i++)
+        {
+            using var owner = new SingleInstance(key);
+            Assert.True(owner.IsPrimary);
+            var activated = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            owner.Listen(() => activated.TrySetResult());
+            using (var second = new SingleInstance(key)) Assert.False(second.IsPrimary);
+            await activated.Task.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+        }
+    }
+
+    [Fact]
     public async Task RapidStartsHaveOneOwnerAndClosingAllowsRestart()
     {
         var key = $"Aurora.Tests.{Guid.NewGuid():N}";
