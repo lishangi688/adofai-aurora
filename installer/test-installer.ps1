@@ -29,6 +29,22 @@ Copy-Item -LiteralPath "$repo\LICENSE" -Destination $root
 Copy-Item -LiteralPath "$repo\src\AdofaiModManager\Assets" -Destination "$root\src\AdofaiModManager" -Recurse
 Copy-Item -LiteralPath "$repo\src\AdofaiModManager\bin\Release\net10.0-windows\Aurora.exe" -Destination $payload
 
+# 测试包只有 apphost，没有完整的 .NET 发布目录。仅替换临时脚本中 [Run] 的执行目标，
+# 保留正式包的 Description 和 Flags，验证两种完成动作和静默安装是否按预期执行任务。
+$setupFile = "$root\installer\setup.iss"
+$setup = Get-Content -LiteralPath $setupFile -Raw
+$runTarget = 'Filename: "{app}\{#AppExeName}"; Description:'
+if (!$setup.Contains($runTarget)) { throw '未找到预期的 Aurora 启动任务。' }
+$setup.Replace($runTarget, 'Filename: "{sys}\whoami.exe"; BeforeInstall: RecordLaunch; Description:') |
+    Set-Content -LiteralPath $setupFile -Encoding utf8BOM
+@'
+[Code]
+procedure RecordLaunch;
+begin
+  Log('Aurora postinstall launch');
+end;
+'@ | Add-Content -LiteralPath $setupFile -Encoding utf8
+
 # 仅在临时旧版安装包中还原历史卸载规则，检查升级后是否仍会误删用户文件。
 # 非静默启动时只给测试向导自身投递 WM_CLOSE，检查取消前的控件状态。
 @'
@@ -45,7 +61,9 @@ var
 begin
   if (not WizardSilent) and (PageID = wpSelectDir) then
   begin
-    ControlsOK := WizardForm.DirEdit.ReadOnly and not DesktopCheck.Visible and
+    ControlsOK := (ActiveLanguage = 'chinese') and HeroTitle.Visible and (HeroTitle.Caption = 'Aurora') and
+      (WizardForm.NextButton.Caption = CustomMessage('QuickInstall')) and LicenseButton.Visible and
+      OptionsButton.Visible and WizardForm.DirEdit.ReadOnly and not DesktopCheck.Visible and
       (Pos('MIT License', WizardForm.LicenseMemo.Lines.Text) > 0);
     ToggleOptions(OptionsButton);
     ControlsOK := ControlsOK and (not WizardForm.DirEdit.ReadOnly) and
@@ -73,11 +91,55 @@ begin
 end;
 '@ | Set-Content -LiteralPath "$root\installer\legacy.iss" -Encoding utf8BOM
 
+# 在临时脚本中驱动升级向导，当前用户选择「稍后启动」，所有用户选择「启动 Aurora」。
+@'
+#include "setup.iss"
+
+[Code]
+<event('CurPageChanged')>
+procedure SmokeUpgrade(PageID: Integer);
+begin
+  if WizardSilent then Exit;
+  if PageID = wpSelectDir then
+  begin
+    if (PreviousVersion = '0.1.0') and (Pos('0.1.0', HeroVersion.Caption) > 0) and
+       (Pos('0.2.0', HeroVersion.Caption) > 0) and WizardForm.DirEdit.ReadOnly and
+       not OptionsButton.Visible and (WizardForm.NextButton.Caption = CustomMessage('Upgrade')) then
+      Log('Aurora upgrade confirmation passed');
+    PostMessage(WizardForm.NextButton.Handle, $00F5, 0, 0);
+  end
+  else if PageID = wpInstalling then
+  begin
+    if WizardForm.ProgressGauge.Visible and PercentLabel.Visible and not LicenseButton.Visible then
+      Log('Aurora progress passed');
+  end
+  else if PageID = wpFinished then
+  begin
+    Log('Aurora finish: ' + HeroTitle.Caption + ' / ' + WizardForm.NextButton.Caption +
+      ' / ' + PercentLabel.Caption + ' / tasks=' + IntToStr(WizardForm.RunList.Items.Count));
+    if CloseButton.Visible and not WizardForm.RunList.Visible and
+       (WizardForm.NextButton.Caption = CustomMessage('Launch')) and
+       (HeroTitle.Caption = '升级完成') and (PercentLabel.Caption = '100%') then
+      Log('Aurora finish passed');
+    if IsAdminInstallMode then PostMessage(WizardForm.NextButton.Handle, $00F5, 0, 0)
+    else PostMessage(CloseButton.Handle, $00F5, 0, 0);
+  end;
+end;
+
+<event('NextButtonClick')>
+function SmokeFinish(PageID: Integer): Boolean;
+begin
+  Result := True;
+  if (PageID = wpFinished) and not WizardSilent then
+    if WizardForm.RunList.Checked[0] = IsAdminInstallMode then Log('Aurora launch choice passed');
+end;
+'@ | Set-Content -LiteralPath "$root\installer\upgrade.iss" -Encoding utf8BOM
+
 $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
 if (!(Test-Path -LiteralPath $iscc)) { $iscc = (Get-Command ISCC.exe).Source }
 foreach ($version in '0.1.0', '0.2.0') {
     Set-Content -LiteralPath "$payload\Resources\version.txt" -Value $version -NoNewline
-    $source = if ($version -eq '0.1.0') { 'legacy.iss' } else { 'setup.iss' }
+    $source = if ($version -eq '0.1.0') { 'legacy.iss' } else { 'upgrade.iss' }
     & $iscc "/DAppVersion=$version" "$root\installer\$source"
     if ($LASTEXITCODE -ne 0) { throw "ISCC 编译 $version 失败，退出码 $LASTEXITCODE" }
 }
@@ -105,7 +167,7 @@ function Invoke-AuroraSetup([string]$file, [string]$options, [string]$stage,
     $arguments = "$mode /NORESTART /LOG=`"$log`" $options"
     $process = Start-Process -FilePath $file -ArgumentList $arguments -Wait:(!$interactive) -PassThru -WindowStyle Hidden
     if ($scopeButton) {
-        $title = if ($options.Contains('/LANG=chinese')) { 'Aurora 安装范围' } else { 'Aurora install scope' }
+        $title = 'Aurora 安装范围'
         # PowerShell 会把 IntPtr.Zero 转换为真，必须显式判断窗口句柄并等到对话框可见。
         $dialog = [IntPtr]::Zero
         for ($i = 0; $i -lt 100 -and !$process.HasExited; $i++) {
@@ -138,7 +200,7 @@ function Test-AuroraInstall([string]$scope, [string]$key, [string]$desktop, [boo
 
     $options = "/$scope /DIR=`"$target`" /TASKS=$task"
     if ($currentUser) { $options += ' /LANG=chinese /NOICONS' }
-    else { $options += ' /LANG=english' }
+    else { $options += ' /LANG=english' } # 旧命令行也应进入中文向导
     $initial = "$root\dist\installer\Aurora-Setup-0.1.0.exe"
     $update = "$root\dist\installer\Aurora-Setup-0.2.0.exe"
 
@@ -181,6 +243,9 @@ function Test-AuroraInstall([string]$scope, [string]$key, [string]$desktop, [boo
     }
 
     Invoke-AuroraSetup $initial $options "$scope-install"
+    if ((Get-Content -LiteralPath "$root\$scope-install.log" -Raw).Contains('Aurora postinstall launch')) {
+        throw "$scope 静默安装意外启动了应用。"
+    }
     Assert-AuroraInstall '0.1.0'
     Set-Content -LiteralPath $sentinel -Value 'keep' -NoNewline
 
@@ -195,7 +260,23 @@ function Test-AuroraInstall([string]$scope, [string]$key, [string]$desktop, [boo
     } finally {
         $mutex.Dispose()
     }
-    Invoke-AuroraSetup $update $options "$scope-upgrade"
+    Invoke-AuroraSetup $update $options "$scope-upgrade" -interactive
+    $log = Get-Content -LiteralPath "$root\$scope-upgrade.log" -Raw
+    foreach ($phase in 'upgrade confirmation', 'progress', 'finish', 'launch choice') {
+        if (!$log.Contains("Aurora $phase passed")) {
+            Get-Content -LiteralPath "$root\$scope-upgrade.log" -Tail 30
+            throw "$scope 升级向导检查失败：$phase"
+        }
+    }
+    if ($log.Contains('Aurora postinstall launch') -ne (!$currentUser)) {
+        throw "$scope 完成页启动行为与用户选择不符。"
+    }
+    Assert-AuroraInstall '0.2.0'
+
+    Invoke-AuroraSetup $update $options "$scope-silent-reinstall"
+    if ((Get-Content -LiteralPath "$root\$scope-silent-reinstall.log" -Raw).Contains('Aurora postinstall launch')) {
+        throw "$scope 静默重装意外启动了应用。"
+    }
     Assert-AuroraInstall '0.2.0'
 
     Invoke-AuroraSetup "$target\unins000.exe" '' "$scope-uninstall"

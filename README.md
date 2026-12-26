@@ -119,7 +119,7 @@ Aurora 内置了一个 Aurora 专用的公共 API key，默认站点开箱即用
 
 ## 开发
 
-需要 .NET 10 SDK。
+需要 .NET 10 SDK。使用 `-Installer` 生成 Windows 安装包还需要 Inno Setup 6.7 或更高版本。
 
 调试运行：
 

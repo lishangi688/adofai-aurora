@@ -1,7 +1,7 @@
 ﻿; ============================================================
 ;  Aurora —— Inno Setup 安装包脚本
 ;
-;  用法：
+;  用法（Inno Setup 6.7+）：
 ;    iscc installer\setup.iss /DAppVersion=0.1
 ;    （或直接运行 installer\build-installer.ps1，它会先发布再调用本脚本）
 ;
@@ -19,6 +19,10 @@
 #define AppPublisher "lishangi688"
 #define AppExeName "Aurora.exe"
 #define SourceDir "..\dist\Aurora"
+
+#if Ver < EncodeVer(6, 7, 0)
+  #error 请使用 Inno Setup 6.7 或更高版本编译 Aurora 安装包
+#endif
 
 ; 直接运行 ISCC 和运行打包脚本都复用启动页插画，图片只嵌入安装器。
 #define PowerShell GetEnv("SystemRoot") + "\System32\WindowsPowerShell\v1.0\powershell.exe"
@@ -61,18 +65,14 @@ LicenseFile=..\LICENSE
 
 Compression=lzma2/max
 SolidCompression=yes
-#if Ver >= EncodeVer(6, 6, 0)
-WizardStyle=modern dynamic
-; 动态主题会单独加载暗色资源，省略时会回退到 Inno 自带的插画。
-WizardImageFileDynamicDark=..\dist\aurora-finish.bmp
-WizardSmallImageFileDynamicDark=..\src\AdofaiModManager\Assets\app-128.png
-#else
-WizardStyle=modern
-#endif
-WizardImageFile=..\dist\aurora-finish.bmp
-#if Ver >= EncodeVer(6, 5, 2)
-WizardSmallImageFile=..\src\AdofaiModManager\Assets\app-128.png
-#endif
+WizardStyle=modern dynamic windows11 hidebevels
+WizardSizePercent=138,126
+WizardBackColor=#F3F5FA
+WizardBackColorDynamicDark=#10131C
+WizardImageFile=
+WizardSmallImageFile=
+WizardImageFileDynamicDark=
+WizardSmallImageFileDynamicDark=
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 CloseApplications=yes
@@ -82,62 +82,50 @@ DisableWelcomePage=yes
 DisableDirPage=no
 DisableReadyPage=yes
 
-; 跟随 Windows 界面语言自动选择；不弹语言选择框（中文优先）
-LanguageDetectionMethod=uilanguage
+; 固定使用与主程序一致的简体中文。
 ShowLanguageDialog=no
 
 [Languages]
-; 第一项是默认语言
 Name: "chinese"; MessagesFile: "ChineseSimplified.isl"
-Name: "english"; MessagesFile: "compiler:Default.isl"
 
 [Messages]
+SetupAppTitle=Aurora 安装程序
+SetupWindowTitle=Aurora 安装程序
+DiskSpaceMBLabel=需要 [mb] MB 可用空间
+DiskSpaceGBLabel=需要 [gb] GB 可用空间
+ButtonWizardBrowse=浏览…
+InvalidPath=请输入完整的安装路径，例如 C:\Apps\Aurora 或 \\server\share\Aurora。
+InvalidDrive=无法访问这个驱动器或网络共享。请检查连接，或选择其他安装位置。
+StatusExtractFiles=正在复制程序文件…
+StatusCreateIcons=正在创建快捷方式…
+WizardPreparing=准备安装 Aurora
+PreparingDesc=正在检查安装所需的文件。
 ; 安装范围决定 UAC、注册表和默认目录，必须在创建向导前通过 Inno 的原生选择框设置。
-chinese.PrivilegesRequiredOverrideTitle=Aurora 安装范围
-english.PrivilegesRequiredOverrideTitle=Aurora install scope
-chinese.PrivilegesRequiredOverrideInstruction=谁可以在这台电脑上使用 Aurora？
-english.PrivilegesRequiredOverrideInstruction=Who can use Aurora on this computer?
-chinese.PrivilegesRequiredOverrideText1=为所有用户安装 %1 需要管理员权限。下一步可以快速安装，或更改目录和快捷方式。
-english.PrivilegesRequiredOverrideText1=Installing %1 for all users requires administrator permission. Next, install right away or customize the folder and shortcuts.
+PrivilegesRequiredOverrideTitle=Aurora 安装范围
+PrivilegesRequiredOverrideInstruction=谁可以在这台电脑上使用 Aurora？
+PrivilegesRequiredOverrideText1=为所有用户安装需要管理员权限。下一步可以更改安装位置和快捷方式。
 
 [CustomMessages]
-chinese.InstallTitle=安装 Aurora {#AppVersion}
-english.InstallTitle=Install Aurora {#AppVersion}
-chinese.UpgradeTitle=升级 Aurora   %1  →  {#AppVersion}
-english.UpgradeTitle=Update Aurora   %1  →  {#AppVersion}
-chinese.InstallHint=选择“快速安装”即表示接受 MIT 许可证。
-english.InstallHint=By installing Aurora you agree to the MIT license.
-chinese.UpgradeHint=保留游戏实例、收藏、配置及快捷方式设置。请等待 Mod 和加载器操作完成后再升级。
-english.UpgradeHint=Games, favorites, settings and shortcuts are kept. Finish any mod or loader changes before updating.
-chinese.QuickInstall=快速安装(&I)
-english.QuickInstall=&Install now
-chinese.Upgrade=覆盖升级(&U)
-english.Upgrade=&Update
-chinese.Options=安装选项(&O)
-english.Options=&Options
-chinese.Collapse=收起选项(&O)
-english.Collapse=Hide &options
-chinese.StartMenu=创建开始菜单快捷方式(&S)
-english.StartMenu=Create &Start menu shortcuts
-chinese.ScopeUser=仅当前用户
-english.ScopeUser=Current user
-chinese.ScopeAll=所有用户
-english.ScopeAll=All users
-chinese.Location=安装位置(&P)  ·  %1
-english.Location=Install &path  ·  %1
-chinese.License=查看许可证(&L)
-english.License=View &license
-chinese.Writing=Aurora 正在写入游戏目录。请等待 Mod 或加载器操作完成，再重试安装。
-english.Writing=Aurora is writing to the game folder. Wait for the mod or loader operation to finish, then try again.
-chinese.Progress=正在安装 Aurora
-english.Progress=Installing Aurora
+InstallHint=《冰与火之舞》启动器与 Mod 管理器
+UpgradeHint=保留游戏实例、收藏、设置和快捷方式。
+QuickInstall=快速安装(&I)
+Upgrade=覆盖升级(&U)
+Options=安装选项(&O)
+Collapse=收起选项(&O)
+StartMenu=创建开始菜单快捷方式(&S)
+ScopeUser=仅当前用户
+ScopeAll=所有用户
+Location=安装位置(&P)  ·  %1
+Writing=Aurora 正在写入游戏目录。请等 Mod 或加载器操作完成后再试。
+Progress=正在安装 Aurora
+Launch=启动 Aurora
 
 [Tasks]
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked
 
 [Files]
 ; 固实压缩时将首页图片放在最前，打开向导无需先解压整个应用。
-Source: "..\dist\aurora-banner.bmp"; Flags: dontcopy
+Source: "..\dist\aurora-wizard.png"; Flags: dontcopy
 ; 注意：排除安装器自身的输出目录，避免递归
 Source: "{#SourceDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 
@@ -147,7 +135,7 @@ Name: "{group}\卸载 {#AppName}"; Filename: "{uninstallexe}"
 Name: "{autodesktop}\{#AppName}"; Filename: "{app}\{#AppExeName}"; Tasks: desktopicon
 
 [Run]
-Filename: "{app}\{#AppExeName}"; Description: "{cm:LaunchProgram,{#AppName}}"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\{#AppExeName}"; Description: "{cm:Launch}"; Flags: nowait postinstall skipifsilent
 
 [Code]
 #include "wizard.iss"

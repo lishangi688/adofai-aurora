@@ -1,24 +1,30 @@
-﻿# 在打包时从启动页原图截取双星，避免维护两套图片。BMP 兼容不支持 PNG 的旧版 Inno Setup。
+﻿# 用主程序原图生成透明圆角横幅，留白区交给 Inno 的深浅色背景绘制。
+# 画布与 setup.iss 中 497 × 138%、360 × 126% 的客户区比例一致。
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.Drawing
-$dist = Join-Path $PSScriptRoot '..\dist'
-$image = [Drawing.Bitmap]::new((Join-Path $PSScriptRoot '..\src\AdofaiModManager\Assets\aurora.jpg'))
-
-function Export-WizardImage([string]$name, [Drawing.Rectangle]$region) {
-    $bitmap = $image.Clone($region, [Drawing.Imaging.PixelFormat]::Format24bppRgb)
-    try {
-        $bitmap.Save((Join-Path $dist $name), [Drawing.Imaging.ImageFormat]::Bmp)
-    }
-    finally {
-        $bitmap.Dispose()
-    }
-}
-
+$source = [Drawing.Image]::FromFile((Join-Path $PSScriptRoot '..\src\AdofaiModManager\Assets\aurora.jpg'))
+$image = [Drawing.Bitmap]::new(1372, 908)
+$g = [Drawing.Graphics]::FromImage($image)
+$clip = [Drawing.Drawing2D.GraphicsPath]::new()
+$shade = [Drawing.Drawing2D.LinearGradientBrush]::new(
+    [Drawing.Point]::new(40, 0), [Drawing.Point]::new(830, 0),
+    [Drawing.Color]::FromArgb(168, 8, 16, 38), [Drawing.Color]::FromArgb(0, 8, 16, 38))
 try {
-    # 横幅留出两颗星的拖尾，完成页沿用 Inno 的 164:314 比例。
-    Export-WizardImage 'aurora-banner.bmp' ([Drawing.Rectangle]::new(0, 182, 1774, 470))
-    Export-WizardImage 'aurora-finish.bmp' ([Drawing.Rectangle]::new(974, 0, 463, 887))
+    $g.InterpolationMode = [Drawing.Drawing2D.InterpolationMode]::HighQualityBicubic
+    $clip.AddArc(40, 36, 64, 64, 180, 90)
+    $clip.AddArc(1268, 36, 64, 64, 270, 90)
+    $clip.AddArc(1268, 424, 64, 64, 0, 90)
+    $clip.AddArc(40, 424, 64, 64, 90, 90)
+    $clip.CloseFigure()
+    $g.SetClip($clip)
+    $g.DrawImage($source, [Drawing.Rectangle]::new(40, 36, 1292, 452), 0, 95, 1774, 621, [Drawing.GraphicsUnit]::Pixel)
+    $g.FillRectangle($shade, 40, 36, 790, 452)
+    $image.Save((Join-Path $PSScriptRoot '..\dist\aurora-wizard.png'), [Drawing.Imaging.ImageFormat]::Png)
 }
 finally {
+    $shade.Dispose()
+    $clip.Dispose()
+    $g.Dispose()
     $image.Dispose()
+    $source.Dispose()
 }

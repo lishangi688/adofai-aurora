@@ -92,7 +92,7 @@ $iscc = @(
 ) | Where-Object { Test-Path $_ } | Select-Object -First 1
 
 if (-not $iscc) {
-    Write-Warning '未找到 ISCC.exe（Inno Setup）。请先安装：winget install JRSoftware.InnoSetup'
+    Write-Warning '需要 Inno Setup 6.7 或更高版本。请先安装：winget install JRSoftware.InnoSetup'
     Write-Error '显式请求了 -Installer，但缺少 Inno Setup，无法生成安装版。'
     exit 1
 }
