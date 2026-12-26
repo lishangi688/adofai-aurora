@@ -4,6 +4,8 @@
                 xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml"
                 xmlns:pages="clr-namespace:AdofaiModManager.Views.Pages"
                 Title="Aurora"
+                AllowDrop="True" PreviewDragEnter="PreviewModDrag" PreviewDragOver="PreviewModDrag"
+                PreviewDragLeave="LeaveModDrag" PreviewDrop="DropModZip"
                 Icon="pack://application:,,,/Assets/app.ico"
                 Width="1200"
                 Height="780"
@@ -34,18 +36,22 @@
                 <Border.RenderTransform><TranslateTransform /></Border.RenderTransform>
             </Border>
             <DockPanel>
-                <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Margin="23,38,0,32">
+                <StackPanel x:Name="RailBrand" DockPanel.Dock="Top" Orientation="Horizontal" Margin="23,38,0,32">
                     <Image Source="Assets/app-128.png" Width="36" Height="36" RenderOptions.BitmapScalingMode="HighQuality" />
                     <TextBlock Text="Aurora" FontFamily="Segoe UI" FontSize="25" FontWeight="SemiBold" Margin="9,0,0,0" />
                 </StackPanel>
                 <StackPanel DockPanel.Dock="Bottom" Margin="0,0,0,22">
+                    <StackPanel x:Name="CheckPanel" Margin="22,4,22,12" Visibility="Collapsed">
+                        <TextBlock x:Name="CheckLabel" Style="{StaticResource Caption}" TextTrimming="CharacterEllipsis" />
+                        <ProgressBar x:Name="CheckProgress" Height="4" Margin="0,7,0,0" AutomationProperties.Name="Mod 更新检查进度" />
+                    </StackPanel>
                     <RadioButton x:Name="SettingsNav" GroupName="Pages" Style="{StaticResource RailItem}" Tag="&#xE713;" Content="设置" />
                     <TextBlock x:Name="VersionLabel" Style="{StaticResource Caption}" Margin="28,10,0,0" />
                 </StackPanel>
                 <StackPanel>
                     <RadioButton x:Name="HomeNav" GroupName="Pages" Style="{StaticResource RailItem}" Tag="&#xE768;" Content="启动" />
                     <RadioButton x:Name="InstancesNav" GroupName="Pages" Style="{StaticResource RailItem}" Tag="&#xE8B7;" Content="版本管理" />
-                    <TextBlock Style="{StaticResource Caption}" Margin="28,28,0,8" Text="Mod 管理" />
+                    <TextBlock x:Name="ModsHeading" Style="{StaticResource Caption}" Margin="28,28,0,8" Text="Mod 管理" />
                     <RadioButton x:Name="OnlineNav" GroupName="Pages" Style="{StaticResource RailItem}" Tag="&#xE774;" Content="在线 Mod" />
                     <RadioButton x:Name="InstalledNav" GroupName="Pages" Style="{StaticResource RailItem}" Tag="&#xECAA;">
                         <DockPanel>
@@ -54,7 +60,7 @@
                         </DockPanel>
                     </RadioButton>
                     <RadioButton x:Name="FavoritesNav" GroupName="Pages" Style="{StaticResource RailItem}" Tag="&#xE734;" Content="收藏" />
-                    <TextBlock Style="{StaticResource Caption}" Margin="28,28,0,8" Text="游戏环境" />
+                    <TextBlock x:Name="EnvironmentHeading" Style="{StaticResource Caption}" Margin="28,28,0,8" Text="游戏环境" />
                     <RadioButton x:Name="LoaderNav" GroupName="Pages" Style="{StaticResource RailItem}" Tag="&#xE90F;" Content="UMM 环境" />
                 </StackPanel>
             </DockPanel>
@@ -84,9 +90,11 @@
                                    VerticalAlignment="Center"
                                    Foreground="{DynamicResource TextFillColorPrimaryBrush}"
                                    Symbol="ArrowDownload24" />
-                    <TextBlock x:Name="AppUpdateText"
-                               VerticalAlignment="Center"
-                               TextWrapping="Wrap" />
+                    <StackPanel>
+                        <TextBlock x:Name="AppUpdateText" TextWrapping="Wrap" />
+                        <ProgressBar x:Name="AppUpdateProgress" Height="4" Margin="0,7,0,0" Visibility="Collapsed"
+                                     AutomationProperties.Name="Aurora 更新进度" />
+                    </StackPanel>
                 </DockPanel>
 
                 <StackPanel Grid.Column="1"
@@ -156,7 +164,25 @@
             </Grid>
         </Border>
 
-        <Frame x:Name="Host" Grid.Column="1" Grid.Row="3" NavigationUIVisibility="Hidden" JournalOwnership="OwnsJournal" Navigated="Host_Navigated" />
+        <DockPanel Grid.Column="1" Grid.Row="3">
+            <StackPanel DockPanel.Dock="Top">
+                <ui:InfoBar x:Name="DropStatus" Margin="12,8,12,0" IsOpen="False" IsClosable="True" />
+                <ProgressBar x:Name="LocalZipProgress" Height="4" Margin="12,4,12,0" Visibility="Collapsed"
+                             AutomationProperties.Name="本地 Mod 安装进度" />
+            </StackPanel>
+            <Frame x:Name="Host" AllowDrop="True" NavigationUIVisibility="Hidden" JournalOwnership="OwnsJournal" Navigated="Host_Navigated" />
+        </DockPanel>
+        <Grid x:Name="DropOverlay" Grid.Row="1" Grid.RowSpan="3" Grid.ColumnSpan="2" Background="#66081026"
+              IsHitTestVisible="False" Visibility="Collapsed">
+            <Border Style="{StaticResource Surface}" HorizontalAlignment="Center" VerticalAlignment="Center"
+                    BorderBrush="{DynamicResource SignalBrush}" Padding="40,26" MaxWidth="530">
+                <StackPanel>
+                    <ui:SymbolIcon Symbol="ArrowDownload24" FontSize="30" Foreground="{DynamicResource SignalBrush}" />
+                    <TextBlock x:Name="DropTitle" Style="{StaticResource SectionHeading}" TextAlignment="Center" Margin="0,12,0,6" />
+                    <TextBlock x:Name="DropHint" Style="{StaticResource Caption}" TextAlignment="Center" TextWrapping="Wrap" />
+                </StackPanel>
+            </Border>
+        </Grid>
     </Grid>
     </Grid>
 </ui:FluentWindow>

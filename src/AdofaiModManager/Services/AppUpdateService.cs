@@ -24,7 +24,7 @@ public enum AppDistribution
 /// <param name="SourceLabel">来源（资源站 / GitHub）</param>
 /// <param name="PageUrl">人看的页面（资源站首页 / GitHub 发布页）</param>
 /// <param name="DownloadUrl">资源站的合并包直链（免鉴权签名直链）</param>
-/// <param name="FileName">资源站文件名</param>
+/// <param name="FileName">按当前安装形态选中的发布附件原名</param>
 /// <param name="PortableUrl">GitHub：绿色版 zip</param>
 /// <param name="InstallerUrl">GitHub：安装包 exe</param>
 /// <param name="IsCombinedPackage">是否为"合并包"（里面同时含 portable/ 与安装包）</param>
@@ -60,7 +60,7 @@ public sealed record AppUpdateInfo(
 ///   ① **GitHub Releases** —— 作者首发，国内可能需要代理；
 ///   ② **资源站「工具库」** —— 站长会把 Aurora 也放到资源站上。
 ///
-/// 两边都查，取版本号更高的那个；都查不到就当作"已是最新"（不打扰用户）。
+/// 并行检查已启用的来源，优先选较新版本；同版本按用户偏好选择可用的下载文件。
 ///
 /// 这里只负责「检查」；下载、校验和替换在 <see cref="AppSelfUpdater"/> 里：
 /// 安装版下载安装包后交给安装向导，绿色版解压后由外部脚本在 Aurora 退出后覆盖并重启。
@@ -80,6 +80,9 @@ public static partial class AppUpdateService
     /// <summary>仓库地址。</summary>
     public static string RepoUrl => $"https://github.com/{GitHubOwner}/{GitHubRepo}";
 
+    internal static bool SiteEnabled => RemoteSources.IsSiteEnabled()
+        && AppServices.IsAdofaiToolsHost(AppServices.Settings.Settings.ApiBaseUrl);
+
     /// <summary>检查新版本；没有新版本或检查失败都返回 null。</summary>
     public static async Task<AppUpdateInfo?> CheckAsync(CancellationToken ct = default)
     {
@@ -98,36 +101,62 @@ public static partial class AppUpdateService
 
         AppPaths.AppendDebugLog($"[appupdate] 开始检查（当前 {CurrentVersion}）");
 
-        var current = CurrentVersion;
+        var settings = AppServices.Settings.Settings;
+        var preferGitHub = settings.PreferGitHubForAppUpdates;
+        var client = SiteEnabled ? AppServices.CreateApiClient() : null;
+        var githubTask = settings.CheckGitHubUpdates ? CheckGitHubAsync(ct) : Task.FromResult<AppUpdateInfo?>(null);
+        var site = client is null ? null : await CheckSiteAsync(client, ct);
+        var github = await githubTask;
+        ct.ThrowIfCancellationRequested();
+        if (github is not null && KernelService.CompareVersions(github.Version, CurrentVersion) <= 0) github = null;
+        if (site is null || client is null) return github;
+        // 检查期间用户可能已切换来源。界面会丢弃旧结果，这里也跳过旧的下载请求。
+        if (preferGitHub != settings.PreferGitHubForAppUpdates || !SiteEnabled) return null;
 
-        var tasks = new List<Task<AppUpdateInfo?>>();
+        return await SelectDownloadAsync(github, site, Distribution, preferGitHub,
+            id => client.CreateToolDownloadIntentAsync(id, ct), ct);
+    }
 
-        // 用户关掉了「同时查询 GitHub」就跳过（与 mod 的更新检查保持一致）
-        if (AppServices.Settings.Settings.CheckGitHubUpdates)
+    internal sealed record SiteUpdate(AppUpdateInfo Info, ToolVersionFile? File);
+
+    // 两边都已筛掉当前版和旧版。优先比较版本，仅为可能采用的 ATL 文件申请直链。
+    internal static async Task<AppUpdateInfo> SelectDownloadAsync(AppUpdateInfo? github, SiteUpdate site,
+        AppDistribution distribution, bool preferGitHub, Func<string, Task<DownloadIntent>> getIntent, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        if (github is not null)
         {
-            tasks.Add(CheckGitHubAsync(ct));
+            var order = KernelService.CompareVersions(github.Version, site.Info.Version);
+            if (order > 0) return github;
+            if (order < 0 || !ExternalLinks.IsHttpUrl(github.UrlFor(distribution))) github = null;
+            else if (preferGitHub) return github;
         }
 
-        if (AppServices.CreateApiClient() is { } client && RemoteSources.IsSiteEnabled())
+        if (site.File is { } file && !string.IsNullOrWhiteSpace(file.Id))
         {
-            tasks.Add(CheckSiteAsync(client, ct));
+            try
+            {
+                var intent = await getIntent(file.Id);
+                ct.ThrowIfCancellationRequested();
+                if (ExternalLinks.IsHttpUrl(intent.Url))
+                {
+                    return site.Info with
+                    {
+                        DownloadUrl = intent.Url,
+                        FileName = file.Name,
+                        IsCombinedPackage = file.Name?.Contains("-all", StringComparison.OrdinalIgnoreCase) == true,
+                        Sha256 = file.Sha256,
+                    };
+                }
+            }
+            catch (Exception) when (!ct.IsCancellationRequested)
+            {
+                AppPaths.AppendDebugLog("[appupdate] 未能获取 ADOFAITools 下载地址");
+            }
         }
 
-        if (tasks.Count == 0)
-        {
-            return null;
-        }
-
-        var found = await Task.WhenAll(tasks);
-
-        return found
-            .Where(info => info is not null)
-            .Select(info => info!)
-            .Where(info => KernelService.CompareVersions(info.Version, current) > 0)
-            .OrderByDescending(info => info.Version, Comparer<string>.Create(KernelService.CompareVersions))
-            // 版本号相同时优先资源站：国内更快，而且能拿到免鉴权的直链下载地址
-            .ThenByDescending(info => info.SourceLabel == AppServices.SiteDisplayName ? 1 : 0)
-            .FirstOrDefault();
+        // 仅可切到同版本的可用下载；否则保留新版发布页供用户手动下载。
+        return github ?? site.Info;
     }
 
     /// <summary>
@@ -246,9 +275,7 @@ public static partial class AppUpdateService
             }
 
             // 从 Release 资产里挑出「绿色版 zip」和「安装包 exe」
-            string? portable = null;
-            string? portableName = null;
-            string? installer = null;
+            var files = new ToolVersion();
 
             if (root.TryGetProperty("assets", out var assets) && assets.ValueKind == JsonValueKind.Array)
             {
@@ -257,33 +284,24 @@ public static partial class AppUpdateService
                     var name = asset.TryGetProperty("name", out var nameElement) ? nameElement.GetString() ?? string.Empty : string.Empty;
                     var url = asset.TryGetProperty("browser_download_url", out var urlElement) ? urlElement.GetString() : null;
 
-                    if (string.IsNullOrWhiteSpace(url))
+                    if (!ExternalLinks.IsHttpUrl(url))
                     {
                         continue;
                     }
 
-                    if (name.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) &&
-                        name.Contains("Setup", StringComparison.OrdinalIgnoreCase))
-                    {
-                        installer ??= url;
-                    }
-                    else if (name.EndsWith(".zip", StringComparison.OrdinalIgnoreCase) &&
-                             !name.Contains("-all", StringComparison.OrdinalIgnoreCase))
-                    {
-                        portable ??= url;
-                        portableName ??= name;
-                    }
+                    files.Files.Add(new ToolVersionFile { Name = name, Id = url! });
                 }
             }
 
+            var portable = SelectSiteFile(files, AppDistribution.Portable);
+            var installer = SelectSiteFile(files, AppDistribution.Installed);
             return new AppUpdateInfo(
                 version,
                 "GitHub",
                 page ?? ReleasesPageUrl,
-                DownloadUrl: null,
-                FileName: portableName,
-                PortableUrl: portable,
-                InstallerUrl: installer);
+                FileName: Distribution == AppDistribution.Installed ? installer?.Name : portable?.Name,
+                PortableUrl: portable?.Id,
+                InstallerUrl: installer?.Id);
         }
         catch
         {
@@ -300,11 +318,11 @@ public static partial class AppUpdateService
     /// </summary>
     public const string SiteToolSlug = "adofai-mod-manager";
 
-    /// <summary>资源站：取工具库里 Aurora 自己的条目，并尽量取到一个可直链下载的文件。</summary>
-    private static async Task<AppUpdateInfo?> CheckSiteAsync(AdofaiToolsClient client, CancellationToken ct)
+    /// <summary>资源站：先检查版本及文件，不为未选中的来源申请下载。</summary>
+    private static async Task<SiteUpdate?> CheckSiteAsync(AdofaiToolsClient client, CancellationToken ct)
     {
         // 只认 ADOFAI Tools：用户把「默认站点」换成别的地址时，那个站点不能给 Aurora 推送可执行的更新
-        if (!AppServices.IsAdofaiToolsHost(AppServices.Settings.Settings.ApiBaseUrl))
+        if (!AppServices.IsAdofaiToolsHost(client.ApiRoot))
         {
             AppPaths.AppendDebugLog("[appupdate] 默认站点不是 ADOFAI Tools，跳过资源站通道");
             return null;
@@ -312,6 +330,7 @@ public static partial class AppUpdateService
 
         try
         {
+            var baseUrl = AppServices.Settings.Settings.ApiBaseUrl.TrimEnd('/');
             var detail = await client.GetToolDetailAsync(SiteToolSlug, ct);
 
             if (!string.Equals(detail.Slug, SiteToolSlug, StringComparison.OrdinalIgnoreCase))
@@ -331,43 +350,8 @@ public static partial class AppUpdateService
                 return null;
             }
 
-            var baseUrl = AppServices.Settings.Settings.ApiBaseUrl.TrimEnd('/');
-
-            // 资源站不允许直接外链文件（需要鉴权），但可以申请一个「下载意图」，
-            // 拿到一个 24 小时有效的签名直链，浏览器无需 key 即可下载。
-            string? downloadUrl = null;
-            string? fileName = null;
-            string? sha256 = null;
-
-            var selectedFile = SelectSiteFile(newest, Distribution);
-            if (selectedFile is { } file && !string.IsNullOrWhiteSpace(file.Id))
-            {
-                sha256 = file.Sha256;
-                try
-                {
-                    var intent = await client.CreateToolDownloadIntentAsync(file.Id, ct);
-                    if (!string.IsNullOrWhiteSpace(intent.Url))
-                    {
-                        downloadUrl = intent.Url;
-                        fileName = string.IsNullOrWhiteSpace(intent.FileName) ? file.Name : intent.FileName;
-                    }
-                }
-                catch
-                {
-                    // 拿不到直链也没关系，退化成"打开资源站"
-                }
-            }
-
-            var isCombined = selectedFile?.Name?.Contains("-all", StringComparison.OrdinalIgnoreCase) == true;
-
-            return new AppUpdateInfo(
-                version,
-                AppServices.SiteDisplayName,
-                baseUrl,
-                DownloadUrl: downloadUrl,
-                FileName: fileName,
-                IsCombinedPackage: isCombined,
-                Sha256: sha256);
+            return new SiteUpdate(new AppUpdateInfo(version, "ADOFAITools", baseUrl),
+                SelectSiteFile(newest, Distribution));
         }
         catch
         {
@@ -471,6 +455,13 @@ public static partial class AppUpdateService
             .OrderByDescending(v => v.VersionId!, Comparer<string>.Create(KernelService.CompareVersions))
             .FirstOrDefault();
 
+    internal static bool IsSetupExecutable(string fileName) =>
+        fileName.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) &&
+        (fileName.Equals("Setup.exe", StringComparison.OrdinalIgnoreCase) ||
+         fileName.StartsWith("Aurora-Setup-", StringComparison.OrdinalIgnoreCase) ||
+         fileName.StartsWith("Aurora-Installer-", StringComparison.OrdinalIgnoreCase) ||
+         fileName.StartsWith("AdofaiModManager-Setup-", StringComparison.OrdinalIgnoreCase));
+
     /// <summary>
     /// 从工具版本的文件列表里，按当前安装形态选一个：
     /// 安装版优先 Setup.exe，绿色版优先普通 zip，合并包作为兼容回退。
@@ -492,23 +483,22 @@ public static partial class AppUpdateService
             return null;
         }
 
-        static bool IsInstaller(ToolVersionFile file) =>
-            file.Name?.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) == true
-            || file.Name?.Contains("setup", StringComparison.OrdinalIgnoreCase) == true;
-
-        static bool IsCombined(ToolVersionFile file) =>
-            file.Name?.Contains("-all", StringComparison.OrdinalIgnoreCase) == true;
-
-        if (distribution == AppDistribution.Installed)
+        // GitHub 与资源站使用同一份分发规则。显式识别发布产物，避免把调试符号等附件当主程序。
+        int Rank(ToolVersionFile file)
         {
-            return files.FirstOrDefault(IsInstaller)
-                   ?? files.FirstOrDefault(IsCombined)
-                   ?? files[0];
+            var name = file.Name?.ToLowerInvariant() ?? "";
+            if (!name.StartsWith("aurora-") && !name.StartsWith("adofaimodmanager-")) return 0;
+            if (name.Contains("setup") || name.Contains("installer"))
+            {
+                if (distribution != AppDistribution.Installed) return 0;
+                if (IsSetupExecutable(name)) return 3;
+                return name.EndsWith(".zip") && IsSetupExecutable(Path.ChangeExtension(name, ".exe")) ? 2 : 0;
+            }
+            if (name.EndsWith("-all.zip")) return 1;
+            return distribution == AppDistribution.Portable &&
+                (name.EndsWith("-win-x64.zip") || name.EndsWith("-portable.zip")) ? 2 : 0;
         }
-
-        return files.FirstOrDefault(f => !IsInstaller(f) && !IsCombined(f))
-               ?? files.FirstOrDefault(IsCombined)
-               ?? files[0];
+        return files.Where(f => Rank(f) > 0).MaxBy(Rank);
     }
 
     private static HttpClient CreateHttpClient()

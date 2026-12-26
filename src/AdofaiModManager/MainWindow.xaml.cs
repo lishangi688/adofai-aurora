@@ -44,14 +44,24 @@ public partial class MainWindow : FluentWindow
             HomeNav, InstancesNav, OnlineNav, InstalledNav, FavoritesNav, LoaderNav, SettingsNav);
         Rail.SizeChanged += (_, _) =>
         {
-            if (_currentItem != null) AuroraMotion.Select(Rail, Indicator, _currentItem, false);
+            // 小窗口也要给侧栏底部的进度留出空间，保持导航按钮的点击范围。
+            var compact = Rail.ActualHeight < 680;
+            RailBrand.Margin = new Thickness(23, 38, 0, compact ? 10 : 32);
+            ModsHeading.Margin = EnvironmentHeading.Margin = new Thickness(28, compact ? 10 : 28, 0, 8);
+            Dispatcher.BeginInvoke(DispatcherPriority.Loaded, () =>
+            {
+                if (_currentItem != null) AuroraMotion.Select(Rail, Indicator, _currentItem, false);
+            });
         };
 
         AppServices.Updates.Changed += OnUpdatesChanged;
+        AppServices.Updates.LocalModsChanged += RefreshLocalMods;
         AppServices.InstanceChanged += OnInstanceChanged;
         Closed += (_, _) =>
         {
             AppServices.Updates.Changed -= OnUpdatesChanged;
+            AppServices.Updates.LocalModsChanged -= RefreshLocalMods;
+            _checkCancellation?.Cancel();
             AppServices.InstanceChanged -= OnInstanceChanged;
         };
         Loaded += MainWindow_Loaded;
@@ -85,6 +95,15 @@ public partial class MainWindow : FluentWindow
     }
 
     private AppUpdateInfo? _appUpdate;
+    private int _appCheckRevision;
+
+    internal void ResetAppUpdateBar()
+    {
+        _appCheckRevision++;
+        _appUpdate = null;
+        // 保留用户已确认的下载进度，移除尚未开始的旧来源提示。
+        if (UpdateNowButton.IsEnabled) AppUpdateBar.Visibility = Visibility.Collapsed;
+    }
 
     /// <summary>内置于当前版本、且比已部署的 UMM 内核更新的版本号（有更新时才非空）。</summary>
     private string? _kernelUpdateVersion;
@@ -100,7 +119,9 @@ public partial class MainWindow : FluentWindow
     {
         try
         {
+            var revision = _appCheckRevision;
             var info = await AppUpdateService.CheckAsync();
+            if (revision != _appCheckRevision) return;
             if (info is null)
             {
                 AppPaths.AppendDebugLog("[appupdate] 检查结果：没有新版本");
@@ -119,6 +140,8 @@ public partial class MainWindow : FluentWindow
             }
 
             _appUpdate = info;
+            UpdateNowButton.Visibility = string.IsNullOrWhiteSpace(info.UrlFor(AppUpdateService.Distribution))
+                ? Visibility.Collapsed : Visibility.Visible;
             AppUpdateText.Text =
                 $"Aurora 有新版本 v{info.Version}（来源：{info.SourceLabel}）　·　当前 v{AppUpdateService.CurrentVersion}"
                 + $"\n{AppUpdateService.DistributionHint}";
@@ -163,9 +186,7 @@ public partial class MainWindow : FluentWindow
 
         try
         {
-            var progress = new InlineProgress<string>(
-                text => AppUpdateText.Text = text,
-                Dispatcher);
+            var progress = ProgressDisplay.Start(AppUpdateProgress, text => AppUpdateText.Text = text, "正在准备更新…");
 
             var result = await AppSelfUpdater.ApplyAsync(
                 _appUpdate,
@@ -173,12 +194,10 @@ public partial class MainWindow : FluentWindow
                 progress);
 
             AppUpdateText.Text = result.Message;
+            ProgressDisplay.Finish(AppUpdateProgress);
 
             if (result.ShouldExit)
             {
-                await Task.Delay(1500);
-
-                // 退出程序，把"替换文件"交给更新脚本 / 安装程序
                 Application.Current.Shutdown();
                 return;
             }
@@ -188,6 +207,7 @@ public partial class MainWindow : FluentWindow
             UpdateNowButton.IsEnabled = true;
             OpenReleaseButton.IsEnabled = true;
             SkipVersionButton.IsEnabled = true;
+            if (_appUpdate is null) AppUpdateBar.Visibility = Visibility.Collapsed;
         }
     }
 
@@ -322,45 +342,102 @@ public partial class MainWindow : FluentWindow
         KernelUpdateBar.Visibility = Visibility.Collapsed;
     }
 
-    private Task<string>? _check;
+    private Task<(bool Success, string Message)>? _check;
 
-    internal Task<string> CheckModsAsync(bool manual) => _check is { IsCompleted: false }
-        ? _check : _check = RunCheckAsync(manual);
+    private CancellationTokenSource? _checkCancellation;
 
-    private async Task<string> RunCheckAsync(bool manual)
+    internal Task<(bool Success, string Message)> CheckModsAsync(bool manual)
     {
+        if (_check is { IsCompleted: false } && _checkCancellation is { IsCancellationRequested: false }) return _check;
+        _checkCancellation = new CancellationTokenSource();
+        return _check = RunCheckAsync(manual, _checkCancellation);
+    }
+
+    private async Task<(bool Success, string Message)> RunCheckAsync(bool manual, CancellationTokenSource cancellation)
+    {
+        var updates = AppServices.Updates;
+        var ct = cancellation.Token;
+        updates.Invalidated += cancellation.Cancel;
         try
         {
             var gamePath = AppServices.Settings.Settings.GamePath;
             if (string.IsNullOrWhiteSpace(gamePath))
             {
-                return "请先选择游戏目录";
+                return (false, "请先选择游戏目录");
             }
 
-            var updates = AppServices.Updates;
-            if (!InstanceCatalog.Valid(gamePath)) return "请先重新定位游戏目录";
+            if (!InstanceCatalog.Valid(gamePath)) return (false, "请先重新定位游戏目录");
+            var progress = new InlineProgress<ModCheckProgress>(step =>
+            {
+                if (ct.IsCancellationRequested || cancellation != _checkCancellation || updates != AppServices.Updates) return;
+                CheckPanel.Visibility = Visibility.Visible;
+                ProgressDisplay.Show(CheckProgress, step.Total == 0 ? null : step.Completed, step.Total);
+                CheckLabel.Text = step.Total == 0 ? step.Message : $"检查更新  {step.Completed} / {step.Total}";
+                CheckPanel.ToolTip = step.Completed > 0 ? $"已检查：{step.Message}" : step.Message;
+            }, Dispatcher);
+            progress.Report(new("正在扫描本地 Mod…"));
+            var revision = updates.Revision;
             var mods = await Task.Run(() => new ModService(gamePath).Scan());
-            if (updates != AppServices.Updates) return "游戏目录已更改";
+            if (updates != AppServices.Updates) return (false, "游戏目录已更改");
             // 空列表也需要提交，否则从外部移除最后一个 Mod 后首页仍会显示旧角标。
-            await updates.CheckAllAsync(mods, forceRefresh: manual);
-            if (updates != AppServices.Updates) return "游戏目录已更改";
-            if (mods.Count == 0) return "尚未安装 Mod";
+            if (revision != updates.Revision || !await updates.CheckAllAsync(mods, progress, ct, forceRefresh: manual))
+                return (false, "更新来源或本地 Mod 已改变，请重新检查。");
+            if (updates != AppServices.Updates) return (false, "游戏目录已更改");
+            if (mods.Count == 0) return (true, "尚未安装 Mod");
             var failed = mods.Count(m => updates.Get(m.UpdateKey)?.Success != true);
-            return failed == 0 ? "检查完成" : $"{failed} 个 Mod 未能检查更新";
+            var summary = $"已检查 {mods.Count} 个 Mod，{updates.UpdatableCount} 个可更新";
+            return (failed == 0, failed == 0 ? summary : $"{summary}，{failed} 个检查失败");
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            return (false, updates != AppServices.Updates ? "游戏目录已更改" : "更新来源或本地 Mod 已改变，请重新检查。");
         }
         catch
         {
-            return "检查失败，请稍后重试";
+            return (false, "检查失败，请稍后重试");
         }
+        finally
+        {
+            updates.Invalidated -= cancellation.Cancel;
+            if (_checkCancellation == cancellation)
+            {
+                _checkCancellation = null;
+                HideCheckProgress();
+            }
+            cancellation.Dispose();
+        }
+    }
+
+    private void HideCheckProgress()
+    {
+        CheckPanel.Visibility = Visibility.Collapsed;
+        ProgressDisplay.Finish(CheckProgress);
     }
 
     private void OnInstanceChanged(UpdateCenter previous)
     {
         previous.Changed -= OnUpdatesChanged;
+        previous.LocalModsChanged -= RefreshLocalMods;
         AppServices.Updates.Changed += OnUpdatesChanged;
+        AppServices.Updates.LocalModsChanged += RefreshLocalMods;
+        _checkCancellation?.Cancel();
+        _checkCancellation = null;
         _check = null;
+        HideCheckProgress();
+        DropStatus.IsOpen = false;
         KernelUpdateBar.Visibility = Visibility.Collapsed;
         UpdateBadge();
+    }
+
+    private void RefreshLocalMods()
+    {
+        switch (Host.Content)
+        {
+            case InstalledModsPage installed: installed.RefreshAfterInstall(); break;
+            case LaunchPage home: home.RefreshAfterInstall(); break;
+            case FavoritesPage favorites: favorites.RefreshAfterInstall(); break;
+            case OnlineModsPage online: online.RefreshAfterInstall(); break;
+        }
     }
 
     private void OnUpdatesChanged()
@@ -423,7 +500,12 @@ public partial class MainWindow : FluentWindow
     private void Host_Navigated(object sender, System.Windows.Navigation.NavigationEventArgs e)
     {
         while (Host.CanGoBack) Host.RemoveBackEntry();
-        if (e.Content is Page page) AuroraMotion.Enter(page);
+        if (e.Content is Page page)
+        {
+            // Frame 会阻断 AllowDrop 的属性继承，OLE 只向鼠标下允许拖放的控件发送事件。
+            page.AllowDrop = true;
+            AuroraMotion.Enter(page);
+        }
     }
 
     /// <summary>

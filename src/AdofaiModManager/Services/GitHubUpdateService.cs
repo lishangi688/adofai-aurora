@@ -232,14 +232,15 @@ public sealed class GitHubUpdateService
             return new UpdateCheckResult { Success = false, Message = $"Repository.json 里没有 {modId} 这个 mod。" };
         }
 
-        if (string.IsNullOrWhiteSpace(release.DownloadUrl))
+        if (string.IsNullOrWhiteSpace(release.Version))
         {
-            return new UpdateCheckResult { Success = false, Message = "Repository.json 里没有下载地址。" };
+            return new UpdateCheckResult { Success = false, Message = "Repository.json 里没有版本号。" };
         }
 
         var remote = release.Version;
         var relation = VersionScheme.Evaluate(localVersion, remote);
         var available = relation == VersionRelation.RemoteNewer;
+        var hasFile = ExternalLinks.IsHttpUrl(release.DownloadUrl);
 
         return new UpdateCheckResult
         {
@@ -248,8 +249,10 @@ public sealed class GitHubUpdateService
             LocalVersion = localVersion,
             RemoteVersion = remote,
             VersionSchemeMismatch = relation == VersionRelation.Unknown,
-            DownloadUrl = release.DownloadUrl,
-            Message = available ? $"发现新版本 {remote}" : relation == VersionRelation.Unknown
+            HasInstallFile = hasFile,
+            DownloadUrl = hasFile ? release.DownloadUrl : null,
+            Message = available && !hasFile ? $"发现新版本 {remote}，但 Repository.json 未提供有效下载地址。"
+                : available ? $"发现新版本 {remote}" : relation == VersionRelation.Unknown
                 ? "版本不同，无法判断先后" : $"已是最新（{localVersion}）",
         };
     }
@@ -300,6 +303,7 @@ public sealed class GitHubUpdateService
             {
                 Success = true,
                 UpdateAvailable = true,
+                HasInstallFile = false,
                 LocalVersion = localVersion,
                 RemoteVersion = tag,
                 Message = $"发现新版本 {tag}，但获取下载地址失败（{ex.Message}）。可到发布页手动下载。",
@@ -330,19 +334,43 @@ public sealed class GitHubUpdateService
 
         if (repositoryJsonUrl is not null)
         {
-            var result = await CheckRepositoryAsync(repositoryJsonUrl, modId, localVersion, ct, allowApiFallback: false);
-            if (result.Success)
+            try
             {
-                return result;
+                var result = await CheckRepositoryAsync(repositoryJsonUrl, modId, localVersion, ct, allowApiFallback: false);
+                return SelectReleaseDownload(root, modId, _platform, localVersion, tag, result);
+            }
+            catch (InvalidOperationException) when (!ct.IsCancellationRequested)
+            {
+                // 无法读取作者清单时保留已确认的标签，不能把更旧的站点版本当作最新。
+                return new UpdateCheckResult
+                {
+                    Success = true, UpdateAvailable = true, HasInstallFile = false,
+                    LocalVersion = localVersion, RemoteVersion = tag,
+                    Message = $"发现新版本 {tag}，但无法读取发布附件 Repository.json，请到发布页确认。",
+                };
             }
         }
 
-        if (GitHubReleaseAssets.SelectZip(root, modId, _platform) is not { } zip)
+        return SelectReleaseDownload(root, modId, _platform, localVersion, tag);
+    }
+
+    internal static UpdateCheckResult SelectReleaseDownload(JsonElement root, string modId, string platform,
+        string? localVersion, string tag, UpdateCheckResult? repository = null)
+    {
+        // 同版的 Repository.json 缺地址时，还可用这次发布的唯一匹配附件。
+        if (repository is { Success: true } && (repository.HasInstallFile || !VersionScheme.Identical(repository.RemoteVersion, tag)))
+            return repository;
+
+        if (GitHubReleaseAssets.SelectZip(root, modId, platform) is not { } zip)
         {
             return new UpdateCheckResult
             {
-                Success = false,
-                Message = $"仓库 {owner}/{repo} 的最新 Release 没有唯一匹配当前平台的 UMM 压缩包，请手动选择。",
+                Success = true,
+                UpdateAvailable = true,
+                HasInstallFile = false,
+                LocalVersion = localVersion,
+                RemoteVersion = tag,
+                Message = $"GitHub 版本 {tag} 没有唯一匹配当前平台的 UMM 压缩包，请手动选择。",
             };
         }
 

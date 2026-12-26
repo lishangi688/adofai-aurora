@@ -12,6 +12,29 @@ namespace AdofaiModManager.Tests;
 public sealed class ConcurrencyTests
 {
     [Fact]
+    public async Task OnlyExternalChangesInvalidateBatchAndOnlyInstallNotifiesLocalPages()
+    {
+        var updates = new UpdateCenter();
+        var invalidations = 0;
+        var installs = 0;
+        updates.Invalidated += () => ++invalidations;
+        updates.LocalModsChanged += () => ++installs;
+        Assert.True(await updates.CheckAllAsync([], ct: TestContext.Current.CancellationToken));
+        Assert.Equal(0, invalidations);
+        updates.SourcesChanged();
+        updates.ClearForMod("unknown");
+        Assert.Equal(2, invalidations);
+        Assert.Equal(0, installs);
+        updates.Set("folder", "Demo", new() { Success = true, UpdateAvailable = true });
+        updates.Installed("Demo");
+        Assert.Equal(0, updates.UpdatableCount);
+        Assert.Equal(4, invalidations);
+        Assert.Equal(1, installs);
+        updates.Installed("Another");
+        Assert.Equal(2, installs);
+    }
+
+    [Fact]
     public async Task CancellationAfterResponseHeaders_LeavesModIntactAndReleasesGate()
     {
         using var game = new TestGame();
@@ -29,6 +52,7 @@ public sealed class ConcurrencyTests
 
         Assert.False(result.Success);
         Assert.Contains("已取消", result.Message);
+        Assert.False(result.CanRetryDownload);
         Assert.Equal("1.0", Assert.Single(service.Scan()).Version);
         Assert.False(CriticalWork.IsActive);
         Assert.True(service.InstallFromZip(zip).Success);
@@ -63,7 +87,7 @@ public sealed class ConcurrencyTests
         private readonly HttpListener _listener = new();
         private readonly TaskCompletionSource _release = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
-        public SlowServer(byte[] body, string? mediaType = null, string? attachment = null)
+        public SlowServer(byte[] body, string? mediaType = null, string? attachment = null, bool chunked = false, int status = 200)
         {
             var port = FreePort();
             Url = $"http://127.0.0.1:{port}/mod.zip";
@@ -74,6 +98,9 @@ public sealed class ConcurrencyTests
             {
                 var context = await _listener.GetContextAsync();
                 await _release.Task;
+                context.Response.StatusCode = status;
+                if (chunked) context.Response.SendChunked = true;
+                else context.Response.ContentLength64 = body.Length;
                 if (mediaType != null) context.Response.ContentType = mediaType;
                 if (attachment != null) context.Response.Headers["Content-Disposition"] = $"attachment; filename=\"{attachment}\"";
                 await context.Response.OutputStream.WriteAsync(body);
@@ -103,6 +130,80 @@ public sealed class ConcurrencyTests
     }
 
     [Theory]
+    [InlineData(503, null, true)]
+    [InlineData(200, "invalid", false)]
+    [InlineData(200, null, false)]
+    public async Task OnlyTransferFailuresPermitAnotherSource(int status, string? hash, bool retry)
+    {
+        using var game = new TestGame();
+        using var server = new SlowServer(File.ReadAllBytes(game.MakeZip("WrongId", "2.0")), status: status);
+        server.Release();
+        var result = await game.Mods().InstallFromUrlAsync(server.Url, expectedId: "Demo", expectedSha256: hash,
+            ct: TestContext.Current.CancellationToken);
+        Assert.False(result.Success);
+        Assert.Equal(retry, result.CanRetryDownload);
+        Assert.Empty(game.Mods().Scan());
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task DownloadProgressUsesActualLengthAndShowsVerificationAndInstall(bool chunked)
+    {
+        using var game = new TestGame();
+        var zip = game.MakeZip("Demo", "2.0");
+        using var server = new SlowServer(File.ReadAllBytes(zip), chunked: chunked);
+        server.Release();
+        var steps = new List<InstallProgress>();
+        var result = await game.Mods().InstallFromUrlAsync(server.Url, new InlineProgress<InstallProgress>(steps.Add),
+            TestContext.Current.CancellationToken, expectedId: "Demo", expectedSha256: ModService.ComputeSha256(zip));
+        Assert.True(result.Success, result.Message);
+        Assert.Equal("正在校验文件…", steps[^2].Message);
+        Assert.Equal("正在安装…", steps[^1].Message);
+        Assert.Null(steps[^1].Percent);
+        if (chunked) Assert.All(steps, step => Assert.Null(step.Percent));
+        else
+        {
+            Assert.Equal(0, steps[0].Percent);
+            Assert.Equal(100, steps[^3].Percent);
+        }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task AuroraDownloadReportsBytesAndRejectsConcurrentUpdateBeforeVerification(bool chunked)
+    {
+        // 只下载本地测试数据；故意不匹配的站点哈希保证不会调用安装器或替换程序。
+        using var server = new SlowServer(new byte[524288], chunked: chunked);
+        var version = $"test-{Guid.NewGuid():N}";
+        var info = new AppUpdateInfo(version, "测试", server.Url, DownloadUrl: server.Url, Sha256: "invalid");
+        var steps = new List<InstallProgress>();
+        var token = TestContext.Current.CancellationToken;
+        var pending = AppSelfUpdater.ApplyAsync(info, AppDistribution.Portable,
+            new InlineProgress<InstallProgress>(steps.Add), token);
+        var duplicate = await AppSelfUpdater.ApplyAsync(info, AppDistribution.Portable, ct: token);
+        server.Release();
+        var result = await pending;
+        Assert.False(duplicate.Success);
+        Assert.Contains("进行中", duplicate.Message);
+        Assert.False(result.Success);
+        Assert.False(result.ShouldExit);
+        Assert.Contains("校验失败", result.Message);
+        Assert.Contains("正在校验", steps[^1].Message);
+        Assert.Null(steps[^1].Percent);
+        Assert.Contains("512 KB", steps[^2].Message);
+        if (chunked) Assert.All(steps, step => Assert.Null(step.Percent));
+        else
+        {
+            var values = steps.Where(step => step.Percent.HasValue).Select(step => step.Percent!.Value).ToArray();
+            Assert.Equal(0, values[0]);
+            Assert.Equal(100, values[^1]);
+            Assert.Equal(values.Distinct().Order(), values);
+        }
+    }
+
+    [Theory]
     [InlineData("application/zip", "Demo.zip", true)]
     [InlineData("text/html", "Demo.zip", false)]
     [InlineData("application/octet-stream", "Demo_ML_win.zip", false)]
@@ -117,6 +218,7 @@ public sealed class ConcurrencyTests
         var result = await game.Mods().InstallFromUrlAsync(server.Url, expectedId: "Demo", ct: timeout.Token,
             validateResponse: response => RemoteInstaller.Validate(response, "Demo.zip", "测试来源"));
         Assert.Equal(accepted, result.Success);
+        Assert.False(result.CanRetryDownload);
         Assert.Equal(accepted ? "2.0" : "1.0", Assert.Single(game.Mods().Scan()).Version);
         Assert.Equal("keep", File.ReadAllText(Path.Combine(folder, "preset.txt")));
         if (!accepted) Assert.Contains(mediaType == "text/html" ? "压缩包" : "MelonLoader", result.Message);
@@ -143,6 +245,7 @@ public sealed class ConcurrencyTests
         Assert.False(secondZip.Success);
         Assert.Contains("正在进行", secondZip.Message);
         Assert.False(secondUrl.Success);
+        Assert.False(secondUrl.CanRetryDownload);
         Assert.False(uninstall.Success);
         Assert.False(toggle.Success);
         Assert.True(Directory.Exists(Path.Combine(game.ModsPath, "Foo")));

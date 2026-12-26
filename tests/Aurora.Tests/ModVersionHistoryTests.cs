@@ -114,6 +114,193 @@ public sealed class ModVersionHistoryTests
     }
 
     [Fact]
+    public void DownloadPreferenceChoosesOnlyAnAvailableCopyOfTheWinningVersion()
+    {
+        var mod = new InstalledMod { Id = "Demo", Version = "1.0" };
+        var site = Result("1.0", "2.0", Stamp("1.0", 15), Stamp("2.0", 23));
+        site.SiteSlug = "demo";
+        var remote = Result("1.0", "v2.0");
+        remote.RemoteSourceId = "modrift";
+        remote.RemoteSlug = "demo-remote";
+        var github = Result("1.0", "2.0");
+        UpdateCheckResult Pick(string? preference) => UpdateCenter.Merge(mod, site, [remote], github, null, preference);
+        Assert.Equal("demo", Pick(null).SiteSlug);
+        Assert.Equal("demo", Pick("tuf").SiteSlug);
+        Assert.Equal("demo", Pick(RemoteSources.RepositoryId).SiteSlug);
+        github.DownloadUrl = "file:///example.zip";
+        Assert.Null(Pick(RemoteSources.RepositoryId).DownloadUrl);
+        var selected = Pick("modrift");
+        Assert.Equal("demo-remote", selected.RemoteSlug);
+        Assert.Null(selected.SiteSlug);
+        Assert.Equal("v2.0", selected.RemoteVersion);
+        github.DownloadUrl = "https://example.org/Demo.zip";
+        Assert.Equal(github.DownloadUrl, Pick(RemoteSources.RepositoryId).DownloadUrl);
+        Assert.Equal("demo", Pick(RemoteSources.SiteId).SiteSlug);
+        github = Result("1.0", "3.0");
+        github.DownloadUrl = "https://example.org/New.zip";
+        Assert.Equal(github.DownloadUrl, Pick("modrift").DownloadUrl);
+        Assert.Equal("3.0", Pick(RemoteSources.SiteId).RemoteVersion);
+    }
+
+    [Fact]
+    public void MissingPackageKeepsHistoryButCannotWinDownloadOrCauseDowngrade()
+    {
+        var mod = new InstalledMod { Id = "Demo", Version = "1.0" };
+        var site = new UpdateCheckResult
+        {
+            Success = true, UpdateAvailable = true, HasInstallFile = false, SiteSlug = "demo",
+            LocalVersion = "1.0", RemoteVersion = "3.0", History = [Stamp("3.0", 11), Stamp("1.0", 6), Stamp("2.0", 1)],
+        };
+        var remote = Result("1.0", "v3.0");
+        remote.RemoteSourceId = "modrift";
+        remote.RemoteSlug = "demo";
+        var github = Result("1.0", "2.0");
+        github.DownloadUrl = "https://example.invalid/d.zip";
+        var result = UpdateCenter.Merge(mod, site, [remote], github, null, "site");
+        Assert.True(result.UpdateAvailable);
+        Assert.Equal("modrift", result.RemoteSourceId);
+        Assert.Empty(result.Alternatives);
+        var unavailable = UpdateCenter.Merge(mod, site, [], github, null);
+        Assert.False(unavailable.UpdateAvailable);
+        Assert.False(unavailable.HasInstallFile);
+        Assert.Equal("3.0", unavailable.RemoteVersion);
+        Assert.Contains("暂无可用", unavailable.ShortStatus);
+        Assert.Empty(unavailable.Alternatives);
+        github.DownloadUrl = null;
+        Assert.False(UpdateCenter.Merge(mod, null, [], github, null).HasInstallFile);
+    }
+
+    [Fact]
+    public async Task TransferFailureTriesSameVersionBeforeAnOlderSiteUpgrade()
+    {
+        var mod = new InstalledMod { Id = "Demo", Version = "1.0" };
+        var site = Result("1.0", "2.0");
+        site.SiteSlug = "demo";
+        site.SourceLabel = "ATL";
+        var remote = Result("1.0", "v3.0");
+        remote.RemoteSourceId = "modrift";
+        remote.RemoteSlug = "demo";
+        remote.SourceLabel = "modrift";
+        var github = Result("1.0", "3.0");
+        github.DownloadUrl = "https://example.invalid/d.zip";
+        github.SourceLabel = "GitHub";
+        var result = UpdateCenter.Merge(mod, site, [remote], github, null, RemoteSources.RepositoryId);
+        var attempts = new List<string?>();
+        var install = await ModUpdateDownload.RunAsync(result, _ => true, candidate =>
+        {
+            attempts.Add(candidate.SourceLabel);
+            if (candidate.DownloadUrl != null) throw new HttpRequestException();
+            return Task.FromResult(candidate == site ? new InstallResult(true, "完成", "Demo") : InstallResult.DownloadFailed("未提供链接"));
+        });
+        Assert.Equal(["GitHub", "modrift", "ATL"], attempts);
+        Assert.True(install.Success);
+        Assert.Contains("ATL 版本 2.0", install.Message);
+        Assert.Equal("Demo", install.ModId);
+    }
+
+    [Fact]
+    public async Task ChangingSourceOrCancellingStopsFallback()
+    {
+        var settings = new AppSettings { CustomSiteUrl = "https://one.example", CheckGitHubUpdates = true };
+        var fallback = new UpdateCheckResult { RemoteSourceId = "custom", SiteIdentity = new AdofaiToolsClient(settings.CustomSiteUrl, null).SiteIdentity };
+        var result = new UpdateCheckResult { DownloadUrl = "https://example.invalid/a.zip", Alternatives = [fallback] };
+        Assert.True(ModUpdateDownload.Matches(fallback, settings));
+        settings.DisabledSources.Add("custom");
+        Assert.False(ModUpdateDownload.Matches(fallback, settings));
+        settings.DisabledSources.Clear();
+        var attempts = 0;
+        var changed = await ModUpdateDownload.RunAsync(result, c => ModUpdateDownload.Matches(c, settings), _ =>
+        {
+            ++attempts;
+            settings.CustomSiteUrl = "https://two.example";
+            return Task.FromResult(InstallResult.DownloadFailed("不可用"));
+        });
+        Assert.False(changed.Success);
+        Assert.Contains("重新检查", changed.Message);
+        Assert.Equal(1, attempts);
+        await Assert.ThrowsAsync<OperationCanceledException>(() => ModUpdateDownload.RunAsync(result, _ => true,
+            _ => { ++attempts; throw new OperationCanceledException(); }));
+        Assert.Equal(2, attempts);
+        await ModUpdateDownload.RunAsync(result, _ => true, _ => { ++attempts; return Task.FromResult(new InstallResult(false, "拒绝写入")); });
+        Assert.Equal(3, attempts);
+    }
+
+    [Fact]
+    public async Task ModriftRetainsEmptyAndIncompatibleRecommendationsAsHistoryOnly()
+    {
+        var slug = Guid.NewGuid().ToString("N");
+        var handler = new Reply(uri => uri.AbsolutePath.EndsWith("/versions", StringComparison.Ordinal) ? """
+            [{"version":"4","isLatest":true,"files":[]},
+             {"version":"3","files":[{"downloadUrls":[{"loader":"melonloader","url":"/ml"}]}]},
+             {"version":"2","files":[{"originalName":"demo_ML.zip","downloadUrls":[{"url":"/other"}]}]},
+             {"version":"1","files":[{"loaders":["UMM"],"downloadUrls":[{"url":"/umm"}]}]}]
+            """ : $$"""{"_id":"x","slug":"{{slug}}","title":"Demo"}""");
+        using var http = new HttpClient(handler);
+        var source = new ModriftSource(http);
+        var detail = await source.GetModDetailAsync(slug, TestContext.Current.CancellationToken);
+        Assert.NotNull(detail);
+        Assert.Equal("4", detail.Mod.LatestVersion);
+        Assert.False(detail.Mod.HasInstallFile);
+        Assert.Equal(4, detail.Mod.History!.Count);
+        Assert.Equal([false, false, false, true], detail.Versions.Select(v => v.HasInstallFile));
+        Assert.Equal("暂无安装包", RemoteCatalog.LocalStateOf(detail.Mod, new Dictionary<string, string> { [detail.Mod.Name] = "1" }));
+        Assert.False(RemoteCatalog.ToListItem(detail.Mod).HasInstallFile);
+        var displayed = RemoteCatalog.ToDetail(detail);
+        Assert.False(displayed.FindVersion()!.HasInstallFile);
+        Assert.True(displayed.FindVersion("1")!.HasInstallFile);
+        Assert.Null(await source.ResolveDownloadAsync(slug, detail.FindVersion()!, "windows", TestContext.Current.CancellationToken));
+    }
+
+    [Fact]
+    public async Task ModriftLoaderChangeDoesNotHideOlderUmmPackageOrRecommendMl()
+    {
+        var slug = Guid.NewGuid().ToString("N");
+        var handler = new Reply(uri => uri.AbsolutePath.EndsWith("/versions", StringComparison.Ordinal) ? """
+            [{"version":"3","isLatest":true,"files":[{"loaders":["MelonLoader"],"downloadUrls":[{"url":"/ml"}]}]},
+             {"version":"2","files":[{"downloadUrls":[{"loader":"BepInEx","url":"/other"}]}]},
+             {"version":"1","files":[{"loaders":["UMM"],"downloadUrls":[{"url":"/fallback"},{"loader":"UMM","url":"/umm"}]}]}]
+            """ : $$"""{"_id":"x","slug":"{{slug}}","title":"Demo"}""");
+        using var http = new HttpClient(handler);
+        var source = new ModriftSource(http);
+        var ct = TestContext.Current.CancellationToken;
+        var detail = await source.GetModDetailAsync(slug, ct);
+        Assert.NotNull(detail);
+        Assert.Equal(ModLoader.Umm, detail.Mod.Loader);
+        Assert.Equal("3", detail.Mod.LatestVersion);
+        Assert.False(detail.Mod.HasInstallFile);
+        Assert.Equal([false, false, true], detail.Versions.Select(v => v.HasInstallFile));
+        Assert.Null(await source.ResolveDownloadAsync(slug, detail.FindVersion()!, "windows", ct));
+        Assert.Equal("https://modrift.org/umm", (await source.ResolveDownloadAsync(slug, detail.FindVersion("1")!, "windows", ct))?.Url);
+    }
+
+    [Fact]
+    public void PreferredSourceCannotOverrideRollbackOrUncertainVersions()
+    {
+        var mod = new InstalledMod { Id = "Demo", Version = "1.0" };
+        var older = Result("1.0", "2.0", Stamp("1.0", 25), Stamp("2.0", 20));
+        var github = Result("1.0", "2.0");
+        github.DownloadUrl = "https://example.org/old.zip";
+        var merged = UpdateCenter.Merge(mod, older, [], github, null, RemoteSources.RepositoryId);
+        Assert.False(merged.UpdateAvailable);
+        Assert.Null(merged.DownloadUrl);
+        var test = Result("1.0", "1.0_dev");
+        test.RemoteSourceId = "tuf";
+        Assert.False(UpdateCenter.Merge(mod, null, [test], null, null, "tuf").UpdateAvailable);
+    }
+
+    [Fact]
+    public void PreferredCatalogRespectsEnabledSourcesAndDoesNotReorderThem()
+    {
+        SourceChoice[] choices = [new("ATL", null), new("modrift", new ModriftSource())];
+        Assert.Equal(0, RemoteSources.PreferredIndex(choices, null));
+        Assert.Equal(1, RemoteSources.PreferredIndex(choices, "modrift"));
+        Assert.Equal(0, RemoteSources.PreferredIndex(choices, "tuf"));
+        Assert.Equal(0, RemoteSources.PreferredIndex(choices, RemoteSources.RepositoryId));
+        Assert.Equal(-1, RemoteSources.PreferredIndex([], "site"));
+        Assert.Equal(RemoteSources.SiteId, choices[0].Id);
+    }
+
+    [Fact]
     public void SameTargetPrefersVerifiedHistoryOverNumericFallback()
     {
         var guessed = Result("1.0", "1.1");
@@ -148,6 +335,7 @@ public sealed class ModVersionHistoryTests
         site.SiteSlug = "demo";
         var remote = Result("1.0", "1.1", Stamp("1.1", 25), Stamp("1.0", 20), Stamp("2.0", 10));
         remote.RemoteSourceId = "modrift";
+        remote.RemoteSlug = "demo";
         var github = Result("1.0", "2.0");
         var result = UpdateCenter.Merge(mod, site, [remote], github, null);
         Assert.Equal("1.1", result.RemoteVersion);
@@ -194,6 +382,74 @@ public sealed class ModVersionHistoryTests
         Assert.Null(detail.FindVersion());
         detail.Versions.Add(new() { VersionId = "2.0" });
         Assert.Equal("2.0", detail.FindVersion()?.VersionId);
+    }
+
+    [Fact]
+    public void AmbiguousReleaseKeepsNewVersionAndDoesNotSubstituteAnOlderDownload()
+    {
+        using var doc = JsonDocument.Parse("""
+            {"assets":[{"name":"Demo-full.zip","browser_download_url":"https://example.org/full.zip"},
+                       {"name":"Demo-lite.zip","browser_download_url":"https://example.org/lite.zip"}]}
+            """);
+        var gitHub = GitHubUpdateService.SelectReleaseDownload(doc.RootElement, "Demo", "windows", "1.0", "v3.0");
+        Assert.True(gitHub.Success);
+        Assert.False(gitHub.HasInstallFile);
+        var site = Result("1.0", "2.0");
+        site.SiteSlug = "demo";
+        var result = UpdateCenter.Merge(new InstalledMod { Id = "Demo", Version = "1.0" }, site, [], gitHub, null);
+        Assert.Equal("v3.0", result.RemoteVersion);
+        Assert.False(result.UpdateAvailable);
+        Assert.False(result.HasSiteFallback);
+        Assert.Contains("暂无可用", result.ShortStatus);
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("file:///C:/Demo.zip")]
+    [InlineData("relative/path.zip")]
+    public void MissingRepositoryLinkCanUseOnlyAMatchingSiteCopy(string? url)
+    {
+        var mod = new InstalledMod { Id = "Demo", Version = "1.0" };
+        var json = JsonSerializer.Serialize(new { Releases = new[] { new { mod.Id, Version = "v3.0", DownloadUrl = url } } });
+        var repository = GitHubUpdateService.ParseRepositoryJson(json, mod.Id, mod.Version);
+        Assert.True(repository.Success);
+        Assert.False(repository.HasInstallFile);
+        Assert.Null(repository.DownloadUrl);
+        var missing = UpdateCenter.Merge(mod, null, [], repository, null);
+        Assert.Equal("v3.0", missing.RemoteVersion);
+        Assert.False(missing.UpdateAvailable);
+        var site = Result("1.0", "3.0");
+        site.SiteSlug = "demo";
+        var match = UpdateCenter.Merge(mod, site, [], repository, null, RemoteSources.RepositoryId);
+        Assert.True(match.UpdateAvailable);
+        Assert.Equal("demo", match.SiteSlug);
+        Assert.Empty(match.Alternatives);
+    }
+
+    [Fact]
+    public void RepositoryNeedsAVersionEvenWhenTheDownloadLinkIsValid()
+    {
+        const string json = """{"Releases":[{"Id":"Demo","DownloadUrl":"https://example.org/Demo.zip"}]}""";
+        var result = GitHubUpdateService.ParseRepositoryJson(json, "Demo", "1.0");
+        Assert.False(result.Success);
+        Assert.False(result.UpdateAvailable);
+        Assert.Null(result.DownloadUrl);
+    }
+
+    [Theory]
+    [InlineData("3.0", true)]
+    [InlineData("2.0", false)]
+    public void ReleaseCanSupplyMissingRepositoryPackageOnlyForItsOwnVersion(string version, bool same)
+    {
+        using var release = JsonDocument.Parse("""
+            {"assets":[{"name":"Demo.zip","browser_download_url":"https://example.org/Demo.zip"}]}
+            """);
+        var repository = GitHubUpdateService.ParseRepositoryJson(
+            $$"""{"Releases":[{"Id":"Demo","Version":"{{version}}"}]}""", "Demo", "1.0");
+        var result = GitHubUpdateService.SelectReleaseDownload(release.RootElement, "Demo", "windows", "1.0", "v3.0", repository);
+        Assert.Equal(same, result.HasInstallFile);
+        Assert.Equal(same ? "https://example.org/Demo.zip" : null, result.DownloadUrl);
+        Assert.Equal(same ? "v3.0" : version, result.RemoteVersion);
     }
 
     [Fact]

@@ -9,6 +9,7 @@ namespace AdofaiModManager.Services.Sources;
 /// <summary>下拉框里的一个来源选项（Source 为 null 表示走原有资源站通道）。</summary>
 public sealed record SourceChoice(string Title, IRemoteSource? Source)
 {
+    public string Id => Source?.Id ?? RemoteSources.SiteId;
     public override string ToString() => Title;
 }
 
@@ -17,6 +18,17 @@ public static class RemoteSources
 {
     /// <summary>默认资源站（走原有代码通道，Source 为 null）在设置里用的标识。</summary>
     public const string SiteId = "site";
+    public const string RepositoryId = "repository";
+
+    internal static string InstallKey(IRemoteSource source, string slug) => source is AdofaiToolsSource custom
+        ? $"{source.Id}:{custom.SiteIdentity}:{slug}" : $"{source.Id}:{slug}";
+
+    internal static int PreferredIndex(IReadOnlyList<SourceChoice> choices, string? preference)
+    {
+        for (var i = 0; i < choices.Count; i++)
+            if (choices[i].Id == preference) return i;
+        return choices.Count == 0 ? -1 : 0;
+    }
 
     // 单例：以前每次读 Choices / All 都 new 一套源，而每个源又会各自 new 一个 HttpClient，
     // 反复切来源、检查更新时就是一堆新的连接池和 TLS 握手。
@@ -144,6 +156,7 @@ public static class RemoteCatalog
         UpdatedAt = mod.UpdatedAt,
         IsUploadDate = mod.SourceId == "tuf",
         History = mod.History,
+        HasInstallFile = mod.HasInstallFile,
         LatestVersion = new ModLatestVersion { VersionId = mod.LatestVersion },
     };
 
@@ -170,6 +183,7 @@ public static class RemoteCatalog
             Changelog = BuildChangelog(v),
             PublishedAt = v.PublishedAt,
             CreatedAt = v.CreatedAt,
+            RemoteHasInstallFile = v.HasInstallFile,
             // 远端源的下载地址要现场解析（而且要先校验），所以这里不填 Files，
             // 页面也不会去用 detail.PreferredFile —— 安装走 RemoteInstaller。
         }).ToList(),
@@ -182,7 +196,7 @@ public static class RemoteCatalog
         {
             if (installedByKey.TryGetValue(key, out var localVersion) && !string.IsNullOrWhiteSpace(localVersion))
             {
-                return VersionScheme.Badge(localVersion, mod.LatestVersion, mod.History);
+                return VersionScheme.Badge(localVersion, mod.LatestVersion, mod.History, mod.HasInstallFile);
             }
         }
 
@@ -243,36 +257,41 @@ public sealed class RemoteInstaller(IRemoteSource source, ModService modService)
     public async Task<InstallResult> InstallAsync(
         RemoteMod mod,
         RemoteVersion version,
-        IProgress<int>? progress = null,
+        IProgress<InstallProgress>? progress = null,
         CancellationToken ct = default,
         string? expectedId = null)
     {
+        if (!version.HasInstallFile || !mod.ResourceType.Equals("mod", StringComparison.OrdinalIgnoreCase))
+            return InstallResult.DownloadFailed("所选版本没有对应的 UMM 安装包。");
         if (mod.Loader == ModLoader.MelonLoader)
         {
-            return new InstallResult(false, "这个 mod 需要 MelonLoader 加载器，Aurora 目前只支持 UMM，无法自动安装。可到该 mod 的发布页（简介里有链接）手动下载。");
+            return InstallResult.DownloadFailed("这个 mod 需要 MelonLoader 加载器，Aurora 目前只支持 UMM，无法自动安装。可到该 mod 的发布页（简介里有链接）手动下载。");
         }
 
         RemoteDownload? download;
+        progress?.Report(new("正在获取下载地址…"));
         try
         {
             download = await source.ResolveDownloadAsync(mod.Slug, version, "windows", ct);
         }
-        catch (Exception ex)
+        catch (Exception ex) when (!ct.IsCancellationRequested && ex is not OperationCanceledException)
         {
-            return new InstallResult(false, $"解析下载地址失败：{ex.Message}");
+            return InstallResult.DownloadFailed($"解析下载地址失败：{ex.Message}");
         }
 
-        if (download is null)
+        if (download is null || !ExternalLinks.IsHttpUrl(download.Url))
         {
-            return new InstallResult(false, $"{source.DisplayName} 没有给出可下载的地址。");
+            return InstallResult.DownloadFailed($"{source.DisplayName} 没有给出可下载的地址。");
         }
 
         // 只请求一次原站下载端点，跟随重定向后、读取响应体前校验，避免额外探测计数。
-        var cacheName = $"{source.Id}-{mod.Slug}-{version.VersionId}";
-        var result = await modService.InstallFromUrlAsync(download.Url, progress, ct, cacheName, expectedId,
+        var cacheName = source is AdofaiToolsSource custom
+            ? SiteInstaller.CacheKey(custom.CacheId, $"{mod.Slug}-{version.VersionId}")
+            : $"{source.Id}-{mod.Slug}-{version.VersionId}";
+        var result = await modService.InstallFromUrlAsync(download.Url, progress, ct, cacheName, expectedId, download.Sha256,
             validateResponse: response => Validate(response, download.FileName, source.DisplayName));
         if (result.Success && result.ModId is { } id && !string.IsNullOrWhiteSpace(mod.Slug))
-            AppServices.InstallMap.Set($"{source.Id}:{mod.Slug}", id);
+            AppServices.InstallMap.Set(RemoteSources.InstallKey(source, mod.Slug), id);
         return result;
     }
 

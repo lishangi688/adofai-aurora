@@ -41,7 +41,8 @@ public sealed record RemoteVersion(
     /// <summary>源直接给了链接时用它（TUF）；为 null 表示要再调接口拿（modlist）。</summary>
     string? DirectUrl,
     DateTime? PublishedAt = null,
-    DateTime? CreatedAt = null);
+    DateTime? CreatedAt = null,
+    bool HasInstallFile = true);
 
 /// <summary>保留来源返回的顺序和时间，不在列表缓存中复制更新日志和下载链接。</summary>
 public sealed record VersionStamp(string Version, DateTime? Date);
@@ -68,7 +69,8 @@ public sealed record RemoteMod(
     /// 其它来源都只有 mod，保持默认值即可。
     /// </summary>
     string ResourceType = "mod",
-    IReadOnlyList<VersionStamp>? History = null);
+    IReadOnlyList<VersionStamp>? History = null,
+    bool HasInstallFile = true);
 
 public sealed record RemoteModPage(IReadOnlyList<RemoteMod> Items, int Total, int Page, int PageSize);
 
@@ -89,7 +91,7 @@ public sealed record RemoteModDetail(
 }
 
 /// <summary>已解析出的下载文件。安装时直接校验下载响应，独立来源测试可用 ProbeAsync 探测。</summary>
-public sealed record RemoteDownload(string Url, string FileName, long Size, string? ContentType, bool IsArchive)
+public sealed record RemoteDownload(string Url, string FileName, long Size, string? ContentType, bool IsArchive, string? Sha256 = null)
 {
     /// <summary>没有校验信息时就当"未知/可疑"，让调用方自己去判断。</summary>
     public static RemoteDownload Unverified(string url, string fileName) => new(url, fileName, 0, null, false);

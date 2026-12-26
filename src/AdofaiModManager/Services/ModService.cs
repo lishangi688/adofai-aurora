@@ -191,7 +191,8 @@ public sealed class ModService
         {
             return new InstallResult(false, gameRunning ? SteamGameLocator.GameRunningMessage : LaunchGate.StartingMessage);
         }
-        using var criticalWork = CriticalWork.Begin("安装或更新 Mod");
+        using var criticalWork = CriticalWork.TryBegin("安装或更新 Mod");
+        if (criticalWork is null) return new(false, CriticalWork.ExitMessage);
 
         string? staging = null;
 
@@ -502,7 +503,8 @@ public sealed class ModService
             if (folders.Length == 0) return;
             using var writeLease = LaunchGate.TryEnterWrite(out _);
             if (writeLease is null) return;
-            using var cleanupWork = CriticalWork.Begin("恢复或清理 Mod 安装目录");
+            using var cleanupWork = CriticalWork.TryBegin("恢复或清理 Mod 安装目录");
+            if (cleanupWork is null) return;
             foreach (var dir in folders)
             {
                 var name = Path.GetFileName(dir);
@@ -885,14 +887,14 @@ public sealed class ModService
     }
 
     /// <summary>
-    /// 从 URL 下载 zip 并安装（progress 为 0-100）。
+    /// 从 URL 下载 zip 并安装，分阶段报告进度。
     /// cacheName 不为空时，安装成功后会把这个 zip 留在本地缓存里（离线可重装）。
     /// expectedId 见 <see cref="InstallFromZip"/>。
     /// </summary>
     /// <param name="expectedSha256">站点文件元数据里的 SHA256；不为空时下载后必须一致。</param>
     public async Task<InstallResult> InstallFromUrlAsync(
         string url,
-        IProgress<int>? progress = null,
+        IProgress<InstallProgress>? progress = null,
         CancellationToken ct = default,
         string? cacheName = null,
         string? expectedId = null,
@@ -917,7 +919,7 @@ public sealed class ModService
 
     private async Task<InstallResult> InstallFromUrlCoreAsync(
         string url,
-        IProgress<int>? progress,
+        IProgress<InstallProgress>? progress,
         CancellationToken ct,
         string? cacheName,
         string? expectedId,
@@ -929,7 +931,8 @@ public sealed class ModService
         {
             return new InstallResult(false, gameRunning ? SteamGameLocator.GameRunningMessage : LaunchGate.StartingMessage);
         }
-        using var criticalWork = CriticalWork.Begin("下载并安装 Mod");
+        using var criticalWork = CriticalWork.TryBegin("下载并安装 Mod");
+        if (criticalWork is null) return new(false, CriticalWork.ExitMessage);
 
         // 在拿到互斥锁且登记关键操作后离开 UI 线程。后续哈希、解压和旧目录合并
         // 都可能涉及大文件，即使响应命中本地缓存也不能在界面线程同步执行。
@@ -947,35 +950,14 @@ public sealed class ModService
             {
                 response.EnsureSuccessStatusCode();
                 if (validateResponse?.Invoke(response) is { } error) return new InstallResult(false, error);
-                var total = response.Content.Headers.ContentLength ?? -1L;
-                await using var source = await response.Content.ReadAsStreamAsync(token);
-                await using var target = File.Create(temp);
-
-                var buffer = new byte[81920];
-                long read = 0;
-                int count;
-                var lastPercent = -1;
-                while ((count = await source.ReadAsync(buffer, token)) > 0)
-                {
-                    await target.WriteAsync(buffer.AsMemory(0, count), token);
-                    read += count;
-                    if (total > 0)
-                    {
-                        // 只在百分比变化时报告：每 80KB 刷一次界面纯属浪费
-                        var percent = (int)(read * 100 / total);
-                        if (percent != lastPercent)
-                        {
-                            lastPercent = percent;
-                            progress?.Report(percent);
-                        }
-                    }
-                }
+                await InstallProgress.SaveAsync(response.Content, temp, progress, token);
             }
 
             timeout.CancelAfter(Timeout.InfiniteTimeSpan);
             token.ThrowIfCancellationRequested();
             if (!string.IsNullOrWhiteSpace(expectedSha256))
             {
+                progress?.Report(new("正在校验文件…"));
                 var actual = ComputeSha256(temp);
                 if (!string.Equals(actual, expectedSha256.Trim(), StringComparison.OrdinalIgnoreCase))
                 {
@@ -986,6 +968,7 @@ public sealed class ModService
             }
 
             // 切换目录之前响应取消。一旦开始替换文件，交由安装事务完成或回滚。
+            progress?.Report(new("正在安装…"));
             token.ThrowIfCancellationRequested();
             var result = InstallFromZipCore(temp, expectedId);
 
@@ -998,7 +981,11 @@ public sealed class ModService
         }
         catch (OperationCanceledException)
         {
-            return new InstallResult(false, ct.IsCancellationRequested ? "已取消下载。" : "下载超时，请稍后重试。");
+            return ct.IsCancellationRequested ? new(false, "已取消下载。") : InstallResult.DownloadFailed("下载超时，请稍后重试。");
+        }
+        catch (Exception ex) when (!ct.IsCancellationRequested && ex is HttpRequestException or HttpIOException)
+        {
+            return InstallResult.DownloadFailed($"下载失败：{ex.Message}");
         }
         catch (Exception ex)
         {
@@ -1115,7 +1102,8 @@ public sealed class ModService
         {
             return new InstallResult(false, gameRunning ? SteamGameLocator.GameRunningMessage : LaunchGate.StartingMessage);
         }
-        using var criticalWork = CriticalWork.Begin("卸载 Mod");
+        using var criticalWork = CriticalWork.TryBegin("卸载 Mod");
+        if (criticalWork is null) return new(false, CriticalWork.ExitMessage);
 
         try
         {
@@ -1153,7 +1141,8 @@ public sealed class ModService
         {
             return new InstallResult(false, gameRunning ? SteamGameLocator.GameRunningMessage : LaunchGate.StartingMessage);
         }
-        using var criticalWork = CriticalWork.Begin("切换 Mod 启用状态");
+        using var criticalWork = CriticalWork.TryBegin("切换 Mod 启用状态");
+        if (criticalWork is null) return new(false, CriticalWork.ExitMessage);
 
         try
         {

@@ -20,10 +20,10 @@ public static class VersionScheme
     internal static bool NeedsHistory(string? local, string? remote) =>
         !string.IsNullOrWhiteSpace(local) && !string.IsNullOrWhiteSpace(remote) && !Identical(local, remote);
 
-    internal static string Badge(string? local, string? remote, IReadOnlyList<VersionStamp>? history) =>
+    internal static string Badge(string? local, string? remote, IReadOnlyList<VersionStamp>? history, bool hasInstallFile = true) =>
         Evaluate(local, remote, history) switch
         {
-            VersionRelation.RemoteNewer => "可更新",
+            VersionRelation.RemoteNewer => hasInstallFile ? "可更新" : "暂无安装包",
             VersionRelation.Unknown when NeedsHistory(local, remote) => "版本不同",
             _ => "已安装",
         };

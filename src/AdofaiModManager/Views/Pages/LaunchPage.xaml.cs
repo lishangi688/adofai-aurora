@@ -74,6 +74,8 @@ public partial class LaunchPage : Page
         _timer.Start();
     }
 
+    internal void RefreshAfterInstall() => LoadState(this, new RoutedEventArgs());
+
     private async void LoadState(object sender, RoutedEventArgs e)
     {
         var generation = ++_generation;
@@ -212,7 +214,7 @@ public partial class LaunchPage : Page
         if (_checking != context) return;
         _checking = null;
         if (context != AppServices.Updates) return;
-        if (generation == _generation) Feedback.Text = result;
+        if (generation == _generation) Feedback.Text = result.Message;
         Check.Content = "检查更新";
         Check.IsEnabled = _loader != null;
     }

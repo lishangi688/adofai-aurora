@@ -29,7 +29,7 @@ public sealed class AdofaiToolsClient
     /// <summary>当前用的是不是内置的公共 key（用来给出更准确的限流/失效提示）。</summary>
     private readonly bool _usingBuiltInKey;
 
-    public AdofaiToolsClient(string baseUrl, string? apiKey)
+    public AdofaiToolsClient(string baseUrl, string? apiKey, string? cacheScope = null)
     {
         var trimmed = (baseUrl ?? string.Empty).Trim().TrimEnd('/');
         if (trimmed.Length == 0)
@@ -38,6 +38,7 @@ public sealed class AdofaiToolsClient
         }
 
         _apiRoot = trimmed.EndsWith("/api", StringComparison.OrdinalIgnoreCase) ? trimmed : trimmed + "/api";
+        CatalogCacheId = cacheScope == null ? _apiRoot : $"{_apiRoot}|{cacheScope}";
         _apiKey = string.IsNullOrWhiteSpace(apiKey) ? null : apiKey.Trim();
         _usingBuiltInKey = _apiKey is not null
                            && AppSecrets.AdofaiToolsApiKey.Length > 0
@@ -47,6 +48,12 @@ public sealed class AdofaiToolsClient
     public bool HasKey => _apiKey is not null;
 
     public string ApiRoot => _apiRoot;
+    internal string CatalogCacheId { get; }
+
+    // 收藏只记录规范化接口地址的摘要，不保存访问配置或下载链接。
+    internal string SiteIdentity => field ??= ApiCache.Key("origin", new Uri(_apiRoot).AbsoluteUri);
+    internal string InstallKey(string id) => SiteIdentity == OfficialIdentity ? id : $"{SiteIdentity}:{id}";
+    internal static readonly string OfficialIdentity = ApiCache.Key("origin", "https://www.adofaitools.top/api");
 
     private static readonly TimeSpan ListCacheTtl = TimeSpan.FromMinutes(10);
 
@@ -67,7 +74,7 @@ public sealed class AdofaiToolsClient
         // 列表变化较快：缓存 10 分钟，减少重复请求。
         // 键里要带站点地址：默认站点和自定义站点用的是同一个客户端类，不带的话两边的缓存会互相覆盖
         var cacheKey = ApiCache.Key(
-            "mods", _apiRoot, page.ToString(), pageSize.ToString(), search, resourceType, loader, sort, featured?.ToString());
+            "mods", CatalogCacheId, page.ToString(), pageSize.ToString(), search, resourceType, loader, sort, featured?.ToString());
 
         if (ApiCache.TryGet<ModListPage>(cacheKey, ListCacheTtl, out var cached) && cached is not null)
         {
@@ -112,7 +119,7 @@ public sealed class AdofaiToolsClient
         return fresh;
     }
 
-    internal string DetailCacheKey(string resourceType, string slug) => ApiCache.Key("detail", _apiRoot, resourceType, slug);
+    internal string DetailCacheKey(string resourceType, string slug) => ApiCache.Key("detail", CatalogCacheId, resourceType, slug);
 
     internal ModDetail? ReadFreshDetail(string resourceType, string slug) =>
         ApiCache.TryGet<ModDetail>(DetailCacheKey(resourceType, slug), DetailCacheTtl, out var hit) ? hit : null;

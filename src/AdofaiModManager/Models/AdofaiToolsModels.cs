@@ -96,6 +96,7 @@ public sealed class ModListItem : INotifyPropertyChanged
 
     [JsonIgnore] public bool IsUploadDate { get; init; }
     [JsonIgnore] internal IReadOnlyList<VersionStamp>? History { get; init; }
+    [JsonIgnore] internal bool HasInstallFile { get; init; } = true;
     [JsonIgnore] public ModDate? ListDate => ModDate.From("发布", LatestVersion?.PublishedAt)
         ?? ModDate.From(IsUploadDate ? "上传" : "更新", UpdatedAt);
 
@@ -226,6 +227,9 @@ public sealed class ModVersion
     public DateTime? PublishedAt { get; set; }
 
     [JsonIgnore] public DateTime? CreatedAt { get; init; }
+    // 第三方来源在下载时解析 URL，不能用本站的 Files 集合推断是否有包。
+    [JsonIgnore] internal bool? RemoteHasInstallFile { get; init; }
+    [JsonIgnore] internal bool HasInstallFile => RemoteHasInstallFile ?? PreferredFile != null;
     [JsonIgnore] public ModDate? VersionDate => ModDate.From("发布", PublishedAt) ?? ModDate.From("创建", CreatedAt);
 
     // 有明确 UMM 标记的包优先。未声明加载器的老包仍会由安装流程校验清单。

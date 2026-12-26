@@ -19,7 +19,7 @@ public static class AppServices
     public static UpdateCenter Updates { get; private set; } = null!;
     internal static InstanceCatalog Instances { get; private set; } = null!;
     internal static event Action<UpdateCenter>? InstanceChanged;
-    internal static bool InstanceBusy => CriticalWork.IsActive || _operations > 0;
+    internal static bool InstanceBusy => CriticalWork.IsActive || CriticalWork.Exiting || _operations > 0;
     private static int _operations;
     // UI 线程上的目录操作，包括尚未进入实际写入阶段的下载解析。
     internal static IDisposable HoldInstance()
@@ -62,6 +62,14 @@ public static class AppServices
     }
 
     public static FavoritesStore Favorites { get; private set; } = null!;
+
+    internal static void AccessChanged()
+    {
+        // 旧请求即使稍后完成，也只能写回旧配置的缓存；断网时也不能读取旧账户的快照。
+        Settings.Settings.SiteCacheScope = Guid.NewGuid().ToString("N");
+        Settings.Save();
+        Updates.SourcesChanged();
+    }
 
     /// <summary>当前游戏版本：优先用户手动填写，否则尝试自动读取。</summary>
     public static string? GameVersion
@@ -120,7 +128,7 @@ public static class AppServices
     public static AdofaiToolsClient? CreateApiClient()
     {
         var settings = Settings.Settings;
-        if (string.IsNullOrWhiteSpace(settings.ApiBaseUrl))
+        if (!ExternalLinks.IsHttpUrl(settings.ApiBaseUrl))
         {
             return null;
         }
@@ -131,13 +139,13 @@ public static class AppServices
             key = AppSecrets.AdofaiToolsApiKey;
         }
 
-        return new AdofaiToolsClient(settings.ApiBaseUrl, key);
+        return new AdofaiToolsClient(settings.ApiBaseUrl, key, settings.SiteCacheScope);
     }
 
     /// <summary>判断地址是不是 ADOFAI Tools（含 www），只有它才使用内置 key、才参与 Aurora 自身的更新。</summary>
     public static bool IsAdofaiToolsHost(string? url)
     {
-        if (string.IsNullOrWhiteSpace(url) || !Uri.TryCreate(url.Trim(), UriKind.Absolute, out var uri))
+        if (!Uri.TryCreate(url, UriKind.Absolute, out var uri) || uri.Scheme is not ("http" or "https"))
         {
             return false;
         }

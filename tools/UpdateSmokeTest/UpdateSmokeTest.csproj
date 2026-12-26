@@ -21,12 +21,14 @@
     <Compile Include="..\..\src\AdofaiModManager\Services\ModService.cs" />
     <Compile Include="..\..\src\AdofaiModManager\Services\UmmParamsService.cs" />
     <Compile Include="..\..\src\AdofaiModManager\Services\InstallResult.cs" />
+    <Compile Include="..\..\src\AdofaiModManager\Services\InstallProgress.cs" />
     <Compile Include="..\..\src\AdofaiModManager\Services\SteamGameLocator.cs" />
     <Compile Include="..\..\src\AdofaiModManager\Services\LaunchGate.cs" />
     <Compile Include="..\..\src\AdofaiModManager\Services\LoaderService.cs" />
     <Compile Include="..\..\src\AdofaiModManager\Services\KernelService.cs" />
     <Compile Include="..\..\src\AdofaiModManager\Services\CriticalWork.cs" />
     <Compile Include="..\..\src\AdofaiModManager\Services\GitHubUpdateService.cs" />
+    <Compile Include="..\..\src\AdofaiModManager\Services\ExternalLinks.cs" />
     <Compile Include="..\..\src\AdofaiModManager\Services\UpdateSourceStore.cs" />
     <Compile Include="..\..\src\AdofaiModManager\Services\VersionScheme.cs" />
     <Compile Include="..\..\src\AdofaiModManager\Models\InstalledMod.cs" />

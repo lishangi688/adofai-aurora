@@ -140,7 +140,8 @@ public sealed class LoaderService
         {
             return new InstallResult(false, gameRunning ? SteamGameLocator.GameRunningMessage : LaunchGate.StartingMessage);
         }
-        using var criticalWork = CriticalWork.Begin("安装或修复 UMM 加载器");
+        using var criticalWork = CriticalWork.TryBegin("安装或修复 UMM 加载器");
+        if (criticalWork is null) return new(false, CriticalWork.ExitMessage);
 
         try
         {
@@ -420,7 +421,8 @@ public sealed class LoaderService
         {
             return new InstallResult(false, gameRunning ? SteamGameLocator.GameRunningMessage : LaunchGate.StartingMessage);
         }
-        using var criticalWork = CriticalWork.Begin("卸载 UMM 加载器");
+        using var criticalWork = CriticalWork.TryBegin("卸载 UMM 加载器");
+        if (criticalWork is null) return new(false, CriticalWork.ExitMessage);
 
         try
         {

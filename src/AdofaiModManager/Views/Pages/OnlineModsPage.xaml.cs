@@ -22,8 +22,19 @@ public partial class OnlineModsPage : Page
 
     private readonly bool _ready;
 
-    private bool _busy;
+    private bool _fetching;
+    private bool _busy => _fetching || _installing;
+    private int _scanRevision;
     private bool _searchPending;
+    private string? _lastPreference;
+    private string? _lastSiteUrl;
+    private AdofaiToolsClient? _siteClient;
+    private string? _cacheScope;
+    private TaskCompletionSource? _installFinished;
+    private bool _installing => _installFinished != null;
+
+    // 缓存列表/详情已经可以操作时，联网刷新可能仍在路上。等安装结束才可替换列表。
+    private Task WaitForInstallAsync() => _installFinished?.Task ?? Task.CompletedTask;
 
     private int _page = 1;
 
@@ -80,9 +91,13 @@ public partial class OnlineModsPage : Page
         VersionHistory.ItemsSource = _history;
         SortCombo.SelectedIndex = 0;
 
-        // 来源选择：第一项是原有资源站通道（行为不变），后面是第三方源
-        SourceCombo.ItemsSource = RemoteSources.Choices;
-        SourceCombo.SelectedIndex = 0;
+        var choices = RemoteSources.Choices;
+        _lastPreference = AppServices.Settings.Settings.PreferredModSource;
+        _lastSiteUrl = AppServices.Settings.Settings.ApiBaseUrl;
+        _siteClient = AppServices.CreateApiClient();
+        _cacheScope = AppServices.Settings.Settings.SiteCacheScope;
+        SourceCombo.ItemsSource = choices;
+        SourceCombo.SelectedIndex = RemoteSources.PreferredIndex(choices, _lastPreference);
         _remoteSource = (SourceCombo.SelectedItem as SourceChoice)?.Source;
         if (_remoteSource is { } initialSource) UpdateRemoteTypeFilter(initialSource);
         SubtitleText.Text = "浏览各来源的 mod，一键下载安装。";
@@ -143,16 +158,22 @@ public partial class OnlineModsPage : Page
     /// </summary>
     private void RefreshSourceChoices()
     {
+        if (_installing) return;
         var current = SourceCombo.SelectedItem as SourceChoice;
         var choices = RemoteSources.Choices;
 
-        var same = SourceCombo.Items.Count == choices.Count;
+        var preference = AppServices.Settings.Settings.PreferredModSource;
+        var changed = preference != _lastPreference;
+        _lastPreference = preference;
+        var siteUrl = AppServices.Settings.Settings.ApiBaseUrl;
+        var same = !changed && _lastSiteUrl == siteUrl && _cacheScope == AppServices.Settings.Settings.SiteCacheScope
+            && SourceCombo.Items.Count == choices.Count;
+        _lastSiteUrl = siteUrl;
         for (var i = 0; same && i < choices.Count; i++)
         {
-            same = string.Equals(
-                choices[i].ToString(),
-                SourceCombo.Items[i]?.ToString(),
-                StringComparison.Ordinal);
+            same = SourceCombo.Items[i] is SourceChoice previous && previous.Id == choices[i].Id
+                && previous.Title == choices[i].Title && (previous.Source as AdofaiToolsSource)?.CacheId
+                    == (choices[i].Source as AdofaiToolsSource)?.CacheId;
         }
 
         if (same)
@@ -160,13 +181,12 @@ public partial class OnlineModsPage : Page
             return;
         }
 
+        _siteClient = AppServices.CreateApiClient();
+        _cacheScope = AppServices.Settings.Settings.SiteCacheScope;
         SourceCombo.ItemsSource = choices;
 
-        var index = current is null
-            ? 0
-            : choices.ToList().FindIndex(c => string.Equals(c.Title, current.Title, StringComparison.Ordinal));
-
-        SourceCombo.SelectedIndex = index >= 0 ? index : 0;
+        var keepCurrent = !changed && choices.Any(c => c.Id == current?.Id);
+        SourceCombo.SelectedIndex = RemoteSources.PreferredIndex(choices, keepCurrent ? current?.Id : preference);
     }
 
     /// <summary>
@@ -259,14 +279,14 @@ public partial class OnlineModsPage : Page
         return FetchAsync(_page + 1, append: true);
     }
 
-    private static AdofaiToolsClient? BuildClient(out string error)
+    private AdofaiToolsClient? BuildClient(out string error)
     {
         error = string.Empty;
-        var client = AppServices.CreateApiClient();
+        var client = _siteClient;
 
         if (client is null)
         {
-            error = "尚未配置 ADOFAITools 地址。请到「设置」里填写。";
+            error = "请在「设置」里填写完整的 http 或 https 站点地址。";
         }
 
         return client;
@@ -283,31 +303,32 @@ public partial class OnlineModsPage : Page
         return new ModService(gamePath);
     }
 
+    internal void RefreshAfterInstall()
+    {
+        if (!_installing) _ = RefreshCachedStateAsync();
+    }
+
     private async Task RefreshCachedStateAsync()
     {
+        var revision = ++_scanRevision;
         var path = AppServices.Settings.Settings.GamePath;
         try
         {
             var mods = await Task.Run(() => BuildModService()?.Scan());
-            if (!IsLoaded || _busy || path != AppServices.Settings.Settings.GamePath) return;
+            if (revision != _scanRevision || !IsLoaded || _installing || path != AppServices.Settings.Settings.GamePath) return;
             SetInstalled(mods);
             foreach (var mod in _mods) ApplyLocalState(mod);
             _ = HydrateHistoriesAsync(_mods);
-            if (_detail == null || ModList.SelectedItem is not ModListItem selected) return;
+            if (_detail == null || ModList.SelectedItem is not ModListItem) return;
             UpdateFavoriteButton(FavoriteKey(_detail.Id));
-            if (InstallButton.IsEnabled)
-                InstallButton.Content = selected.LocalState switch
-                {
-                    "可更新" => "更新",
-                    "已安装" or "版本不同" => "重新安装",
-                    _ => "安装",
-                };
+            RefreshInstallButton();
         }
         catch (Exception ex) { AppPaths.AppendDebugLog($"[online] 刷新本地状态失败：{ex.Message}"); }
     }
 
     private void SetInstalled(IReadOnlyList<InstalledMod>? mods)
     {
+        ++_scanRevision;
         _installedIds.Clear();
         _installedVersions.Clear();
         _installedByNormalized.Clear();   // 不清的话卸载过的 mod 还会被标成"已安装"
@@ -345,7 +366,8 @@ public partial class OnlineModsPage : Page
 
     private string? InstalledKey(ModListItem item)
     {
-        var ummId = AppServices.InstallMap.GetUmmId(item.Id);
+        var ummId = AppServices.InstallMap.GetUmmId(_remoteSource != null
+            ? RemoteSources.InstallKey(_remoteSource, item.Slug) : _siteClient?.InstallKey(item.Id) ?? item.Id);
 
         string? matched = null;
         if (ummId is not null && _installedIds.Contains(ummId))
@@ -394,7 +416,8 @@ public partial class OnlineModsPage : Page
         }
 
         var history = item.History is { Count: > 0 } ? item.History : detail is null ? null : SiteVersionPolicy.History(detail);
-        item.LocalState = VersionScheme.Badge(local, remote, history);
+        var hasFile = detail == null ? item.HasInstallFile : detail.FindVersion(remote)?.HasInstallFile == true;
+        item.LocalState = VersionScheme.Badge(local, remote, history, hasFile);
     }
 
     private Task SearchAsync(int page)
@@ -459,12 +482,15 @@ public partial class OnlineModsPage : Page
             if (!append)
             {
                 var path = AppServices.Settings.Settings.GamePath;
+                var revision = _scanRevision;
                 var installed = await Task.Run(() => BuildModService()?.Scan());
+                await WaitForInstallAsync();
                 if (path != AppServices.Settings.Settings.GamePath) return;
-                SetInstalled(installed);
+                if (revision == _scanRevision) SetInstalled(installed);
             }
             var result = await Task.Run(() => client.GetModsAsync(page, _pageSize, search, type, null, sort, ct: ct), ct);
-            if (_searchPending || _remoteSource != null) return;
+            await WaitForInstallAsync();
+            if (ct.IsCancellationRequested || _searchPending || _remoteSource != null) return;
 
             ApplySitePage(result, append, filterKey);
 
@@ -498,6 +524,7 @@ public partial class OnlineModsPage : Page
     /// <summary>把资源站的一页结果铺到列表上（首次加载 / 滚动加载 / 后台补页共用）。</summary>
     private void ApplySitePage(ModListPage result, bool append, string filterKey)
     {
+        var selected = ModList.SelectedItem as ModListItem;
         if (!append)
         {
             _mods.Clear();
@@ -544,7 +571,7 @@ public partial class OnlineModsPage : Page
 
         if (!append && _mods.Count > 0)
         {
-            ModList.SelectedIndex = 0;
+            RestoreSelection(selected);
         }
         _ = HydrateHistoriesAsync(added);
     }
@@ -612,6 +639,7 @@ public partial class OnlineModsPage : Page
                 var next = _page + 1;
                 var result = await Task.Run(() => client.GetModsAsync(next, _pageSize, search, type, null, sort, ct: ct), ct);
 
+                await WaitForInstallAsync();
                 if (fillId != _siteFillId)
                 {
                     return;
@@ -729,10 +757,15 @@ public partial class OnlineModsPage : Page
 
     private void SetBusy(bool busy)
     {
-        _busy = busy;
-        LoadingRing.Visibility = busy ? Visibility.Visible : Visibility.Collapsed;
+        _fetching = busy;
+        UpdateBusyState();
+    }
+
+    private void UpdateBusyState()
+    {
+        LoadingRing.Visibility = _busy && Aurora.Motion.SpringMotion.Enabled ? Visibility.Visible : Visibility.Collapsed;
         UpdateFooter();
-        if (!busy && _searchPending)
+        if (!_busy && _searchPending)
         {
             _searchPending = false;
             _ = SearchAsync(1);
@@ -847,15 +880,16 @@ public partial class OnlineModsPage : Page
     {
         SourceCreditText.Inlines.Clear();
         SourceCreditText.Inlines.Add(new System.Windows.Documents.Run(label));
+        SourceCreditText.Visibility = Visibility.Visible;
+        if (!Uri.TryCreate(siteUrl, UriKind.Absolute, out var uri) || uri.Scheme is not ("https" or "http")) return;
         SourceCreditText.Inlines.Add(new System.Windows.Documents.Run("　·　"));
 
         var link = new System.Windows.Documents.Hyperlink(new System.Windows.Documents.Run(siteUrl))
         {
-            NavigateUri = new Uri(siteUrl),
+            NavigateUri = uri,
         };
 
         SourceCreditText.Inlines.Add(link);
-        SourceCreditText.Visibility = Visibility.Visible;
     }
 
     /// <summary>详情面板里的「在源站查看」链接（第三方源用于署名/回链；没有就隐藏）。</summary>
@@ -863,13 +897,13 @@ public partial class OnlineModsPage : Page
     {
         ModPageHyperlink.Inlines.Clear();
 
-        if (string.IsNullOrWhiteSpace(url))
+        if (!Uri.TryCreate(url, UriKind.Absolute, out var uri) || uri.Scheme is not ("https" or "http"))
         {
             ModPageLink.Visibility = Visibility.Collapsed;
             return;
         }
 
-        ModPageHyperlink.NavigateUri = new Uri(url);
+        ModPageHyperlink.NavigateUri = uri;
         ModPageHyperlink.Inlines.Add(new System.Windows.Documents.Run(url));
         ModPageLink.Visibility = Visibility.Visible;
     }
@@ -956,9 +990,17 @@ public partial class OnlineModsPage : Page
         _ = SearchAsync(1);
     }
 
+    private void RestoreSelection(ModListItem? selected)
+    {
+        // 切换来源时原列表已清空。只有同一来源、类型和 slug 才能复用选择。
+        ModList.SelectedItem = selected == null ? _mods[0] :
+            _mods.FirstOrDefault(m => DetailCacheKey(m) == DetailCacheKey(selected)) ?? _mods[0];
+    }
+
     /// <summary>把一页结果铺到界面上（"缓存里的旧结果"和"刚拉到的新结果"共用）。</summary>
     private void ShowRemotePage(RemoteModPage result, bool append, bool stale = false)
     {
+        var selected = ModList.SelectedItem as ModListItem;
         if (!append)
         {
             _mods.Clear();
@@ -991,7 +1033,7 @@ public partial class OnlineModsPage : Page
 
         if (!append && _mods.Count > 0)
         {
-            ModList.SelectedIndex = 0;
+            RestoreSelection(selected);
         }
         if (!stale) _ = HydrateHistoriesAsync(added);
     }
@@ -1033,15 +1075,17 @@ public partial class OnlineModsPage : Page
             if (!append)
             {
                 var path = AppServices.Settings.Settings.GamePath;
+                var revision = _scanRevision;
                 var (installed, cached) = await Task.Run(() => (BuildModService()?.Scan(),
                     ApiCache.TryGetStale<RemoteModPage>(cacheKey, out var hit) ? hit : null), ct);
+                await WaitForInstallAsync();
                 ct.ThrowIfCancellationRequested();
                 if (path != AppServices.Settings.Settings.GamePath)
                 {
                     _searchPending = true;
                     return;
                 }
-                SetInstalled(installed);
+                if (revision == _scanRevision) SetInstalled(installed);
                 if (cached is { Items.Count: > 0 })
                 {
                     _loadedFilter = filterKey;
@@ -1060,7 +1104,8 @@ public partial class OnlineModsPage : Page
                 return fresh;
             }, ct);
 
-            if (requestId != _remoteRequestId || _searchPending || _remoteSource != source)
+            await WaitForInstallAsync();
+            if (ct.IsCancellationRequested || requestId != _remoteRequestId || _searchPending || _remoteSource != source)
             {
                 // 这次的结果已经过期（用户又换了来源/条件），直接丢掉
                 return;
@@ -1157,6 +1202,7 @@ public partial class OnlineModsPage : Page
                 AppPaths.AppendDebugLog($"[remote] {source.Id} 后台补页 page={next}");
 
                 var page = await Task.Run(() => source.GetModsAsync(query, ct), ct);
+                await WaitForInstallAsync();
 
                 if (ct.IsCancellationRequested || requestId != _remoteRequestId || CurrentFilterKey() != filterKey)
                 {
@@ -1281,33 +1327,9 @@ public partial class OnlineModsPage : Page
         SyncEffectiveLatestVersion(item, _detail);
         PopulateVersions(_detail);
 
-        var melon = detail.Mod.Loader == ModLoader.MelonLoader;
-
-        // modrift 上混着资源包、着色器、插件等非 mod 条目：它们不是 UMM Mod，装不了。
-        // 别让用户点"安装"然后失败，直接说清楚、并引导去原站页面下载。
-        var isMod = string.Equals(detail.Mod.ResourceType, "mod", StringComparison.OrdinalIgnoreCase);
-
-        InstallButton.IsEnabled = !melon && isMod;
-        InstallButton.Content = !isMod
-            ? "不是 Mod"
-            : melon
-                ? "需要 MelonLoader"
-                : item.LocalState switch
-                {
-                    "可更新" => "更新",
-                    "已安装" or "版本不同" => "重新安装",
-                    _ => "安装",
-                };
-
-        InstallStatusText.Text = !isMod
-            ? $"⚠ 这是 {source.DisplayName} 上的「{ResourceTypeLabel(detail.Mod.ResourceType)}」，不是 UnityModManager 的 Mod，Aurora 无法安装。可用上面的链接打开原站页面手动下载。"
-            : melon
-                ? "⚠ 这个 mod 需要 MelonLoader 加载器，Aurora 目前只支持 UMM，无法自动安装。可到该 mod 的发布页（简介里有链接）手动下载。"
-                : string.Empty;
-
         // 收藏对所有来源都生效
         FavoriteButton.IsEnabled = true;
-        FavoriteButton.Content = "收藏";
+        UpdateFavoriteButton(FavoriteKey(_detail.Id));
 
         // 图标放在最后异步补：原来先 await 图标再填版本列表，
         // 等图标的这段时间用户切到别的 mod，旧 mod 的版本列表会盖到新 mod 上（安装时就装错了文件）
@@ -1371,39 +1393,14 @@ public partial class OnlineModsPage : Page
             return;
         }
 
-        SetBusy(true);
-        InstallButton.IsEnabled = false;
-        InstallProgress.Visibility = Visibility.Visible;
-        InstallProgress.Value = 0;
-
         try
         {
-            InstallStatusText.Text = "正在校验下载地址…";
-
-            var progress = new InlineProgress<int>(percent =>
-            {
-                InstallProgress.Value = percent;
-                InstallStatusText.Text = $"正在下载… {percent}%";
-            }, Dispatcher);
+            var progress = ProgressDisplay.Start(InstallProgress, text => InstallStatusText.Text = text, "正在获取下载地址…");
 
             var installer = new RemoteInstaller(source, service);
             var result = await installer.InstallAsync(_remoteDetail.Mod, version, progress);
 
-            Report(result.Success, result.Message);
-            InstallStatusText.Text = result.Message;
-
-            if (result.Success)
-            {
-                AppServices.Updates.ClearForMod(result.ModId);
-                SetInstalled(await Task.Run(service.Scan));
-
-                foreach (var mod in _mods)
-                {
-                    ApplyLocalState(mod);
-                }
-
-                InstallButton.Content = "重新安装";
-            }
+            await FinishInstallAsync(service, result);
         }
         catch (Exception ex)
         {
@@ -1412,10 +1409,18 @@ public partial class OnlineModsPage : Page
         }
         finally
         {
-            InstallProgress.Visibility = Visibility.Collapsed;
-            InstallButton.IsEnabled = true;
-            SetBusy(false);
+            ProgressDisplay.Finish(InstallProgress);
         }
+    }
+
+    private async Task FinishInstallAsync(ModService service, InstallResult result)
+    {
+        Report(result.Success, result.Message);
+        InstallStatusText.Text = result.Message;
+        if (!result.Success) return;
+        AppServices.Updates.Installed(result.ModId);
+        SetInstalled(await Task.Run(service.Scan));
+        foreach (var item in _mods) ApplyLocalState(item);
     }
 
     private void Report(bool success, string message)
@@ -1480,7 +1485,7 @@ public partial class OnlineModsPage : Page
             // 与客户端共用详情缓存，兼容旧版单独保存的页面快照。
             var cachedDetail = await Task.Run(() =>
                 ApiCache.TryGetStale<ModDetail>(client.DetailCacheKey(type, item.Slug), out var cached) ? cached :
-                ApiCache.TryGetStale<ModDetail>(ApiCache.Key("sitedetail", client.ApiRoot, type, item.Slug), out var legacy) ? legacy : null);
+                ApiCache.TryGetStale<ModDetail>(ApiCache.Key("sitedetail", client.CatalogCacheId, type, item.Slug), out var legacy) ? legacy : null);
             if (requestId != _detailRequestId) return;
 
             // ① 有缓存就直接铺出来（点一下马上有内容），再后台刷新
@@ -1532,16 +1537,7 @@ public partial class OnlineModsPage : Page
         SyncEffectiveLatestVersion(item, detail);
         PopulateVersions(detail);
 
-        InstallStatusText.Text = string.Empty;
-        InstallButton.IsEnabled = true;
-        InstallButton.Content = item.LocalState switch
-        {
-            "可更新" => "更新",
-            "已安装" or "版本不同" => "重新安装",
-            _ => "安装",
-        };
-
-        UpdateFavoriteButton(detail.Id);
+        UpdateFavoriteButton(FavoriteKey(detail.Id));
 
         // 图标最后补（见 RenderRemoteDetail 的说明）
         await LoadDetailIconAsync(item, detail.IconUrl, detail);
@@ -1549,11 +1545,31 @@ public partial class OnlineModsPage : Page
 
     private async void Install_Click(object sender, RoutedEventArgs e)
     {
+        if (_installing || _detail is null || !InstallButton.IsEnabled) return;
         using var lease = AppServices.HoldInstance();
-        if (_detail is null)
+        // 从缓存详情开始安装时，后台刷新的详情不能在下载中更换版本或覆盖进度。
+        _detailRequestId++;
+        var finished = _installFinished = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        UpdateBusyState();
+        InstallButton.IsEnabled = ModList.IsEnabled = Filters.IsEnabled = VersionCombo.IsEnabled = FileRow.IsEnabled = false;
+        try
         {
-            return;
+            await InstallSelectedAsync();
         }
+        finally
+        {
+            _installFinished = null;
+            finished.SetResult();
+            ModList.IsEnabled = Filters.IsEnabled = VersionCombo.IsEnabled = FileRow.IsEnabled = true;
+            if (IsLoaded) RefreshSourceChoices();
+            RefreshInstallButton();
+            UpdateBusyState();
+        }
+    }
+
+    private async Task InstallSelectedAsync()
+    {
+        if (_detail is null) return;
 
         if (_remoteSource is { } remote)
         {
@@ -1583,36 +1599,15 @@ public partial class OnlineModsPage : Page
             return;
         }
 
-        SetBusy(true);
-        InstallButton.IsEnabled = false;
-        InstallProgress.Visibility = Visibility.Visible;
-        InstallProgress.Value = 0;
-
         try
         {
-            InstallStatusText.Text = "正在获取下载地址…";
-
-            var progress = new InlineProgress<int>(percent =>
-            {
-                InstallProgress.Value = percent;
-                InstallStatusText.Text = $"正在下载… {percent}%";
-            }, Dispatcher);
+            var progress = ProgressDisplay.Start(InstallProgress, text => InstallStatusText.Text = text, "正在获取下载地址…");
 
             var installer = new SiteInstaller(client, service);
             var selectedVersion = selected?.VersionId;
             var result = await installer.InstallAsync(_detail, file, selectedVersion, progress);
 
-            Report(result.Success, result.Message);
-            InstallStatusText.Text = result.Message;
-
-            SetInstalled(await Task.Run(service.Scan));
-            if (result.Success) AppServices.Updates.ClearForMod(result.ModId);
-            foreach (var item in _mods)
-            {
-                ApplyLocalState(item);
-            }
-
-            InstallButton.Content = result.Success ? "重新安装" : "安装";
+            await FinishInstallAsync(service, result);
         }
         catch (AdofaiToolsException ex)
         {
@@ -1628,9 +1623,7 @@ public partial class OnlineModsPage : Page
         }
         finally
         {
-            InstallProgress.Visibility = Visibility.Collapsed;
-            InstallButton.IsEnabled = true;
-            SetBusy(false);
+            ProgressDisplay.Finish(InstallProgress);
         }
     }
 
@@ -1640,12 +1633,12 @@ public partial class OnlineModsPage : Page
     }
 
     /// <summary>
-    /// 收藏的键：资源站沿用 slug（兼容老数据），第三方源加来源前缀，避免不同源撞名。
+    /// 官方站沿用原条目 ID；自定义站点按接口身份隔离同名收藏和安装映射。
     /// </summary>
     private string FavoriteKey(string fallbackId) =>
         _remoteSource is { } source
-            ? $"{source.Id}:{_detail?.Slug ?? fallbackId}"
-            : fallbackId;
+            ? RemoteSources.InstallKey(source, _detail?.Slug ?? fallbackId)
+            : _siteClient?.InstallKey(fallbackId) ?? fallbackId;
 
     private void Favorite_Click(object sender, RoutedEventArgs e)
     {
@@ -1667,6 +1660,7 @@ public partial class OnlineModsPage : Page
             {
                 SiteId = key,
                 SourceId = _remoteSource?.Id ?? "adofaitools",
+                SiteIdentity = _remoteSource == null ? _siteClient?.SiteIdentity : (_remoteSource as AdofaiToolsSource)?.SiteIdentity,
                 ResourceType = _detail.ResourceType,
                 Slug = _detail.Slug,
                 DisplayName = _detail.DisplayName,
@@ -1711,6 +1705,7 @@ public partial class OnlineModsPage : Page
         VersionCombo.ItemsSource = ordered;
         VersionCombo.SelectedItem = detail.FindVersion();
         PopulateFiles(VersionCombo.SelectedItem as ModVersion);
+        RefreshInstallButton(resetStatus: true);
     }
 
     /// <summary>卡片和安装选择共用列表的推荐目标，详情提供历史及可选文件。</summary>
@@ -1757,6 +1752,27 @@ public partial class OnlineModsPage : Page
     private void VersionCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
         PopulateFiles(VersionCombo.SelectedItem as ModVersion);
+        RefreshInstallButton(resetStatus: true);
+    }
+
+    private void RefreshInstallButton(bool resetStatus = false)
+    {
+        if (_installing || _detail is null || ModList.SelectedItem is not ModListItem item) return;
+        var mod = _remoteDetail?.Mod;
+        var selected = VersionCombo.SelectedItem as ModVersion;
+        var (label, reason) = mod switch
+        {
+            { } m when !m.ResourceType.Equals("mod", StringComparison.OrdinalIgnoreCase) =>
+                ("不是 Mod", $"这是 {_remoteSource?.DisplayName} 上的「{ResourceTypeLabel(m.ResourceType)}」，请打开原站页面手动下载。"),
+            { Loader: ModLoader.MelonLoader } => ("需要 MelonLoader", "这个 Mod 需要 MelonLoader，Aurora 目前只支持 UMM。请到发布页确认加载器和版本。"),
+            _ when selected == null => ("请选择版本", "没有可默认安装的版本，请手动选择或刷新列表。"),
+            _ when !selected.HasInstallFile => ("暂无安装包", "该版本暂无可用的 UMM 安装包，请选择其他版本或到原站查看。"),
+            _ when item.LocalState == "可更新" && selected == _detail.FindVersion() => ("更新", ""),
+            _ => (item.LocalState == null ? "安装" : "重新安装", ""),
+        };
+        InstallButton.Content = label;
+        InstallButton.IsEnabled = reason.Length == 0;
+        if (resetStatus || reason.Length > 0) InstallStatusText.Text = reason;
     }
 
     /// <summary>

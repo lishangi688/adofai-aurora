@@ -5,6 +5,8 @@ using AdofaiModManager.Services.Sources;
 
 namespace AdofaiModManager.Services;
 
+public readonly record struct ModCheckProgress(string Message, int Completed = 0, int Total = 0);
+
 /// <summary>
 /// 全局的"更新中心"：保存各 mod 的更新检查结果，供启动检查、角标提醒和各页面共用。
 ///
@@ -27,6 +29,16 @@ public sealed class UpdateCenter
 
     // 清除结果或开始新一轮检查后，先前的网络请求不能再写回旧状态。
     private long _revision;
+    internal long Revision { get { lock (_resultsLock) return _revision; } }
+    // 只有检查输入发生变化才取消共享任务，CheckAllAsync 自己开始新一轮不触发。
+    internal event Action? Invalidated;
+    internal event Action? LocalModsChanged;
+
+    internal void Installed(string? modId)
+    {
+        ClearForMod(modId);
+        LocalModsChanged?.Invoke();
+    }
     private long _keyRevision;
     private readonly Dictionary<string, long> _keyRevisions = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, long> _keyCommitted = new(StringComparer.OrdinalIgnoreCase);
@@ -143,6 +155,7 @@ public sealed class UpdateCenter
             _resultOwners[modKey] = ownerModId;
         }
 
+        Invalidated?.Invoke();
         Recount();
         Changed?.Invoke();
     }
@@ -157,6 +170,7 @@ public sealed class UpdateCenter
             _resultOwners.Remove(modId);
         }
 
+        Invalidated?.Invoke();
         if (removed)
         {
             Recount();
@@ -198,6 +212,7 @@ public sealed class UpdateCenter
             removed = keys.Count > 0;
         }
 
+        Invalidated?.Invoke();
         if (removed)
         {
             Recount();
@@ -215,6 +230,7 @@ public sealed class UpdateCenter
             HasChecked = false;
         }
 
+        Invalidated?.Invoke();
         Recount();
         Changed?.Invoke();
     }
@@ -291,14 +307,14 @@ public sealed class UpdateCenter
             }
         }
 
+        int epoch;
+        lock (_mapLock) epoch = _cacheEpoch;
         var client = BuildSiteClient();
         if (client is null)
         {
             lock (_mapLock) return _siteMap;
         }
 
-        int epoch;
-        lock (_mapLock) epoch = _cacheEpoch;
         var map = await TryFetchSiteVersionsAsync(client, ct);
         ct.ThrowIfCancellationRequested();
         var updated = false;
@@ -329,11 +345,12 @@ public sealed class UpdateCenter
     /// <summary>
     /// 检查全部已安装 mod 的更新。
     ///
-    /// 每个来源独立判断；可更新的目标相同时优先资源站，GitHub 不可用时仍保留其他结果。
+    /// 每个来源独立判断；进度只统计已经完成检查的条目，包含未能检查的条目。
     /// </summary>
-    public async Task CheckAllAsync(
+    /// <returns>本轮结果是否成功提交。检查中来源或本地文件改变时，旧结果会被丢弃。</returns>
+    public async Task<bool> CheckAllAsync(
         IReadOnlyList<InstalledMod> mods,
-        IProgress<string>? progress = null,
+        IProgress<ModCheckProgress>? progress = null,
         CancellationToken ct = default,
         bool forceRefresh = false)
     {
@@ -347,8 +364,7 @@ public sealed class UpdateCenter
         }
         if (mods.Count == 0)
         {
-            PublishResults(revision, keySnapshot, []);
-            return;
+            return PublishResults(revision, keySnapshot, []);
         }
 
         var github = new GitHubUpdateService(AppServices.UpdateSources);
@@ -361,21 +377,28 @@ public sealed class UpdateCenter
         }
 
         AppPaths.AppendDebugLog($"[check] 开始检查 {mods.Count} 个 mod");
+        progress?.Report(new("正在连接更新源…"));
         var gitHubState = await ResolveGitHubStateAsync(ct);
+        if (Revision != revision) return false;
         AppPaths.AppendDebugLog($"[check] GitHub 状态 = {gitHubState}（{stopwatch.ElapsedMilliseconds}ms）");
 
         // 资源站：一次性取出全部 mod 的最新版本；本次批量检查固定使用这一份快照。
+        progress?.Report(new("正在读取 Mod 列表…"));
         var siteMapSnapshot = await EnsureSiteMapAsync(ct: ct);
+        if (Revision != revision) return false;
         AppPaths.AppendDebugLog($"[check] 站点映射就绪，{siteMapSnapshot.Count} 条（{stopwatch.ElapsedMilliseconds}ms）");
 
         // 第三方源：同样预取一次（并发检查时如果每个 mod 各自去拉，会重复请求同一个站点）
         var remoteMapSnapshot = await GetRemoteMapAsync(ct);
+        if (Revision != revision) return false;
         AppPaths.AppendDebugLog($"[check] 第三方源映射就绪，{remoteMapSnapshot.Count} 条（{stopwatch.ElapsedMilliseconds}ms）");
 
         // 并发检查（限 6 个）：以前是串行，第一个 GitHub 请求的冷启动（DNS + 代理 + TLS + 跳转，
         // 实测约 10 秒）会把总时长整个拉满；其余 mod 明明只要几百毫秒。
         const int maxParallel = 6;
         using var gate = new SemaphoreSlim(maxParallel, maxParallel);
+        var completed = 0;
+        progress?.Report(new("检查 Mod 更新", 0, mods.Count));
 
         var results = await Task.WhenAll(mods.Select(async mod =>
         {
@@ -383,10 +406,12 @@ public sealed class UpdateCenter
             try
             {
                 ct.ThrowIfCancellationRequested();
-                progress?.Report(mod.DisplayName);
-
+                if (Revision != revision) return default;
                 var before = stopwatch.ElapsedMilliseconds;
                 var result = await CheckOneCoreAsync(mod, github, gitHubState, ct, siteMapSnapshot, remoteMapSnapshot);
+                ct.ThrowIfCancellationRequested();
+                if (progress is not null && Revision == revision)
+                    progress.Report(new(mod.DisplayName, Interlocked.Increment(ref completed), mods.Count));
 
                 var detail = result.Success
                     ? result.ShortStatus
@@ -401,18 +426,19 @@ public sealed class UpdateCenter
         }));
 
         ct.ThrowIfCancellationRequested();
-        PublishResults(revision, keySnapshot, results);
+        if (!PublishResults(revision, keySnapshot, results)) return false;
         AppPaths.AppendDebugLog($"[check] 完成（{stopwatch.ElapsedMilliseconds}ms）");
+        return true;
     }
 
-    private void PublishResults(
+    private bool PublishResults(
         long revision, Dictionary<string, long> keySnapshot, (string Key, string ModId, UpdateCheckResult Result)[] results)
     {
         // 整批提交，取消时保留上次完整结果，同时剔除已被外部工具移除的目录。
         // 批量检查期间被单条强制刷新过的键保留单条结果，不被旧批量覆盖。
         lock (_resultsLock)
         {
-            if (revision != _revision) return;
+            if (revision != _revision) return false;
             var next = new Dictionary<string, UpdateCheckResult>(StringComparer.OrdinalIgnoreCase);
             var nextOwners = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
             foreach (var (key, value) in _results)
@@ -443,6 +469,7 @@ public sealed class UpdateCenter
             Recount();
         }
         Changed?.Invoke();
+        return true;
     }
 
     /// <summary>只检查一个 mod（「已安装」页的单条「检查更新」按钮用）。</summary>
@@ -559,7 +586,7 @@ public sealed class UpdateCenter
         }
 
         var remote = await BuildRemoteResultsAsync(mod, ct, remoteMap);
-        return Merge(mod, site, remote, gitHub, gitHubNote);
+        return Merge(mod, site, remote, gitHub, gitHubNote, AppServices.Settings.Settings.PreferredModSource);
     }
 
     // ---------------- 第三方源（TUF / modlist）----------------
@@ -711,6 +738,7 @@ public sealed class UpdateCenter
 
             var target = remoteMod.LatestVersion;
             var history = remoteMod.History;
+            var hasFile = remoteMod.HasInstallFile;
             var pack = SiteVersionPolicy.IsResourcePack(remoteMod.Slug, remoteMod.ResourceType, target);
             if (pack || (history is not { Count: > 0 } && VersionScheme.NeedsHistory(mod.Version, target)))
             {
@@ -721,6 +749,9 @@ public sealed class UpdateCenter
                     var mapped = RemoteCatalog.ToDetail(detail, target);
                     if (pack) target = SiteVersionPolicy.EffectiveLatestVersionId(mapped);
                     history = SiteVersionPolicy.History(mapped);
+                    hasFile = detail.Mod.Loader != ModLoader.MelonLoader &&
+                        detail.Mod.ResourceType.Equals("mod", StringComparison.OrdinalIgnoreCase) &&
+                        detail.FindVersion(target) is { HasInstallFile: true };
                 }
             }
             if (string.IsNullOrWhiteSpace(target) || SiteVersionPolicy.IsResourcePack(remoteMod.Slug, remoteMod.ResourceType, target)) continue;
@@ -737,6 +768,8 @@ public sealed class UpdateCenter
                 VersionSchemeMismatch = relation == VersionRelation.Unknown,
                 SourceLabel = source.DisplayName,
                 RemoteSourceId = source.Id,
+                SiteIdentity = (source as AdofaiToolsSource)?.SiteIdentity,
+                HasInstallFile = hasFile,
                 RemoteSlug = remoteMod.Slug,
                 Message = Describe(source.DisplayName, target, relation),
             };
@@ -788,10 +821,16 @@ public sealed class UpdateCenter
         }
 
         IReadOnlyList<VersionStamp>? history = null;
-        if (VersionScheme.NeedsHistory(mod.Version, site.Version) && AppServices.CreateApiClient() is { } client)
+        var hasFile = true;
+        if (VersionScheme.NeedsHistory(mod.Version, site.Version) && AppServices.CreateApiClient() is { } client
+            && client.SiteIdentity == site.SiteIdentity)
         {
             var detail = await LoadHistoryAsync(token => client.GetModDetailAsync(site.ResourceType, site.Slug, token), ct);
-            if (detail is not null) history = SiteVersionPolicy.History(detail);
+            if (detail is not null)
+            {
+                history = SiteVersionPolicy.History(detail);
+                hasFile = detail.FindVersion(site.Version)?.PreferredFile != null;
+            }
         }
         var relation = VersionScheme.Evaluate(mod.Version, site.Version, history);
         return new UpdateCheckResult
@@ -801,6 +840,8 @@ public sealed class UpdateCenter
             LocalVersion = mod.Version,
             RemoteVersion = site.Version,
             SiteSlug = site.Slug,
+            SiteIdentity = site.SiteIdentity,
+            HasInstallFile = hasFile,
             SiteResourceType = site.ResourceType,
             SourceLabel = AppServices.SiteDisplayName,
             History = history,
@@ -839,7 +880,8 @@ public sealed class UpdateCenter
         UpdateCheckResult? site,
         IReadOnlyList<UpdateCheckResult> remote,
         UpdateCheckResult? gitHub,
-        string? gitHubNote)
+        string? gitHubNote,
+        string? preferredSource = null)
     {
         var candidates = new List<UpdateCheckResult>();
         if (site is not null) candidates.Add(site);
@@ -856,10 +898,34 @@ public sealed class UpdateCenter
                 Message = "各来源的版本历史冲突，无法判断先后。",
             };
             var main = eligible.Aggregate(Best);
+            // 无可用文件的版本仍参与历史判断，不能让下载偏好或缺包改变目标版本。
+            bool Downloadable(UpdateCheckResult c) => c.Success && c.UpdateAvailable && c.HasInstallFile &&
+                (c == gitHub ? ExternalLinks.IsHttpUrl(c.DownloadUrl) : c == site
+                    ? !string.IsNullOrWhiteSpace(c.SiteSlug)
+                    : !string.IsNullOrWhiteSpace(c.RemoteSourceId) && !string.IsNullOrWhiteSpace(c.RemoteSlug));
+            var copies = eligible.Where(c => Downloadable(c) && VersionScheme.Identical(c.RemoteVersion, main.RemoteVersion)).ToList();
+            if (main.UpdateAvailable && copies.Count > 0)
+            {
+                main = copies.FirstOrDefault(c => preferredSource != null && preferredSource ==
+                    (c == site ? RemoteSources.SiteId : c == gitHub ? RemoteSources.RepositoryId : c.RemoteSourceId))
+                    ?? (copies.Contains(main) ? main : copies[0]);
+            }
+            else if (main.UpdateAvailable)
+                return new UpdateCheckResult
+                {
+                    Success = true, LocalVersion = mod.Version, RemoteVersion = main.RemoteVersion,
+                    HasInstallFile = false, SourceLabel = main.SourceLabel, History = main.History,
+                    RemoteSourceId = main.RemoteSourceId,
+                    Message = $"{main.RemoteVersion} 暂无可用的 UMM 下载入口，请刷新或到原站查看。",
+                };
             var other = main == gitHub ? eligible.FirstOrDefault(c => c != gitHub) : gitHub;
             var note = other is null || !eligible.Contains(other) || VersionScheme.Identical(main.RemoteVersion, other.RemoteVersion)
                 ? gitHubNote : $"{other.SourceLabel} {other.RemoteVersion}";
-            return Combine(main, main == gitHub && site is not null && eligible.Contains(site) ? site : null, note);
+            var fallback = main == gitHub && site != null && eligible.Contains(site) && Downloadable(site) ? site : null;
+            copies.Remove(main);
+            // 保留既有 GitHub 下载失败时的站点回退，优先尝试同版副本。
+            if (fallback != null && !copies.Contains(fallback)) copies.Add(fallback);
+            return Combine(main, fallback, note, copies);
         }
 
         if (gitHubNote is not null)
@@ -885,7 +951,8 @@ public sealed class UpdateCenter
     /// 以 main 为主结果，并保留资源站信息作为下载兜底
     /// （主来源是 GitHub 时，只有资源站那边确实有更新才值得兜底）。
     /// </summary>
-    internal static UpdateCheckResult Combine(UpdateCheckResult main, UpdateCheckResult? other, string? note)
+    internal static UpdateCheckResult Combine(UpdateCheckResult main, UpdateCheckResult? other, string? note,
+        IReadOnlyList<UpdateCheckResult>? alternatives = null)
     {
         var fallback = main.SiteSlug is not null
             ? main
@@ -911,6 +978,8 @@ public sealed class UpdateCenter
             SiteSlug = fallback?.SiteSlug,
             SiteResourceType = fallback?.SiteResourceType,
             SiteVersion = fallback?.RemoteVersion,
+            SiteIdentity = main.SiteIdentity ?? fallback?.SiteIdentity,
+            Alternatives = alternatives ?? [],
         };
     }
 
@@ -968,7 +1037,8 @@ public sealed class UpdateCenter
                         item.Slug,
                         item.ResourceType ?? "MOD",
                         item.IconUrl,
-                        item.DisplayName);
+                        item.DisplayName,
+                        client.SiteIdentity);
 
                     // 多个键都登记，尽量抗"站长改名"：
                     // 显示名、slug、以及规范化之后的形式（去掉括号说明和标点）
@@ -978,7 +1048,7 @@ public sealed class UpdateCenter
                     AddKey(map, NormalizeName(item.Slug), match);
 
                     // 装过的走精确映射（最可靠）
-                    var ummId = AppServices.InstallMap.GetUmmId(item.Id);
+                    var ummId = AppServices.InstallMap.GetUmmId(client.InstallKey(item.Id));
                     if (!string.IsNullOrWhiteSpace(ummId))
                     {
                         AddKey(map, ummId, match);

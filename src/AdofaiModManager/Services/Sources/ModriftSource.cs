@@ -15,7 +15,7 @@ namespace AdofaiModManager.Services.Sources;
 ///
 /// 免 key、只读接口全部公开，国内可直连。接的时候按站长给的接口文档注意了这几件事：
 ///  · 列表接口**不带版本号**，要再取一次 versions；
-///  · "最新版本"可能**没有文件**（站点允许发空版本），必须跳过，否则下载必失败；
+///  · 没有文件的推荐版本仍参与版本判断，下载时跳过该入口；
 ///  · 一个版本可能有**多个文件**（按游戏版本分流，例：+adofai_v2 / +adofai_v3），
 ///    下载地址也不同（靠 gameVersion 参数选文件），所以要按当前游戏版本挑；
 ///  · 下载地址形如 <c>/v1/{resourceType}/{slug}@{version}:download?loader=..&amp;gameVersion=..</c>
@@ -234,9 +234,11 @@ public sealed class ModriftSource : IRemoteSource
             Likes: Json.Long(mod, "favorites"),
             HomepageUrl: homepage.Length > 0 ? homepage : null,
             UpdatedAt: Json.DateTime(mod, "updatedAt"),
-            Loader: PickLoader(chosen?.Files ?? []),
+            // 加载器可能随版本变化。推荐版仅有 ML 包时，旧版 UMM 包仍可手动选择。
+            Loader: PickLoader(versions),
             ResourceType: NormalizeResourceType(Json.Text(mod, "resourceType")),
-            History: versions.Select(v => new VersionStamp(v.Version, v.CreatedAt)).ToArray());
+            History: versions.Select(v => new VersionStamp(v.Version, v.CreatedAt)).ToArray(),
+            HasInstallFile: file != null);
     }
 
     /// <summary>从条目的 JSON 里读出 slug + resourceType，记进 <see cref="_kindBySlug"/>。</summary>
@@ -259,7 +261,7 @@ public sealed class ModriftSource : IRemoteSource
         string.IsNullOrWhiteSpace(value) ? "mod" : value.Trim().ToLowerInvariant();
 
     /// <summary>
-    /// 取版本列表；**丢掉没有文件的版本**（站点允许发空版本，选了也装不了）。
+    /// 取版本列表；没有 UMM 文件的版本仍可用来判断发布顺序。
     /// 单个 mod 取不到版本（例如有的条目压根没有版本、接口 404）时返回空列表，不影响整页。
     /// </summary>
     private async Task<List<ModriftVersion>> FetchVersionsAsync(string slug, CancellationToken ct)
@@ -323,11 +325,6 @@ public sealed class ModriftSource : IRemoteSource
                 }
             }
 
-            if (files.Count == 0)
-            {
-                continue;
-            }
-
             result.Add(new ModriftVersion(
                 Version: Json.Text(version, "version"),
                 IsLatest: Json.Bool(version, "isLatest"),
@@ -353,7 +350,8 @@ public sealed class ModriftSource : IRemoteSource
             Platforms: ["windows"],
             // 这里不填直链：一个版本可能对应多个文件，等安装时再按游戏版本挑（接口有缓存）
             DirectUrl: null,
-            CreatedAt: version.CreatedAt);
+            CreatedAt: version.CreatedAt,
+            HasInstallFile: file != null);
     }
 
     /// <summary>最新版优先取站点标记的 isLatest；否则取列表第一条（接口按 createdAt 降序）。</summary>
@@ -377,8 +375,10 @@ public sealed class ModriftSource : IRemoteSource
             return null;
         }
 
-        var umm = files.Where(f => HasLoader(f, "unitymodmanager")).ToList();
-        var pool = umm.Count > 0 ? umm : files.ToList();
+        var usable = files.Where(f => !ModLoaderHeuristics.LooksLikeMelonLoader(f.Name)).ToList();
+        var umm = usable.Where(f => HasLoader(f, "unitymodmanager") || HasLoader(f, "umm")).ToList();
+        var pool = umm.Count > 0 ? umm : usable.Where(f => f.Loaders.Count == 0).ToList();
+        if (pool.Count == 0) return null;
 
         var matched = pool.Where(f => MatchesGameVersion(f.GameConstraint, gameVersion)).ToList();
         if (matched.Count > 0)
@@ -389,23 +389,27 @@ public sealed class ModriftSource : IRemoteSource
         return pool.OrderByDescending(f => f.Downloads).First();
     }
 
-    private static ModLoader PickLoader(IReadOnlyList<ModriftFile> files)
+    private static ModLoader PickLoader(IReadOnlyList<ModriftVersion> versions)
     {
-        if (files.Any(f => HasLoader(f, "unitymodmanager")))
+        var hasMelonLoader = false;
+        var hasUnmarked = false;
+        foreach (var file in versions.SelectMany(v => v.Files))
         {
-            return ModLoader.Umm;
+            if (ModLoaderHeuristics.LooksLikeMelonLoader(file.Name))
+            {
+                hasMelonLoader = true;
+                continue;
+            }
+            if (HasLoader(file, "unitymodmanager") || HasLoader(file, "umm")) return ModLoader.Umm;
+            hasMelonLoader |= HasLoader(file, "melonloader") || HasLoader(file, "ml");
+            hasUnmarked |= file.Loaders.Count == 0;
         }
-
-        if (files.Any(f => HasLoader(f, "melonloader")))
-        {
-            return ModLoader.MelonLoader;
-        }
-
-        return ModLoader.Unknown;
+        return hasMelonLoader && !hasUnmarked ? ModLoader.MelonLoader : ModLoader.Unknown;
     }
 
     private static bool HasLoader(ModriftFile file, string name) =>
-        file.Loaders.Any(l => l.Contains(name, StringComparison.OrdinalIgnoreCase));
+        file.Loaders.Any(l => name is "ml" or "umm" ? l.Trim().Equals(name, StringComparison.OrdinalIgnoreCase)
+            : l.Contains(name, StringComparison.OrdinalIgnoreCase));
 
     /// <summary>匹配 <c>&gt;=2.10.0</c> / <c>[2.9.5,2.9.8]</c> 这类游戏版本约束。</summary>
     private static bool MatchesGameVersion(string? constraint, string? gameVersion)
@@ -519,24 +523,13 @@ public sealed class ModriftSource : IRemoteSource
                 continue;
             }
 
-            if (url.StartsWith("http", StringComparison.OrdinalIgnoreCase))
-            {
-                first ??= url;
-                if (Json.Text(item, "loader").Contains("unitymodmanager", StringComparison.OrdinalIgnoreCase))
-                {
-                    return url;
-                }
-
-                continue;
-            }
-
-            var absolute = BaseUrl + url;
+            var loader = Json.Text(item, "loader").Trim();
+            if (loader.Length > 0 && !loader.Contains("unitymodmanager", StringComparison.OrdinalIgnoreCase)
+                && !loader.Equals("umm", StringComparison.OrdinalIgnoreCase)) continue;
+            var absolute = url.StartsWith('/') ? BaseUrl + url : url;
+            if (!Uri.TryCreate(absolute, UriKind.Absolute, out var uri) || uri.Scheme is not ("http" or "https")) continue;
+            if (loader.Length > 0) return absolute;
             first ??= absolute;
-
-            if (Json.Text(item, "loader").Contains("unitymodmanager", StringComparison.OrdinalIgnoreCase))
-            {
-                return absolute;
-            }
         }
 
         return first ?? string.Empty;
