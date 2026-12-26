@@ -1,4 +1,5 @@
 using AdofaiModManager.Services;
+using AdofaiModManager.Services.Sources;
 
 namespace AdofaiModManager.Models;
 
@@ -63,6 +64,7 @@ public static class SiteVersionPolicy
     /// </summary>
     public static ModVersion? PickDefaultVersion(ModDetail detail)
     {
+        if (!detail.AllowDefaultVersion) return null;
         if (IsLevelLibrary(detail.Slug, detail.ResourceType))
         {
             return OrderForDisplay(detail).FirstOrDefault(v => !IsResourcePack(detail, v));
@@ -89,35 +91,23 @@ public static class SiteVersionPolicy
             ? PickDefaultVersion(detail)?.VersionId
             : detail.LatestVersion?.VersionId;
 
-    /// <summary>
-    /// 判断本地版本是否落后。LevelLibrary 有详情时按站点版本列表做身份判断，
-    /// 避免 3.4-169 与 3.4-170 被普通数字分段当成相同版本。
-    /// </summary>
+    internal static IReadOnlyList<VersionStamp> History(ModDetail detail) => detail.Versions
+        .Where(v => !string.IsNullOrWhiteSpace(v.VersionId) && !IsResourcePack(detail, v))
+        .Select(v => new VersionStamp(v.VersionId!, v.PublishedAt ?? v.CreatedAt)).ToArray();
+
+    // 列表的有效期短于详情。旧详情不得把刚刷新的推荐目标换成另一个版本。
+    internal static void UseListRecommendation(ModListItem item, ModDetail detail)
+    {
+        if (!detail.AllowDefaultVersion || string.IsNullOrWhiteSpace(item.LatestVersion?.VersionId) ||
+            IsResourcePack(item, item.LatestVersion.VersionId)) return;
+        detail.LatestVersion = item.LatestVersion;
+    }
+
     public static bool IsRemoteNewer(string? local, string? remote, ModDetail? detail = null)
     {
-        if (string.IsNullOrWhiteSpace(local) || string.IsNullOrWhiteSpace(remote)) return false;
-        if (detail is null || !IsLevelLibrary(detail.Slug, detail.ResourceType))
-        {
-            return VersionScheme.IsRemoteNewer(local, remote);
-        }
-
-        var effective = EffectiveLatestVersionId(detail);
-        if (string.IsNullOrWhiteSpace(effective)) return false;
-        var target = UpdateCenter.NormalizeName(local);
-        if (target.Length > 0)
-        {
-            var matched = detail.Versions
-                .Where(v => !string.IsNullOrWhiteSpace(v.VersionId))
-                .Select(v => UpdateCenter.NormalizeName(v.VersionId))
-                .Where(id => id == target)
-                .ToList();
-            if (matched.Count > 0)
-            {
-                return matched.Any(id => !string.Equals(id, UpdateCenter.NormalizeName(effective), StringComparison.Ordinal));
-            }
-        }
-
-        return VersionScheme.IsRemoteNewer(local, effective);
+        if (detail is null) return VersionScheme.IsRemoteNewer(local, remote);
+        if (IsLevelLibrary(detail.Slug, detail.ResourceType)) remote = EffectiveLatestVersionId(detail);
+        return VersionScheme.Evaluate(local, remote, History(detail)) == VersionRelation.RemoteNewer;
     }
 
     private static int IsDeclaredLatest(ModVersion version, string? declared) =>

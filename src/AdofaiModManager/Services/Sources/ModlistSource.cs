@@ -171,7 +171,11 @@ public sealed class ModlistSource : IRemoteSource
             Likes: 0,
             HomepageUrl: Json.Text(mod, "sourceUrl"),
             UpdatedAt: Json.DateTime(mod, "updatedAt"),
-            Loader: ModLoaderHeuristics.Guess(name, summary, description));
+            Loader: ModLoaderHeuristics.Guess(name, summary, description),
+            History: mod.TryGetProperty("versions", out var list) && list.ValueKind == JsonValueKind.Array
+                ? list.EnumerateArray().Where(v => v.ValueKind == JsonValueKind.Object)
+                    .Select(v => new VersionStamp(Json.Text(v, "version"), Json.DateTime(v, "createdAt"))).ToArray()
+                : null);
     }
 
     private static RemoteVersion MapVersion(JsonElement version) =>

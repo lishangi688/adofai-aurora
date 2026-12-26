@@ -105,8 +105,10 @@ public sealed class AdofaiToolsClient
             query.Add("featured=true");
         }
 
+        var generation = ApiCache.Generation;
         var fresh = await GetAsync<ModListPage>($"/mods?{string.Join('&', query)}", ct);
-        ApiCache.Set(cacheKey, fresh);
+        ct.ThrowIfCancellationRequested();
+        ApiCache.Set(cacheKey, fresh, generation);
         return fresh;
     }
 
@@ -130,8 +132,10 @@ public sealed class AdofaiToolsClient
 
         try
         {
+            var generation = ApiCache.Generation;
             var fresh = await GetAsync<ModDetail>(url, ct);
-            ApiCache.Set(cacheKey, fresh);
+            ct.ThrowIfCancellationRequested();
+            ApiCache.Set(cacheKey, fresh, generation);
             return fresh;
         }
         catch (AdofaiToolsException)

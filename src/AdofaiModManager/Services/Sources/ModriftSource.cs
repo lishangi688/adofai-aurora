@@ -235,7 +235,8 @@ public sealed class ModriftSource : IRemoteSource
             HomepageUrl: homepage.Length > 0 ? homepage : null,
             UpdatedAt: Json.DateTime(mod, "updatedAt"),
             Loader: PickLoader(chosen?.Files ?? []),
-            ResourceType: NormalizeResourceType(Json.Text(mod, "resourceType")));
+            ResourceType: NormalizeResourceType(Json.Text(mod, "resourceType")),
+            History: versions.Select(v => new VersionStamp(v.Version, v.CreatedAt)).ToArray());
     }
 
     /// <summary>从条目的 JSON 里读出 slug + resourceType，记进 <see cref="_kindBySlug"/>。</summary>
@@ -285,6 +286,7 @@ public sealed class ModriftSource : IRemoteSource
         }
         catch (Exception)
         {
+            ct.ThrowIfCancellationRequested();
             // 单个 mod 取不到版本（例如该条目压根没有版本、接口 404）就当作"没有版本"，
             // 不能把整页列表弄挂。
             return result;

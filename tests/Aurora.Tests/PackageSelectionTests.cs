@@ -216,6 +216,8 @@ public sealed class PackageSelectionTests
             [new("0023", null, null, false, [], null), new("0022", null, null, false, [], null)],
             AllowDefaultVersion: false);
         Assert.Null(detail.FindVersion());
+        Assert.Null(RemoteCatalog.ToDetail(detail, "0023").FindVersion());
+        Assert.Equal("0023", RemoteCatalog.ToDetail(detail).FindVersion("0023")?.VersionId);
         Assert.Equal("0023", detail.FindVersion("0023")?.VersionId);
         detail = detail with { AllowDefaultVersion = true };
         Assert.Equal("0023", detail.FindVersion()?.VersionId);

@@ -212,7 +212,7 @@ public sealed class GitHubUpdateService
         }
     }
 
-    private static UpdateCheckResult ParseRepositoryJson(string json, string modId, string? localVersion)
+    internal static UpdateCheckResult ParseRepositoryJson(string json, string modId, string? localVersion)
     {
         var repository = JsonSerializer.Deserialize<UmmRepositoryFile>(json, JsonOptions);
 
@@ -238,7 +238,8 @@ public sealed class GitHubUpdateService
         }
 
         var remote = release.Version;
-        var available = IsNewer(remote, localVersion);
+        var relation = VersionScheme.Evaluate(localVersion, remote);
+        var available = relation == VersionRelation.RemoteNewer;
 
         return new UpdateCheckResult
         {
@@ -246,8 +247,10 @@ public sealed class GitHubUpdateService
             UpdateAvailable = available,
             LocalVersion = localVersion,
             RemoteVersion = remote,
+            VersionSchemeMismatch = relation == VersionRelation.Unknown,
             DownloadUrl = release.DownloadUrl,
-            Message = available ? $"发现新版本 {remote}" : $"已是最新（{localVersion ?? "未知"}）",
+            Message = available ? $"发现新版本 {remote}" : relation == VersionRelation.Unknown
+                ? "版本不同，无法判断先后" : $"已是最新（{localVersion}）",
         };
     }
 
@@ -268,17 +271,19 @@ public sealed class GitHubUpdateService
             };
         }
 
-        var available = IsNewer(tag, localVersion);
+        var relation = VersionScheme.Evaluate(localVersion, tag);
 
         // 没有更新：到此为止，完全不碰 API
-        if (!available)
+        if (relation != VersionRelation.RemoteNewer)
         {
             return new UpdateCheckResult
             {
                 Success = true,
                 UpdateAvailable = false,
+                VersionSchemeMismatch = relation == VersionRelation.Unknown,
                 LocalVersion = localVersion,
                 RemoteVersion = tag,
+                Message = relation == VersionRelation.Unknown ? $"GitHub 为 {tag}，版本不同，无法判断先后" : $"已是最新（{localVersion}）",
             };
         }
 
@@ -305,7 +310,7 @@ public sealed class GitHubUpdateService
         var root = document.RootElement;
 
         // 探测版本和读取附件是两次请求，期间作者可能又发布了一版。
-        if (!string.Equals(Json.Text(root, "tag_name").TrimStart('v', 'V'), tag, StringComparison.OrdinalIgnoreCase))
+        if (!VersionScheme.Identical(Json.Text(root, "tag_name"), tag))
             return new UpdateCheckResult { Success = false, Message = "发布版本已变化，请重新检查更新。" };
 
         string? repositoryJsonUrl = null;
@@ -344,14 +349,12 @@ public sealed class GitHubUpdateService
         return new UpdateCheckResult
         {
             Success = true,
-            UpdateAvailable = available,
+            UpdateAvailable = true,
             LocalVersion = localVersion,
             RemoteVersion = tag,
             DownloadUrl = zip.Url,
             FileName = zip.Name,
-            Message = available
-                ? $"发现新版本 {tag}（{zip.Name}）"
-                : $"已是最新（{localVersion ?? "未知"}）",
+            Message = $"发现新版本 {tag}（{zip.Name}）",
         };
     }
 
@@ -382,7 +385,7 @@ public sealed class GitHubUpdateService
                     var tag = Uri.UnescapeDataString(path[(index + marker.Length)..]).Trim('/');
                     if (!string.IsNullOrWhiteSpace(tag))
                     {
-                        return tag.TrimStart('v', 'V');
+                        return VersionScheme.Identity(tag);
                     }
                 }
 
@@ -403,23 +406,12 @@ public sealed class GitHubUpdateService
             var json = await GetStringAsync($"https://api.github.com/repos/{owner}/{repo}/releases/latest", ct, gitHubApi: true);
             using var document = JsonDocument.Parse(json);
             var tag = document.RootElement.TryGetProperty("tag_name", out var element) ? element.GetString() : null;
-            return string.IsNullOrWhiteSpace(tag) ? null : tag.TrimStart('v', 'V');
+            return string.IsNullOrWhiteSpace(tag) ? null : VersionScheme.Identity(tag);
         }
         catch
         {
             return null;
         }
-    }
-
-    private static bool IsNewer(string? remote, string? local)
-    {
-        if (string.IsNullOrWhiteSpace(remote))
-        {
-            return false;
-        }
-
-        // 与资源站 / 第三方源同一套比较规则（「年份+周+字母」写法也能比，写法不同只比第一段）
-        return string.IsNullOrWhiteSpace(local) || VersionScheme.Compare(remote, local) > 0;
     }
 
     /// <summary>仓库名去掉结尾的 .git（只去结尾，名字中间带 .git 的仓库不能误伤）。</summary>

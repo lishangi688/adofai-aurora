@@ -1,6 +1,7 @@
 using System.ComponentModel;
 using System.Text.Json.Serialization;
 using System.Windows.Media;
+using AdofaiModManager.Services.Sources;
 
 namespace AdofaiModManager.Models;
 
@@ -78,13 +79,23 @@ public sealed class ModListItem : INotifyPropertyChanged
 
     public bool? Followed { get; set; }
 
-    public ModLatestVersion? LatestVersion { get; set; }
+    public ModLatestVersion? LatestVersion
+    {
+        get;
+        set
+        {
+            field = value;
+            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(VersionLabel)));
+            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(ListDate)));
+        }
+    }
 
     public DateTime? PublishedAt { get; set; }
 
     public DateTime? UpdatedAt { get; set; }
 
     [JsonIgnore] public bool IsUploadDate { get; init; }
+    [JsonIgnore] internal IReadOnlyList<VersionStamp>? History { get; init; }
     [JsonIgnore] public ModDate? ListDate => ModDate.From("发布", LatestVersion?.PublishedAt)
         ?? ModDate.From(IsUploadDate ? "上传" : "更新", UpdatedAt);
 
@@ -169,6 +180,8 @@ public sealed class ModDetail
 
     public List<ModVersion> Versions { get; set; } = [];
 
+    [JsonIgnore] internal bool AllowDefaultVersion { get; init; } = true;
+
     public string AuthorsLabel => string.Join("、", Authors
         .Select(a => a.Name ?? a.Nickname ?? a.Username ?? string.Empty)
         .Where(s => s.Length > 0));
@@ -178,6 +191,7 @@ public sealed class ModDetail
     {
         if (string.IsNullOrWhiteSpace(versionId))
         {
+            if (!AllowDefaultVersion) return null;
             if (SiteVersionPolicy.IsLevelLibrary(Slug, ResourceType))
                 return SiteVersionPolicy.PickDefaultVersion(this);
             versionId = LatestVersion?.VersionId;

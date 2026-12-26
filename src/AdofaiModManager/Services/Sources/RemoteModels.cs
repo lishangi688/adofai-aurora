@@ -43,6 +43,9 @@ public sealed record RemoteVersion(
     DateTime? PublishedAt = null,
     DateTime? CreatedAt = null);
 
+/// <summary>保留来源返回的顺序和时间，不在列表缓存中复制更新日志和下载链接。</summary>
+public sealed record VersionStamp(string Version, DateTime? Date);
+
 /// <summary>归一化后的 mod（列表用）。</summary>
 public sealed record RemoteMod(
     string SourceId,
@@ -64,7 +67,8 @@ public sealed record RemoteMod(
     /// 站点上的资源类型。modrift 用这个区分 mod / resourcepack / shader / plugin / library / tool / other；
     /// 其它来源都只有 mod，保持默认值即可。
     /// </summary>
-    string ResourceType = "mod");
+    string ResourceType = "mod",
+    IReadOnlyList<VersionStamp>? History = null);
 
 public sealed record RemoteModPage(IReadOnlyList<RemoteMod> Items, int Total, int Page, int PageSize);
 
@@ -198,6 +202,7 @@ public static class SourceHttp
         CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
+        var generation = SourceCache.Generation;
         if (SourceCache.TryGet(url, ttl, out var cached) && !string.IsNullOrWhiteSpace(cached))
         {
             try
@@ -234,7 +239,8 @@ public static class SourceHttp
             var parsed = JsonDocument.Parse(body);
             try
             {
-                SourceCache.Set(url, body, ttl);
+                ct.ThrowIfCancellationRequested();
+                SourceCache.Set(url, body, ttl, generation);
                 return parsed;
             }
             catch
@@ -410,6 +416,8 @@ public static class SourceCache
     private const int MaxEntries = 400;
     private const long MaxChars = 8 * 1024 * 1024;
     private static long _chars;
+    private static int _generation;
+    internal static int Generation => Volatile.Read(ref _generation);
 
     /// <summary>可选的磁盘缓存读（返回 null 表示没有）。</summary>
     public static Func<string, TimeSpan, string?>? DiskRead { get; set; }
@@ -419,6 +427,7 @@ public static class SourceCache
 
     public static bool TryGet(string key, TimeSpan ttl, out string body)
     {
+        var generation = Generation;
         lock (Memory)
         {
             if (Memory.TryGetValue(key, out var hit) && hit.Expires > DateTime.UtcNow)
@@ -430,9 +439,15 @@ public static class SourceCache
 
         if (DiskRead?.Invoke(key, ttl) is { Length: > 0 } fromDisk)
         {
-            Remember(key, fromDisk, ttl);
-            body = fromDisk;
-            return true;
+            lock (Memory)
+            {
+                if (_generation == generation)
+                {
+                    Remember(key, fromDisk, ttl);
+                    body = fromDisk;
+                    return true;
+                }
+            }
         }
 
         body = string.Empty;
@@ -454,38 +469,44 @@ public static class SourceCache
         return false;
     }
 
-    public static void Set(string key, string body, TimeSpan ttl)
+    public static void Set(string key, string body, TimeSpan ttl) => Set(key, body, ttl, Generation);
+
+    internal static void Set(string key, string body, TimeSpan ttl, int generation)
     {
-        Remember(key, body, ttl);
-        DiskWrite?.Invoke(key, body);
+        lock (Memory)
+        {
+            if (_generation != generation) return;
+            Remember(key, body, ttl);
+            DiskWrite?.Invoke(key, body);
+        }
     }
 
     /// <summary>清空进程内缓存（磁盘缓存由 ApiCache.Clear 负责）。</summary>
-    public static void Clear()
+    public static void Clear(Action? clearDisk = null)
     {
         lock (Memory)
         {
+            Interlocked.Increment(ref _generation);
             Memory.Clear();
             _chars = 0;
+            clearDisk?.Invoke();
         }
     }
 
+    // 调用方已持有 Memory 锁，代次检查与写入不可分开。
     private static void Remember(string key, string body, TimeSpan ttl)
     {
-        lock (Memory)
+        // 新鲜与过期响应共用容量限制；优先淘汰已过期或最早到期的条目。
+        if (Memory.Remove(key, out var previous)) _chars -= previous.Body.Length;
+        if (body.Length > MaxChars) return;
+        while (Memory.Count >= MaxEntries || _chars + body.Length > MaxChars)
         {
-            // 新鲜与过期响应共用容量限制；优先淘汰已过期或最早到期的条目。
-            if (Memory.Remove(key, out var previous)) _chars -= previous.Body.Length;
-            if (body.Length > MaxChars) return;
-            while (Memory.Count >= MaxEntries || _chars + body.Length > MaxChars)
-            {
-                var oldest = Memory.MinBy(pair => pair.Value.Expires);
-                _chars -= oldest.Value.Body.Length;
-                Memory.Remove(oldest.Key);
-            }
-            Memory[key] = (DateTime.UtcNow.Add(ttl), body);
-            _chars += body.Length;
+            var oldest = Memory.MinBy(pair => pair.Value.Expires);
+            _chars -= oldest.Value.Body.Length;
+            Memory.Remove(oldest.Key);
         }
+        Memory[key] = (DateTime.UtcNow.Add(ttl), body);
+        _chars += body.Length;
     }
 }
 
