@@ -115,6 +115,8 @@ begin
   end
   else if PageID = wpFinished then
   begin
+    Log('Aurora finish: ' + HeroTitle.Caption + ' / ' + WizardForm.NextButton.Caption +
+      ' / ' + PercentLabel.Caption + ' / tasks=' + IntToStr(WizardForm.RunList.Items.Count));
     if CloseButton.Visible and not WizardForm.RunList.Visible and
        (WizardForm.NextButton.Caption = CustomMessage('Launch')) and
        (HeroTitle.Caption = '升级完成') and (PercentLabel.Caption = '100%') then
@@ -261,7 +263,10 @@ function Test-AuroraInstall([string]$scope, [string]$key, [string]$desktop, [boo
     Invoke-AuroraSetup $update $options "$scope-upgrade" -interactive
     $log = Get-Content -LiteralPath "$root\$scope-upgrade.log" -Raw
     foreach ($phase in 'upgrade confirmation', 'progress', 'finish', 'launch choice') {
-        if (!$log.Contains("Aurora $phase passed")) { throw "$scope 升级向导检查失败：$phase" }
+        if (!$log.Contains("Aurora $phase passed")) {
+            Get-Content -LiteralPath "$root\$scope-upgrade.log" -Tail 30
+            throw "$scope 升级向导检查失败：$phase"
+        }
     }
     if ($log.Contains('Aurora postinstall launch') -ne (!$currentUser)) {
         throw "$scope 完成页启动行为与用户选择不符。"

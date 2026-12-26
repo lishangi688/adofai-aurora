@@ -454,6 +454,8 @@ begin
   end
   else if Finished then
   begin
+    // 小安装包的最后一次进度回调可能未到 100%，此时 Inno 已确认安装成功。
+    PercentLabel.Caption := '100%';
     if (PreviousVersion <> '') and not Reinstall and not OlderVersion then HeroTitle.Caption := '升级完成'
     else HeroTitle.Caption := '安装完成';
     HeroVersion.Caption := 'Aurora   {#AppVersion}';
