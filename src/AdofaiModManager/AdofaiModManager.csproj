@@ -6,6 +6,7 @@
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <UseWPF>true</UseWPF>
+    <SatelliteResourceLanguages>zh-Hans;zh-Hant</SatelliteResourceLanguages>
     <AssemblyTitle>Aurora</AssemblyTitle>
     <Product>Aurora</Product>
     <AssemblyName>Aurora</AssemblyName>
