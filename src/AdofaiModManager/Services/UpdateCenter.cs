@@ -226,6 +226,25 @@ public sealed class UpdateCenter
     /// </summary>
     public void InvalidateCaches()
     {
+        ResetMaps();
+        SourceCache.Clear(ApiCache.Clear);
+        GitHubUpdateService.InvalidateProbe();
+    }
+
+    internal void SourcesChanged()
+    {
+        ResetMaps();
+        ClearAll();
+    }
+
+    internal void RefreshCatalog()
+    {
+        SourceCache.Clear(ApiCache.Expire);
+        ResetMaps();
+    }
+
+    private void ResetMaps()
+    {
         lock (_mapLock)
         {
             Interlocked.Increment(ref _cacheEpoch);
@@ -236,10 +255,6 @@ public sealed class UpdateCenter
             _remoteMap = new Dictionary<string, List<(IRemoteSource Source, RemoteMod Mod)>>(StringComparer.OrdinalIgnoreCase);
             _remoteMapTime = DateTime.MinValue;
         }
-
-        ApiCache.Clear();
-        SourceCache.Clear();
-        GitHubUpdateService.InvalidateProbe();
     }
 
     /// <summary>
@@ -314,8 +329,7 @@ public sealed class UpdateCenter
     /// <summary>
     /// 检查全部已安装 mod 的更新。
     ///
-    /// 双来源策略：资源站 + GitHub 都查，**取版本更高的那个**；版本相同优先资源站
-    /// （国内更快，也给站长贡献下载量）。GitHub 连不上时静默降级，只用资源站的结果。
+    /// 每个来源独立判断；可更新的目标相同时优先资源站，GitHub 不可用时仍保留其他结果。
     /// </summary>
     public async Task CheckAllAsync(
         IReadOnlyList<InstalledMod> mods,
@@ -375,7 +389,7 @@ public sealed class UpdateCenter
                 var result = await CheckOneCoreAsync(mod, github, gitHubState, ct, siteMapSnapshot, remoteMapSnapshot);
 
                 var detail = result.Success
-                    ? (result.UpdateAvailable ? $"有更新 {result.RemoteVersion}" : "已是最新")
+                    ? result.ShortStatus
                     : $"失败：{result.Message}";
                 AppPaths.AppendDebugLog($"[check] {mod.Id} 用时 {stopwatch.ElapsedMilliseconds - before}ms · {detail}");
                 return (mod.UpdateKey, mod.Id, result);
@@ -499,7 +513,7 @@ public sealed class UpdateCenter
             : GitHubState.Unreachable;
     }
 
-    /// <summary>查一个 mod 的两个来源，并合并成一条结果。</summary>
+    /// <summary>检查一个 Mod 的所有可用来源，并合并成一条结果。</summary>
     private async Task<UpdateCheckResult> CheckOneCoreAsync(
         InstalledMod mod,
         GitHubUpdateService github,
@@ -544,11 +558,8 @@ public sealed class UpdateCenter
             }
         }
 
-        var merged = Merge(mod, site, gitHub, gitHubNote);
-
-        // 第三方源（TUF / modlist）：谁版本高用谁
-        var remote = await BuildRemoteResultAsync(mod, ct, remoteMap);
-        return remote is null ? merged : Best(merged, remote);
+        var remote = await BuildRemoteResultsAsync(mod, ct, remoteMap);
+        return Merge(mod, site, remote, gitHub, gitHubNote);
     }
 
     // ---------------- 第三方源（TUF / modlist）----------------
@@ -666,8 +677,8 @@ public sealed class UpdateCenter
         return items;
     }
 
-    /// <summary>第三方源里这个 mod 的最高版本结果（没有就返回 null）。</summary>
-    private async Task<UpdateCheckResult?> BuildRemoteResultAsync(
+    /// <summary>先保留各站的结论，避免过早丢弃能识别其他候选版本的历史。</summary>
+    private async Task<List<UpdateCheckResult>> BuildRemoteResultsAsync(
         InstalledMod mod, CancellationToken ct,
         IReadOnlyDictionary<string, List<(IRemoteSource Source, RemoteMod Mod)>>? snapshot = null)
     {
@@ -685,53 +696,85 @@ public sealed class UpdateCenter
 
         if (candidates is null || candidates.Count == 0)
         {
-            return null;
+            return [];
         }
 
-        UpdateCheckResult? best = null;
+        var results = new List<UpdateCheckResult>();
 
         foreach (var (source, remoteMod) in candidates)
         {
-            if (string.IsNullOrWhiteSpace(remoteMod.LatestVersion))
+            ct.ThrowIfCancellationRequested();
+            if (!RemoteSources.IsEnabled(source.Id) || string.IsNullOrWhiteSpace(remoteMod.LatestVersion))
             {
                 continue;
             }
 
-            // 写法相同走逐片段比较（「年份+周+字母」这类写法才不会漏报）；写法不同只比第一个数字段
-            var newer = VersionScheme.Compare(remoteMod.LatestVersion, mod.Version) > 0;
+            var target = remoteMod.LatestVersion;
+            var history = remoteMod.History;
+            var pack = SiteVersionPolicy.IsResourcePack(remoteMod.Slug, remoteMod.ResourceType, target);
+            if (pack || (history is not { Count: > 0 } && VersionScheme.NeedsHistory(mod.Version, target)))
+            {
+                var detail = await LoadHistoryAsync(token => source.GetModDetailAsync(remoteMod.Slug, token), ct);
+                if (detail is { AllowDefaultVersion: false }) continue;
+                if (detail is not null)
+                {
+                    var mapped = RemoteCatalog.ToDetail(detail, target);
+                    if (pack) target = SiteVersionPolicy.EffectiveLatestVersionId(mapped);
+                    history = SiteVersionPolicy.History(mapped);
+                }
+            }
+            if (string.IsNullOrWhiteSpace(target) || SiteVersionPolicy.IsResourcePack(remoteMod.Slug, remoteMod.ResourceType, target)) continue;
+            var relation = VersionScheme.Evaluate(mod.Version, target, history);
+            var newer = relation == VersionRelation.RemoteNewer;
 
             var result = new UpdateCheckResult
             {
                 Success = true,
                 UpdateAvailable = newer,
                 LocalVersion = mod.Version,
-                RemoteVersion = remoteMod.LatestVersion,
+                RemoteVersion = target,
+                History = history,
+                VersionSchemeMismatch = relation == VersionRelation.Unknown,
                 SourceLabel = source.DisplayName,
                 RemoteSourceId = source.Id,
                 RemoteSlug = remoteMod.Slug,
-                Message = newer
-                    ? $"{source.DisplayName} 有新版 {remoteMod.LatestVersion}"
-                    : $"{source.DisplayName} 已是最新（{remoteMod.LatestVersion}）",
+                Message = Describe(source.DisplayName, target, relation),
             };
 
-            if (best is null || VersionScheme.Compare(result.RemoteVersion, best.RemoteVersion) > 0)
-            {
-                best = result;
-            }
+            results.Add(result);
         }
 
-        return best;
+        return results;
     }
 
-    /// <summary>两个结果取更好的：优先「有更新」的，其次版本更高的（相同则保留 a，维持原有优先级）。</summary>
-    private static UpdateCheckResult Best(UpdateCheckResult a, UpdateCheckResult b)
+    /// <summary>同一目标优先采信完整历史。不同目标只能在同一个来源内比较时间，不能比较跨站上传时间。</summary>
+    internal static UpdateCheckResult Best(UpdateCheckResult a, UpdateCheckResult b)
     {
+        if (VersionScheme.Identical(a.RemoteVersion, b.RemoteVersion))
+        {
+            var first = VersionScheme.FromHistory(a.LocalVersion, a.RemoteVersion, a.History);
+            var second = VersionScheme.FromHistory(b.LocalVersion, b.RemoteVersion, b.History);
+            if (first == VersionRelation.RemoteOlder) return a;
+            if (second == VersionRelation.RemoteOlder) return b;
+            if (first == VersionRelation.RemoteNewer) return a;
+            if (second == VersionRelation.RemoteNewer) return b;
+            if (a.UpdateAvailable == b.UpdateAvailable && a.VersionSchemeMismatch == b.VersionSchemeMismatch) return a;
+        }
         if (a.UpdateAvailable != b.UpdateAvailable)
         {
             return a.UpdateAvailable ? a : b;
         }
 
-        return VersionScheme.Compare(b.RemoteVersion, a.RemoteVersion) > 0 ? b : a;
+        if (!a.UpdateAvailable) return a.VersionSchemeMismatch && !b.VersionSchemeMismatch ? b : a;
+        var relation = VersionScheme.FromHistory(a.RemoteVersion, b.RemoteVersion, a.History)
+            ?? VersionScheme.FromHistory(a.RemoteVersion, b.RemoteVersion, b.History);
+        if (relation is null)
+        {
+            // 跨站无共同历史时，仅在两个方向都能确定先后时按版本号选取。
+            if (VersionScheme.Evaluate(b.RemoteVersion, a.RemoteVersion) != VersionRelation.RemoteOlder) return a;
+            relation = VersionScheme.Evaluate(a.RemoteVersion, b.RemoteVersion);
+        }
+        return relation == VersionRelation.RemoteNewer ? b : a;
     }
 
     /// <summary>把"已安装 mod"转成资源站侧的检查结果（没有匹配则为 null）。</summary>
@@ -744,156 +787,79 @@ public sealed class UpdateCenter
             return null;
         }
 
-        // 写法一致：直接逐段比较版本号。
-        // LevelLibrary 例外：3.4-xxx 按点分段会忽略连字符后的修订号，且历史上还有 5.2.x 编号，
-        // 统一按站点版本列表判断本地是否就是有效的 Mod 最新版本。
-        if (VersionScheme.Same(mod.Version, site.Version)
-            && !SiteVersionPolicy.IsLevelLibrary(site.Slug, site.ResourceType))
+        IReadOnlyList<VersionStamp>? history = null;
+        if (VersionScheme.NeedsHistory(mod.Version, site.Version) && AppServices.CreateApiClient() is { } client)
         {
-            var newer = VersionScheme.Compare(site.Version, mod.Version) > 0;
-            return BuildSiteResult(mod, site, newer, schemeMismatch: false);
+            var detail = await LoadHistoryAsync(token => client.GetModDetailAsync(site.ResourceType, site.Slug, token), ct);
+            if (detail is not null) history = SiteVersionPolicy.History(detail);
         }
-
-        // 写法不同（例：本地 26w40c 是"年份+周"，资源站 26.5.1 是三段数字）：
-        // 逐段比较会误判，所以改用「身份判断」——
-        // 站点的 latestVersion 是作者手动指定的"最新版本"，只要能在站点版本列表里
-        // 认出本地这一版，就能确定自己是不是最新，完全不需要比较版本号大小。
-        var identity = await TryMatchVersionIdentityAsync(mod, site, ct);
-
-        if (identity is { } isLatest)
-        {
-            return BuildSiteResult(mod, site, newer: !isLatest, schemeMismatch: false);
-        }
-
-        // 连认都认不出来：只比第一个数字段（宁可少报也不误报），并标注"规则不同"
-        var fallbackNewer = VersionScheme.CompareFirstNumber(site.Version, mod.Version) > 0;
-        return BuildSiteResult(mod, site, fallbackNewer, schemeMismatch: true);
-    }
-
-    private static UpdateCheckResult BuildSiteResult(
-        InstalledMod mod,
-        SiteModMatch site,
-        bool newer,
-        bool schemeMismatch)
-    {
+        var relation = VersionScheme.Evaluate(mod.Version, site.Version, history);
         return new UpdateCheckResult
         {
             Success = true,
-            UpdateAvailable = newer,
+            UpdateAvailable = relation == VersionRelation.RemoteNewer,
             LocalVersion = mod.Version,
             RemoteVersion = site.Version,
             SiteSlug = site.Slug,
             SiteResourceType = site.ResourceType,
             SourceLabel = AppServices.SiteDisplayName,
-            VersionSchemeMismatch = schemeMismatch,
-            Message = BuildSiteMessage(site.Version, mod.Version, newer, schemeMismatch),
+            History = history,
+            VersionSchemeMismatch = relation == VersionRelation.Unknown,
+            Message = Describe(AppServices.SiteDisplayName, site.Version, relation),
         };
     }
 
-    /// <summary>
-    /// 「身份判断」：把本地版本号与站点版本列表逐个比对（忽略大小写、分隔符、括号标签）。
-    /// 返回 true = 本地就是作者指定的最新版；false = 本地是列表里的旧版本；null = 列表里认不出这一版。
-    /// </summary>
-    private static async Task<bool?> TryMatchVersionIdentityAsync(
-        InstalledMod mod,
-        SiteModMatch site,
-        CancellationToken ct)
+    internal static async Task<T?> LoadHistoryAsync<T>(Func<CancellationToken, Task<T>> fetch, CancellationToken ct) where T : class?
     {
-        if (string.IsNullOrWhiteSpace(mod.Version))
-        {
-            return null;
-        }
-
+        ct.ThrowIfCancellationRequested();
         try
         {
-            var client = AppServices.CreateApiClient();
-            if (client is null)
-            {
-                return null;
-            }
-
-            // 详情接口有缓存（30 分钟），所以只在"写法不同"的少数 mod 上多花一次请求
-            var detail = await client.GetModDetailAsync(site.ResourceType, site.Slug, ct);
-            var target = NormalizeName(mod.Version);
-
-            if (target.Length == 0)
-            {
-                return null;
-            }
-
-            var matched = detail.Versions
-                .Where(v => !string.IsNullOrWhiteSpace(v.VersionId))
-                .Select(v => NormalizeName(v.VersionId))
-                .Where(id => id == target)
-                .ToList();
-
-            if (matched.Count == 0)
-            {
-                return null;
-            }
-
-            var latest = NormalizeName(SiteVersionPolicy.EffectiveLatestVersionId(detail));
-            return latest.Length > 0 && matched.All(id => id == latest);
+            var result = await fetch(ct);
+            ct.ThrowIfCancellationRequested();
+            return result;
         }
-        catch
+        catch (Exception ex) when (!ct.IsCancellationRequested)
         {
+            AppPaths.AppendDebugLog($"[check] 版本历史不可用：{ex.Message}");
             return null;
         }
     }
 
-    private static string BuildSiteMessage(string remote, string? local, bool newer, bool schemeMismatch)
+    private static string Describe(string source, string remote, VersionRelation relation) => relation switch
     {
-        // 注意参数含义：schemeMismatch = true 才是"写法不同"。
-        // （原来这里叫 sameScheme 却传进来 schemeMismatch，正常的 mod 全都显示成"版本号规则不同"）
-        var site = AppServices.SiteDisplayName;
+        VersionRelation.RemoteNewer => $"{source} 有新版 {remote}",
+        VersionRelation.RemoteOlder => $"本地版本比 {source} 的 {remote} 更新",
+        VersionRelation.Same => $"已是最新（{remote}）",
+        _ => $"{source} 为 {remote}，版本不同，无法判断先后",
+    };
 
-        if (schemeMismatch)
-        {
-            return newer
-                ? $"{site} 有新版 {remote}（本地 {local}，两者版本号规则不同）"
-                : $"{site} 为 {remote}，本地为 {local}（版本号规则不同，无法逐段比较）";
-        }
-
-        return newer ? $"{site} 有新版 {remote}" : $"{site} 已是最新（{remote}）";
-    }
-
-    /// <summary>
-    /// 合并两个来源：谁版本高用谁；版本相同优先资源站；
-    /// GitHub 的异常情况只记一条"次要说明"，不影响主结果。
-    /// </summary>
-    private static UpdateCheckResult Merge(
+    /// <summary>合并所有来源。其他站点能确认是旧版时，不能仅靠版本号猜测或回退下载该版本。</summary>
+    internal static UpdateCheckResult Merge(
         InstalledMod mod,
         UpdateCheckResult? site,
+        IReadOnlyList<UpdateCheckResult> remote,
         UpdateCheckResult? gitHub,
         string? gitHubNote)
     {
-        if (site is not null && gitHub is not null)
+        var candidates = new List<UpdateCheckResult>();
+        if (site is not null) candidates.Add(site);
+        candidates.AddRange(remote);
+        if (gitHub is not null) candidates.Add(gitHub);
+        if (candidates.Count > 0)
         {
-            var cmp = VersionScheme.Compare(gitHub.RemoteVersion, site.RemoteVersion);
-
-            if (cmp > 0)
+            var eligible = candidates.Where(c => !c.UpdateAvailable || !candidates.Any(other =>
+                VersionScheme.FromHistory(mod.Version, c.RemoteVersion, other.History) == VersionRelation.RemoteOlder)).ToList();
+            if (eligible.Count == 0) return new UpdateCheckResult
             {
-                // GitHub 更新更快 → 用 GitHub，并注明资源站当前版本
-                return Combine(gitHub, site, $"{AppServices.SiteDisplayName} {site.RemoteVersion}");
-            }
-
-            if (cmp < 0)
-            {
-                return Combine(site, gitHub, $"{gitHub.SourceLabel ?? "GitHub"} {gitHub.RemoteVersion}");
-            }
-
-            // 版本一致：优先资源站（下载更快，也不给 GitHub 添流量）
-            return Combine(site, gitHub, null);
-        }
-
-        if (site is not null)
-        {
-            return Combine(site, null, gitHubNote);
-        }
-
-        if (gitHub is not null)
-        {
-            return Combine(gitHub, null, null);
+                Success = true, LocalVersion = mod.Version, RemoteVersion = candidates[0].RemoteVersion,
+                SourceLabel = candidates[0].SourceLabel, VersionSchemeMismatch = true,
+                Message = "各来源的版本历史冲突，无法判断先后。",
+            };
+            var main = eligible.Aggregate(Best);
+            var other = main == gitHub ? eligible.FirstOrDefault(c => c != gitHub) : gitHub;
+            var note = other is null || !eligible.Contains(other) || VersionScheme.Identical(main.RemoteVersion, other.RemoteVersion)
+                ? gitHubNote : $"{other.SourceLabel} {other.RemoteVersion}";
+            return Combine(main, main == gitHub && site is not null && eligible.Contains(site) ? site : null, note);
         }
 
         if (gitHubNote is not null)
@@ -923,7 +889,7 @@ public sealed class UpdateCenter
     {
         var fallback = main.SiteSlug is not null
             ? main
-            : other is { UpdateAvailable: true }
+            : other is { UpdateAvailable: true, SiteSlug: not null }
                 ? other
                 : null;
 
@@ -939,6 +905,9 @@ public sealed class UpdateCenter
             Message = main.Message,
             SecondaryNote = note,
             VersionSchemeMismatch = main.VersionSchemeMismatch,
+            History = main.History,
+            RemoteSourceId = main.RemoteSourceId,
+            RemoteSlug = main.RemoteSlug,
             SiteSlug = fallback?.SiteSlug,
             SiteResourceType = fallback?.SiteResourceType,
             SiteVersion = fallback?.RemoteVersion,

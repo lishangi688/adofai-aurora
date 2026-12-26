@@ -535,6 +535,7 @@ public partial class SettingsPage : Page
 
         AppServices.Settings.Settings.CheckGitHubUpdates = SourceGitHubCheck.IsChecked == true;
         AppServices.Settings.Save();
+        AppServices.Updates.ClearAll();
 
         if (SourceGitHubCheck.IsChecked != true)
         {
@@ -614,7 +615,8 @@ public partial class SettingsPage : Page
 
         AppServices.Settings.Save();
 
-        SourceToggleHint.Text = "已保存，更改会在「在线 Mod」页面下次打开或切换来源时生效。";
+        AppServices.Updates.SourcesChanged();
+        SourceToggleHint.Text = "已保存，下次检查更新时将使用已启用的来源。";
     }
 
     private void DiagnosticLog_Changed(object sender, RoutedEventArgs e)

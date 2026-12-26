@@ -1,177 +1,110 @@
-using System.Text;
 using System.Text.RegularExpressions;
+using AdofaiModManager.Services.Sources;
 
 namespace AdofaiModManager.Services;
 
-/// <summary>
-/// 版本号"写法"的判断与比较 —— 用来处理作者在两边（mod 内的 Info.json / 资源站 / GitHub）
-/// 用了不同格式的版本号时的更新判断，避免误报"有更新"，也避免漏报。
-///
-/// 例：本地 Info.json 写的是 26w40c（年份+周+修订字母），资源站上填的是 26.5.1（三段数字）。
-/// 这种直接逐段比较会得出"资源站更新"的假结论。
-/// </summary>
+internal enum VersionRelation { Unknown, Same, RemoteOlder, RemoteNewer }
+
+/// <summary>Mod 更新判断。推荐标记决定下载目标，独立的版本历史决定本地是否落后。</summary>
 public static class VersionScheme
 {
-    /// <summary>两边是否是同一套写法（判断"字母是否紧贴数字"）。</summary>
-    public static bool Same(string? a, string? b) => HasGluedDigitLetter(a) == HasGluedDigitLetter(b);
-
-    /// <summary>字母紧贴数字：26w40c → true；26.5.1、26.5 Alpha、1.0.0-beta、2.0.r125 → false。</summary>
-    public static bool HasGluedDigitLetter(string? version) =>
-        !string.IsNullOrWhiteSpace(version) && Regex.IsMatch(version, @"[0-9][A-Za-z]");
-
-    /// <summary>只比较第一个数字段（写法不同时的兜底，宁可少报也不误报）。</summary>
-    public static int CompareFirstNumber(string? a, string? b)
+    internal static string Identity(string? version)
     {
-        static int FirstNumber(string? version)
-        {
-            var match = Regex.Match(version ?? string.Empty, @"\d+");
-            return match.Success && int.TryParse(match.Value, out var value) ? value : 0;
-        }
-
-        return FirstNumber(a).CompareTo(FirstNumber(b));
+        var text = version?.Trim() ?? string.Empty;
+        return text.Length > 1 && text[0] is 'v' or 'V' && char.IsAsciiDigit(text[1]) ? text[1..] : text;
     }
 
-    /// <summary>
-    /// 版本号比较（mod 用）。
-    ///
-    /// 「年份+周」这一套写法（26w40c / 26w42a）里，字母是修订、数字里夹着周数，
-    /// 旧做法只取第一个数字段会漏报更新，所以这套写法改用"逐片段比较"。
-    /// 其余写法保持原有行为：写法相同逐段比较，写法不同只比第一段。
-    /// </summary>
-    public static int Compare(string? a, string? b)
-    {
-        if (HasGluedDigitLetter(a) && HasGluedDigitLetter(b))
-        {
-            return CompareTokenized(a, b);
-        }
+    internal static bool Identical(string? left, string? right) => !string.IsNullOrWhiteSpace(left) &&
+        string.Equals(Identity(left), Identity(right), StringComparison.OrdinalIgnoreCase);
 
-        return Same(a, b)
-            ? KernelService.CompareVersions(a, b)
-            : CompareFirstNumber(a, b);
+    internal static bool NeedsHistory(string? local, string? remote) =>
+        !string.IsNullOrWhiteSpace(local) && !string.IsNullOrWhiteSpace(remote) && !Identical(local, remote);
+
+    internal static string Badge(string? local, string? remote, IReadOnlyList<VersionStamp>? history) =>
+        Evaluate(local, remote, history) switch
+        {
+            VersionRelation.RemoteNewer => "可更新",
+            VersionRelation.Unknown when NeedsHistory(local, remote) => "版本不同",
+            _ => "已安装",
+        };
+
+    internal static VersionRelation Evaluate(string? local, string? remote, IReadOnlyList<VersionStamp>? history = null)
+    {
+        if (Identical(local, remote)) return VersionRelation.Same;
+        if (string.IsNullOrWhiteSpace(local) || string.IsNullOrWhiteSpace(remote)) return VersionRelation.Unknown;
+        return FromHistory(local, remote, history) ?? CompareLabels(Identity(local), Identity(remote));
     }
 
-    /// <summary>
-    /// 判断"远端是否比本地新"（纯字符串判断，不发网络请求，适合列表里批量使用）。
-    /// </summary>
-    public static bool IsRemoteNewer(string? local, string? remote)
+    // 只在同一来源内比较时间。保留 API 的新到旧顺序，不能用下拉框按版本号重排后的列表。
+    internal static VersionRelation? FromHistory(string? local, string? remote, IReadOnlyList<VersionStamp>? history)
     {
-        if (string.IsNullOrWhiteSpace(local) || string.IsNullOrWhiteSpace(remote))
+        if (history is not { Count: > 1 }) return null;
+        int from = -1, to = -1;
+        for (var i = 0; i < history.Count; i++)
         {
-            return false;
+            if (Identical(local, history[i].Version))
+            {
+                if (from >= 0) return VersionRelation.Unknown;
+                from = i;
+            }
+            if (Identical(remote, history[i].Version))
+            {
+                if (to >= 0) return VersionRelation.Unknown;
+                to = i;
+            }
         }
-
-        return Compare(remote, local) > 0;
+        if (from < 0 || to < 0) return null;
+        if (from == to) return VersionRelation.Same;
+        if (history[from].Date is { } a && history[to].Date is { } b)
+            return a == b ? VersionRelation.Unknown : b > a ? VersionRelation.RemoteNewer : VersionRelation.RemoteOlder;
+        return to < from ? VersionRelation.RemoteNewer : VersionRelation.RemoteOlder;
     }
 
-    /// <summary>
-    /// 把版本号切成「连续数字」与「连续字母」的片段后逐段比较。
-    /// 例：26w40c → [26][w][40][c]，与 26w42a → [26][w][42][a] 比到第三段得出 42 &gt; 40。
-    /// 片段先用完的一方视为更小（例：26w40 &lt; 26w40c，1.0 &lt; 1.0.1）。
-    /// </summary>
-    private static int CompareTokenized(string? a, string? b)
+    // 无历史时只比较有明确对应关系的数字段。不能按单词字典序推断发布阶段，
+    // 也不能把未知的本地开发版当成旧版。保留完整分隔符和括号，避免 1.10 / 11.0 等碰撞。
+    private static VersionRelation CompareLabels(string local, string remote)
     {
-        var left = Tokenize(a);
-        var right = Tokenize(b);
-        var count = Math.Max(left.Count, right.Count);
-
-        for (var i = 0; i < count; i++)
+        const string pattern = @"^([0-9]+(?:\.[0-9]+)*)(.*)$";
+        var a = Regex.Match(local, pattern);
+        var b = Regex.Match(remote, pattern);
+        if (!a.Success || !b.Success) return VersionRelation.Unknown;
+        var left = a.Groups[1].Value.Split('.');
+        var right = b.Groups[1].Value.Split('.');
+        var suffix = a.Groups[2].Value;
+        var targetSuffix = b.Groups[2].Value;
+        var plain = suffix.Length == 0 && targetSuffix.Length == 0;
+        if (!plain && left.Length != right.Length) return VersionRelation.Unknown;
+        // 手装开发版的标记可能含分支名、日期或构建号，不能仅凭前面的数字触发覆盖。
+        const string revision = @"^([-_. ]*[a-zA-Z]*)([0-9]+)([a-zA-Z]?)$";
+        var x = Regex.Match(suffix, revision);
+        var y = Regex.Match(targetSuffix, revision);
+        if (suffix.Length > 0 && (!x.Success || !y.Success ||
+            !string.Equals(x.Groups[1].Value, y.Groups[1].Value, StringComparison.OrdinalIgnoreCase)))
+            return VersionRelation.Unknown;
+        if (targetSuffix.Length > 0 && !y.Success) return VersionRelation.Unknown;
+        for (var i = 0; i < Math.Max(left.Length, right.Length); i++)
         {
-            var hasLeft = i < left.Count;
-            var hasRight = i < right.Count;
-
-            if (!hasLeft)
-            {
-                return -1;
-            }
-
-            if (!hasRight)
-            {
-                return 1;
-            }
-
-            var compare = CompareToken(left[i], right[i]);
-            if (compare != 0)
-            {
-                return compare;
-            }
+            var order = NumberOrder(left.ElementAtOrDefault(i) ?? "0", right.ElementAtOrDefault(i) ?? "0");
+            if (order != 0) return Relation(order);
         }
+        if (plain) return VersionRelation.Same;
 
-        return 0;
+        // 同一种修订格式可比较序号，例如 -171、_beta2、w40c；阶段名称不同留给来源历史。
+        if (!x.Success || !y.Success) return VersionRelation.Unknown;
+        var number = NumberOrder(x.Groups[2].Value, y.Groups[2].Value);
+        if (number != 0) return Relation(number);
+        var letter = StringComparer.OrdinalIgnoreCase.Compare(x.Groups[3].Value, y.Groups[3].Value);
+        return letter == 0 ? VersionRelation.Unknown : Relation(letter);
     }
 
-    private static int CompareToken(string a, string b)
+    private static int NumberOrder(string a, string b)
     {
-        var aIsNumber = a.All(char.IsDigit);
-        var bIsNumber = b.All(char.IsDigit);
-
-        if (aIsNumber && bIsNumber)
-        {
-            if (long.TryParse(a, out var av) && long.TryParse(b, out var bv))
-            {
-                return av.CompareTo(bv);
-            }
-
-            // 超长数字：先比位数再比字典序
-            return a.Length != b.Length ? a.Length.CompareTo(b.Length) : string.CompareOrdinal(a, b);
-        }
-
-        // 数字段排在字母段之前（同一套写法两端通常类型一致，这条只是兜底）
-        if (aIsNumber != bIsNumber)
-        {
-            return aIsNumber ? -1 : 1;
-        }
-
-        var ignoreCase = string.Compare(a, b, StringComparison.OrdinalIgnoreCase);
-        return ignoreCase != 0 ? ignoreCase : string.CompareOrdinal(a, b);
+        a = a.TrimStart('0');
+        b = b.TrimStart('0');
+        return a.Length == b.Length ? string.CompareOrdinal(a, b) : a.Length.CompareTo(b.Length);
     }
 
-    private static List<string> Tokenize(string? version)
-    {
-        var tokens = new List<string>();
+    private static VersionRelation Relation(int order) => order < 0 ? VersionRelation.RemoteNewer : VersionRelation.RemoteOlder;
 
-        if (string.IsNullOrWhiteSpace(version))
-        {
-            return tokens;
-        }
-
-        var current = new StringBuilder();
-        bool? digits = null;
-
-        foreach (var c in version)
-        {
-            if (!char.IsLetterOrDigit(c))
-            {
-                if (current.Length > 0)
-                {
-                    tokens.Add(current.ToString());
-                    current.Clear();
-                    digits = null;
-                }
-
-                continue;
-            }
-
-            var isDigit = char.IsDigit(c);
-
-            if (digits is null)
-            {
-                digits = isDigit;
-            }
-            else if (digits != isDigit)
-            {
-                tokens.Add(current.ToString());
-                current.Clear();
-                digits = isDigit;
-            }
-
-            current.Append(c);
-        }
-
-        if (current.Length > 0)
-        {
-            tokens.Add(current.ToString());
-        }
-
-        return tokens;
-    }
+    public static bool IsRemoteNewer(string? local, string? remote) => Evaluate(local, remote) == VersionRelation.RemoteNewer;
 }

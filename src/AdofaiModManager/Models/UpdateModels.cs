@@ -1,3 +1,5 @@
+using AdofaiModManager.Services.Sources;
+
 namespace AdofaiModManager.Models;
 
 public enum UpdateSourceKind
@@ -67,10 +69,9 @@ public sealed class UpdateCheckResult
     /// </summary>
     public string? SecondaryNote { get; set; }
 
-    /// <summary>
-    /// 两边版本号"写法"不同（无法逐段比较）。
-    /// 例：本地 26w40（年份+周）vs 资源站 26.5.1（三段数字）。
-    /// </summary>
+    internal IReadOnlyList<VersionStamp>? History { get; init; }
+
+    /// <summary>版本不同，缺少足够的信息判断先后。</summary>
     public bool VersionSchemeMismatch { get; set; }
 
     /// <summary>是否同时存在可用于下载的资源站版本（GitHub 下载失败时兜底用）</summary>
@@ -80,5 +81,5 @@ public sealed class UpdateCheckResult
         ? "检查失败"
         : UpdateAvailable
             ? $"可更新 → {RemoteVersion}"
-            : "已是最新";
+            : VersionSchemeMismatch ? "版本不同，无法判断先后" : "已是最新";
 }

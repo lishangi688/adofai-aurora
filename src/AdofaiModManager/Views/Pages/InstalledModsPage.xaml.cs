@@ -289,7 +289,7 @@ public partial class InstalledModsPage : Page
                     : string.IsNullOrWhiteSpace(result.RemoteVersion)
                         ? "无可用更新源"
                         : result.VersionSchemeMismatch
-                            ? $"版本号规则不同（{result.SourceLabel ?? AppServices.SiteDisplayName} {result.RemoteVersion} / 本地 {mod.Version}）"
+                            ? $"版本不同，无法判断先后（{result.SourceLabel ?? AppServices.SiteDisplayName} {result.RemoteVersion} / 本地 {mod.Version ?? "未知"}）"
                             : $"已是最新{via}"
                 : $"检查失败{via}";
 

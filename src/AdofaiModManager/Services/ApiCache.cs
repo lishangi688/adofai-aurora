@@ -13,6 +13,20 @@ namespace AdofaiModManager.Services;
 /// </summary>
 public static class ApiCache
 {
+    private static readonly object WriteLock = new();
+    private static int _generation;
+    internal static int Generation => Volatile.Read(ref _generation);
+    private static long _freshAfter;
+
+    // 在线页手动刷新仍保留上次快照，断网时可继续显示。
+    internal static void Expire()
+    {
+        lock (WriteLock)
+        {
+            Interlocked.Increment(ref _generation);
+            Volatile.Write(ref _freshAfter, DateTime.UtcNow.Ticks);
+        }
+    }
     private static readonly JsonSerializerOptions Options = new()
     {
         PropertyNameCaseInsensitive = true,
@@ -26,7 +40,9 @@ public static class ApiCache
     public static bool TryGetStale<T>(string key, out T? value) =>
         TryGetCore(key, null, out value);
 
-    public static void Set<T>(string key, T value)
+    public static void Set<T>(string key, T value) => Set(key, value, Generation);
+
+    internal static void Set<T>(string key, T value, int generation)
     {
         try
         {
@@ -36,7 +52,10 @@ public static class ApiCache
             try
             {
                 File.WriteAllText(temp, JsonSerializer.Serialize(value));
-                File.Move(temp, path, true);
+                lock (WriteLock)
+                {
+                    if (generation == _generation) File.Move(temp, path, true);
+                }
             }
             finally { File.Delete(temp); }
         }
@@ -51,6 +70,15 @@ public static class ApiCache
     /// 而不是几秒内全部命中缓存、看起来像"没检查"）。
     /// </summary>
     public static void Clear()
+    {
+        lock (WriteLock)
+        {
+            Interlocked.Increment(ref _generation);
+            DeleteFiles();
+        }
+    }
+
+    private static void DeleteFiles()
     {
         try
         {
@@ -93,9 +121,10 @@ public static class ApiCache
                 return false;
             }
 
-            if (ttl is not null && DateTime.UtcNow - File.GetLastWriteTimeUtc(path) > ttl)
+            if (ttl is not null)
             {
-                return false;
+                var modified = File.GetLastWriteTimeUtc(path);
+                if (modified.Ticks < Volatile.Read(ref _freshAfter) || DateTime.UtcNow - modified > ttl) return false;
             }
 
             value = JsonSerializer.Deserialize<T>(File.ReadAllText(path), Options);

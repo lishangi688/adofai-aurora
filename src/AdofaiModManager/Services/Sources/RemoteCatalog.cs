@@ -143,10 +143,11 @@ public static class RemoteCatalog
         FavoriteCount = Clamp(mod.Likes),
         UpdatedAt = mod.UpdatedAt,
         IsUploadDate = mod.SourceId == "tuf",
+        History = mod.History,
         LatestVersion = new ModLatestVersion { VersionId = mod.LatestVersion },
     };
 
-    public static ModDetail ToDetail(RemoteModDetail detail) => new()
+    public static ModDetail ToDetail(RemoteModDetail detail, string? listedVersion = null) => new()
     {
         Id = detail.Mod.Id,
         ResourceType = "MOD",
@@ -159,7 +160,9 @@ public static class RemoteCatalog
         Description = detail.Description,
         SourceUrl = detail.Mod.HomepageUrl,
         HomepageUrl = detail.Mod.HomepageUrl,
-        LatestVersion = new ModLatestVersion { VersionId = detail.Mod.LatestVersion },
+        AllowDefaultVersion = detail.AllowDefaultVersion,
+        LatestVersion = new ModLatestVersion { VersionId = !detail.AllowDefaultVersion ? null :
+            string.IsNullOrWhiteSpace(listedVersion) ? detail.Mod.LatestVersion : listedVersion },
         Versions = detail.Versions.Select(v => new ModVersion
         {
             Id = v.VersionId,
@@ -179,7 +182,7 @@ public static class RemoteCatalog
         {
             if (installedByKey.TryGetValue(key, out var localVersion) && !string.IsNullOrWhiteSpace(localVersion))
             {
-                return VersionScheme.IsRemoteNewer(localVersion, mod.LatestVersion) ? "可更新" : "已安装";
+                return VersionScheme.Badge(localVersion, mod.LatestVersion, mod.History);
             }
         }
 
