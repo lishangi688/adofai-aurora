@@ -545,6 +545,37 @@ public sealed class ModVersionHistoryTests
         Assert.Empty(match.Alternatives);
     }
 
+    [Theory]
+    [InlineData(null)]
+    [InlineData("https://example.org/Other.zip")]
+    public void UnrelatedRepositoryEntryCannotHideSiteUpdate(string? url)
+    {
+        var mod = new InstalledMod { Id = "Demo", Version = "1.0" };
+        var json = JsonSerializer.Serialize(new { Releases = new[] { new { Id = "Other", Version = "3.0", DownloadUrl = url } } });
+        var repository = GitHubUpdateService.ParseRepositoryJson(json, mod.Id, mod.Version);
+        var site = Result("1.0", "2.0");
+        site.SiteSlug = "demo";
+        var result = UpdateCenter.Merge(mod, site, [], repository, null, RemoteSources.RepositoryId);
+        Assert.Equal("2.0", result.RemoteVersion);
+        Assert.True(result.UpdateAvailable);
+        Assert.Equal("demo", result.SiteSlug);
+        Assert.False(repository.Success);
+        Assert.Null(repository.DownloadUrl);
+    }
+
+    [Theory]
+    [InlineData("""[{"Version":"2.0"}]""", true)]
+    [InlineData("""[{"Id":"  ","Version":"2.0"}]""", true)]
+    [InlineData("""[{"Id":"dEMo","Version":"2.0"}]""", true)]
+    [InlineData("""[{"Id":"Other","Version":"3.0"},{"Version":"2.0"}]""", false)]
+    [InlineData("""[{"Id":"Other","Version":"3.0"},{"Id":"Demo","Version":"2.0"}]""", true)]
+    public void OnlySingleReleaseCanOmitModId(string releases, bool accepted)
+    {
+        var result = GitHubUpdateService.ParseRepositoryJson($$"""{"Releases":{{releases}} }""", "Demo", "1.0");
+        Assert.Equal(accepted, result.Success);
+        Assert.Equal(accepted ? "2.0" : null, result.RemoteVersion);
+    }
+
     [Fact]
     public void RepositoryNeedsAVersionEvenWhenTheDownloadLinkIsValid()
     {

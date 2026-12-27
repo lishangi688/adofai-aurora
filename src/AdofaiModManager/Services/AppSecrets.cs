@@ -13,5 +13,5 @@ internal static class AppSecrets
     /// Aurora 专用的 ADOFAI Tools 公共 API key。
     /// 留空表示不内置（行为退回“必须由用户填写 key”）。
     /// </summary>
-    internal const string AdofaiToolsApiKey = "adof_sk_-g9Z95D3rfQHOb5eO6zW00kQERqQIDa1xF-bkialLDY";
+    internal const string AdofaiToolsApiKey = "adof_sk_hvBcGS6bo3h_h-OO1yLzN1mhVOyDETS5mSLBGHojSSU";
 }

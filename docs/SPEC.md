@@ -72,7 +72,7 @@
 > 💡 重要发现：`Repository` 字段本身就是"从 GitHub 更新"的标准机制。例如 AdofaiTweaks、CreplayMod 都已自带 GitHub 的 `Repository.json`。我们直接复用这个，比重新发明更可靠。
 
 ### GitHub 更新设计（两层）
-1. 优先读 mod 自带的 `Repository`（一个 `Repository.json`，格式 `{"Releases":[{"Id","Version","DownloadUrl"}]}`）
+1. 优先读 mod 自带的 `Repository`（一个 `Repository.json`，格式 `{"Releases":[{"Id","Version","DownloadUrl"}]}`）。按 Mod Id 匹配，忽略大小写。仅当清单只有一条记录且 Id 缺失或空白时，才允许使用该记录作为兼容回退。
 2. 没有 `Repository` 时，退回 **GitHub Releases API**：取最新 Release → 自动挑最像 mod 的 zip（识别不准时允许用户手动选，并记住选择）
 3. **raw 不通时改走 API**：`raw.githubusercontent.com` 在国内常被 DNS 污染，但 `api.github.com` 通常能通。
    所以当 `Repository.json` 取不到时，只要链接是 GitHub 域名，就自动改用 Releases API 再试一次。

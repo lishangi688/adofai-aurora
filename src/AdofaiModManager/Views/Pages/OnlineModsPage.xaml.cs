@@ -1742,7 +1742,8 @@ public partial class OnlineModsPage : Page
         if (_populatingSelection) return;
         var selected = VersionCombo.SelectedItem as ModVersion;
         _chosenVersion = selected?.VersionId;
-        _chosenFile = selected?.PreferredFile?.Id;
+        // 只记住用户手选的文件。同版本重新上传时，自动选择应跟随新的首选包。
+        _chosenFile = null;
         _populatingSelection = true;
         try { PopulateFiles(selected); }
         finally { _populatingSelection = false; }

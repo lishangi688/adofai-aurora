@@ -222,11 +222,10 @@ public sealed class GitHubUpdateService
             return new UpdateCheckResult { Success = false, Message = "Repository.json 里没有版本信息。" };
         }
 
-        // 一个 Repository.json 里可能列着同一作者的好几个 mod：
-        // 只有"整个文件就一条"时才允许按位置兜底，否则拿别的 mod 的版本号会误报更新
-        var release = repository.Releases.FirstOrDefault(r =>
-                          string.Equals(r.Id, modId, StringComparison.OrdinalIgnoreCase))
-                      ?? (repository.Releases.Count == 1 ? repository.Releases[0] : null);
+        // 兼容只有一条且省略 Id 的旧清单；明确声明了其他 Mod 的条目不能参与版本比较。
+        var release = repository.Releases.FirstOrDefault(r => r is not null &&
+            (string.Equals(r.Id, modId, StringComparison.OrdinalIgnoreCase) ||
+             repository.Releases.Count == 1 && string.IsNullOrWhiteSpace(r.Id)));
 
         if (release is null)
         {
