@@ -30,11 +30,11 @@
             </StackPanel>
         </DockPanel>
 
-        <ui:InfoBar x:Name="StatusBar"
-                    Grid.Row="1"
-                    Margin="0,12,0,0"
-                    IsClosable="True"
-                    IsOpen="False" />
+        <StackPanel Grid.Row="1">
+            <ui:InfoBar x:Name="StatusBar" Margin="0,12,0,0" IsClosable="True" IsOpen="False" />
+            <ProgressBar x:Name="InstallProgress" Margin="0,6,0,0" Height="4" Visibility="Collapsed"
+                         AutomationProperties.Name="收藏的 Mod 安装进度" />
+        </StackPanel>
 
         <Grid Grid.Row="2" Margin="0,18,0,0">
                 <ListBox x:Name="FavList" Background="Transparent" BorderThickness="0" Padding="0"

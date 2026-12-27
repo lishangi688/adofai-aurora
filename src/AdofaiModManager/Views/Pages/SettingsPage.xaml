@@ -241,8 +241,8 @@
                 <CheckBox x:Name="SourceGitHubCheck"
                           Margin="0,0,18,8"
                           Checked="CheckGitHub_Changed"
-                          Content="GitHub（仅检查更新）"
-                          ToolTip="GitHub 不是内容来源，不会出现在「在线 Mod」的来源列表里；关掉后检查更新会跳过各 mod 的 GitHub 仓库。"
+                          Content="GitHub（更新源）"
+                          ToolTip="关闭后，检查 Mod 和 Aurora 版本时会跳过 GitHub。"
                           Unchecked="CheckGitHub_Changed" />
             </WrapPanel>
             <TextBlock x:Name="SourceToggleHint"
@@ -252,8 +252,15 @@
             <TextBlock Margin="0,4,0,0"
                        FontSize="12"
                        Opacity="0.55"
-                       Text="GitHub 只用于检查各 mod 的更新，不会作为「在线 Mod」的来源出现。"
+                       Text="GitHub 不会出现在「在线 Mod」中。关闭 GitHub 或 ADOFAITools 也会跳过该来源的 Aurora 版本检查。"
                        TextWrapping="Wrap" />
+
+            <TextBlock Margin="0,20,0,8" FontSize="14" FontWeight="SemiBold" Text="Mod 下载偏好" />
+            <ComboBox x:Name="ModDownloadSource" Width="260" HorizontalAlignment="Left"
+                      AutomationProperties.Name="Mod 下载偏好" DisplayMemberPath="Value" SelectedValuePath="Key"
+                      SelectionChanged="ModDownloadSource_Changed" />
+            <TextBlock Margin="0,8,0,0" FontSize="12" Opacity="0.65" TextWrapping="Wrap"
+                       Text="多个来源提供同一更新版本时，优先使用所选来源。「在线 Mod」默认打开所选资源站，手动切换和收藏仍从对应站点下载。" />
 
             </StackPanel></Border>
             <Border Style="{StaticResource SettingsCard}"><StackPanel>
@@ -339,8 +346,17 @@
             <TextBlock Margin="0,8,0,0"
                        FontSize="12"
                        Opacity="0.6"
-                       Text="检查 Mod 更新时会查询「Mod 来源」中启用的站点。GitHub 仅参与更新检查，可在来源中单独关闭。"
+                       Text="启动时检查 Aurora 和已安装 Mod 的更新。可在「Mod 来源」中单独关闭各站点。"
                        TextWrapping="Wrap" />
+
+            <TextBlock Margin="0,20,0,8" FontSize="14" FontWeight="SemiBold" Text="Aurora 更新下载源" />
+            <WrapPanel>
+                <RadioButton x:Name="PreferAppSite" Margin="0,0,24,0" GroupName="AppDownloadSource"
+                             Content="优先 ADOFAITools" Checked="AppDownloadSource_Checked" />
+                <RadioButton x:Name="PreferAppGitHub" GroupName="AppDownloadSource"
+                             Content="优先 GitHub" Checked="AppDownloadSource_Checked" />
+            </WrapPanel>
+            <TextBlock x:Name="AppDownloadHint" Margin="0,8,0,0" FontSize="12" Opacity="0.6" TextWrapping="Wrap" />
 
             <!-- 其它 -->
             <StackPanel x:Name="RerunWizardPanel">
@@ -358,7 +374,7 @@
                            VerticalAlignment="Center"
                            FontSize="14"
                            FontWeight="SemiBold" />
-                <ui:Button Margin="12,0,0,0"
+                <ui:Button x:Name="CheckAppUpdateButton" Margin="12,0,0,0"
                            Click="CheckAppUpdate_Click"
                            Content="检查更新"
                            Icon="{ui:SymbolIcon Symbol=ArrowSync24}" />
@@ -372,6 +388,7 @@
                            Visibility="Collapsed" />
             </StackPanel>
             <ProgressBar x:Name="AppUpdateProgress"
+                         AutomationProperties.Name="Aurora 更新进度"
                          Height="4"
                          Margin="0,10,0,0"
                          Visibility="Collapsed" />

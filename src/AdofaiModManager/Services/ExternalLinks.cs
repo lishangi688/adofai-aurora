@@ -11,6 +11,9 @@ namespace AdofaiModManager.Services;
 /// </summary>
 public static class ExternalLinks
 {
+    internal static bool IsHttpUrl(string? url) => Uri.TryCreate(url, UriKind.Absolute, out var uri)
+        && uri.Scheme is "http" or "https";
+
     /// <summary>是不是允许打开的链接（绝对地址，协议为 http / https / mailto）。</summary>
     public static bool IsAllowed(string? url) =>
         Uri.TryCreate(url?.Trim(), UriKind.Absolute, out var uri) && IsAllowed(uri);

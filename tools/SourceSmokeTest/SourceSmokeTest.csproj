@@ -16,6 +16,7 @@
          注意：这里不要用 Sources\*.cs 通配 —— 那个目录里还有依赖 WPF 的文件。 -->
     <Compile Include="..\..\src\AdofaiModManager\Services\AppPaths.cs" />
     <Compile Include="..\..\src\AdofaiModManager\Services\AppUpdateService.Version.cs" />
+    <Compile Include="..\..\src\AdofaiModManager\Services\VersionScheme.cs" />
     <Compile Include="..\..\src\AdofaiModManager\Services\Sources\RemoteModels.cs" />
     <Compile Include="..\..\src\AdofaiModManager\Services\Sources\GitHubReleaseAssets.cs" />
     <Compile Include="..\..\src\AdofaiModManager\Services\Sources\TufSource.cs" />

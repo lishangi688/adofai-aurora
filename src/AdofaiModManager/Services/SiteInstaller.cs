@@ -10,11 +10,11 @@ namespace AdofaiModManager.Services;
 /// </summary>
 public sealed class SiteInstaller(AdofaiToolsClient client, ModService modService)
 {
-    internal static string CacheKey(string apiRoot, string package) => ApiCache.Key("site", apiRoot, package);
+    internal static string CacheKey(string cacheId, string package) => ApiCache.Key("site", cacheId, package);
 
     public Task<InstallResult> InstallAsync(
         ModDetail detail,
-        IProgress<int>? progress = null,
+        IProgress<InstallProgress>? progress = null,
         CancellationToken ct = default,
         string? expectedId = null)
     {
@@ -27,7 +27,7 @@ public sealed class SiteInstaller(AdofaiToolsClient client, ModService modServic
         ModDetail detail,
         ModVersionFile? file,
         string? versionId,
-        IProgress<int>? progress = null,
+        IProgress<InstallProgress>? progress = null,
         CancellationToken ct = default,
         string? expectedId = null)
     {
@@ -40,7 +40,7 @@ public sealed class SiteInstaller(AdofaiToolsClient client, ModService modServic
             ? null
             : $"{detail.Slug}-{versionId}-{file.Id}";
         // 两个平台都按站点隔离下载。旧版 Windows 缓存没有来源，只有站点提供了哈希时才能复用。
-        var cacheName = legacyName == null ? null : CacheKey(client.ApiRoot, legacyName);
+        var cacheName = legacyName == null ? null : CacheKey(client.CatalogCacheId, legacyName);
         var cachedZip = cacheName == null ? null : ModService.GetCachedZip(cacheName);
         var fromCurrentSite = cachedZip != null;
         if (cachedZip == null && legacyName != null && OperatingSystem.IsWindows() && !string.IsNullOrWhiteSpace(file.Sha256))
@@ -49,6 +49,7 @@ public sealed class SiteInstaller(AdofaiToolsClient client, ModService modServic
         // 1) 本地已有这一版的包 → 先核对站点哈希（旧缓存可能来自别的文件），再直接装
         if (cachedZip != null)
         {
+            progress?.Report(new("正在检查缓存…"));
             var cacheHashOk = string.IsNullOrWhiteSpace(file.Sha256)
                               || string.Equals(
                                   await Task.Run(() => ModService.ComputeSha256(cachedZip), ct),
@@ -57,12 +58,10 @@ public sealed class SiteInstaller(AdofaiToolsClient client, ModService modServic
 
             if (cacheHashOk)
             {
+                progress?.Report(new("正在从缓存安装…"));
                 var fromCache = await Task.Run(() => modService.InstallFromZip(cachedZip, expectedId), ct);
-                if (fromCache.Success)
-                {
-                    RememberSource(detail, fromCache);
-                    return fromCache;
-                }
+                RememberSource(detail, fromCache);
+                return fromCache;
             }
             else if (fromCurrentSite)
             {
@@ -76,7 +75,9 @@ public sealed class SiteInstaller(AdofaiToolsClient client, ModService modServic
         }
 
         // 2) 下载并安装（成功后会把包留在缓存里）
+        progress?.Report(new("正在获取下载地址…"));
         var intent = await client.CreateDownloadIntentAsync(file.Id, ct);
+        if (!ExternalLinks.IsHttpUrl(intent.Url)) return InstallResult.DownloadFailed("站点没有提供有效的下载地址。");
         var result = await modService.InstallFromUrlAsync(
             intent.Url,
             progress,
@@ -90,14 +91,14 @@ public sealed class SiteInstaller(AdofaiToolsClient client, ModService modServic
     }
 
     /// <summary>记录"资源站 mod ↔ UMM Id"的对应，以及可从 GitHub 更新的线索。</summary>
-    private static void RememberSource(ModDetail detail, InstallResult result)
+    private void RememberSource(ModDetail detail, InstallResult result)
     {
         if (!result.Success || result.ModId is null)
         {
             return;
         }
 
-        AppServices.InstallMap.Set(detail.Id, result.ModId);
+        AppServices.InstallMap.Set(client.InstallKey(detail.Id), result.ModId);
 
         var gitHub = detail.HomepageUrl ?? detail.SourceUrl;
 

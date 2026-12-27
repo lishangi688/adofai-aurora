@@ -173,13 +173,32 @@ public sealed class TufSource : IRemoteSource
             }
         }
 
-        // 版本列表有时为空，但 latestVersion 一定有 → 兜一个进去
-        if (versions.Count == 0 && mod.TryGetProperty("latestVersion", out var latest) && latest.ValueKind == JsonValueKind.Object)
+        var mapped = MapMod(mod, Id);
+        if (mod.TryGetProperty("latestVersion", out var latest) && latest.ValueKind == JsonValueKind.Object)
         {
-            versions.Add(MapVersion(latest));
+            var info = MapVersion(latest);
+            if (versions.Count == 0) versions.Add(info);
+            else if (VersionScheme.FindUnique(versions, info.VersionId, v => v.VersionId) is { } same)
+            {
+                // 有些条目仅在 latestVersion 中列出平台链接。
+                versions[versions.IndexOf(same)] = same with
+                {
+                    Platforms = same.Platforms.Union(info.Platforms, StringComparer.OrdinalIgnoreCase).ToArray(),
+                    DirectUrl = IsDownloadUrl(same.DirectUrl) ? same.DirectUrl : info.DirectUrl,
+                };
+            }
         }
 
-        return new RemoteModDetail(MapMod(mod, Id), Json.Text(mod, "description"), versions);
+        var current = VersionScheme.FindUnique(versions, mapped.LatestVersion, v => v.VersionId);
+        for (var i = 0; i < versions.Count; ++i)
+        {
+            var v = versions[i];
+            var available = IsDownloadUrl(v.DirectUrl) || v.Platforms.Contains("windows", StringComparer.OrdinalIgnoreCase)
+                || v == current && v.Platforms.Count == 0;
+            versions[i] = v with { HasInstallFile = available };
+        }
+        var latestAvailable = VersionScheme.FindUnique(versions, mapped.LatestVersion, v => v.VersionId)?.HasInstallFile == true;
+        return new RemoteModDetail(mapped with { HasInstallFile = latestAvailable }, Json.Text(mod, "description"), versions);
     }
 
     public async Task<RemoteDownload?> ResolveDownloadAsync(
@@ -198,22 +217,34 @@ public sealed class TufSource : IRemoteSource
                 _http, $"{BaseUrl}/v2/mods/{Uri.EscapeDataString(slug)}", SourceHttp.DetailTtl, ct);
             if (doc.RootElement.TryGetProperty("mod", out var mod) && mod.ValueKind == JsonValueKind.Object)
             {
-                var latest = LatestVersionOf(mod);
-                isLatest = latest.Length > 0 && string.Equals(latest, version.VersionId, StringComparison.OrdinalIgnoreCase);
-                platformUrl = PlatformUrl(mod, version.VersionId, platform);
+                var versions = mod.TryGetProperty("versions", out var list) && list.ValueKind == JsonValueKind.Array
+                    ? list.EnumerateArray().Where(v => v.ValueKind == JsonValueKind.Object)
+                        .Select(v => new { Item = v, Label = Json.Text(v, "version") }).ToArray() : [];
+                var selected = VersionScheme.FindUnique(versions, version.VersionId, v => v.Label);
+                if (versions.Length > 0 && selected == null) return null;
+                isLatest = versions.Length == 0 ? VersionScheme.Identical(LatestVersionOf(mod), version.VersionId)
+                    : selected == VersionScheme.FindUnique(versions, LatestVersionOf(mod), v => v.Label);
+                if (selected != null) platformUrl = PlatformUrl(selected.Item, platform);
+                if (platformUrl == null && mod.TryGetProperty("latestVersion", out var latest) && latest.ValueKind == JsonValueKind.Object)
+                {
+                    var label = Json.Text(latest, "version");
+                    if (selected == null ? VersionScheme.Identical(label, version.VersionId) :
+                        selected == VersionScheme.FindUnique(versions, label, v => v.Label))
+                        platformUrl = PlatformUrl(latest, platform);
+                }
             }
         }
-        catch (Exception ex) when (ex is HttpRequestException or JsonException or OperationCanceledException)
+        catch (Exception ex) when (ex is HttpRequestException or JsonException or OperationCanceledException or TimeoutException)
         {
             ct.ThrowIfCancellationRequested();
             AppPaths.AppendDebugLog($"[tuf] 无法读取平台下载地址：{ex.Message}");
         }
 
         var url = string.IsNullOrWhiteSpace(platformUrl) ? version.DirectUrl : platformUrl;
-        if (!string.IsNullOrWhiteSpace(url))
+        if (IsDownloadUrl(url))
         {
             // 有的作者填写的是发布页（例如 TUFHelper），必须解析该标签的附件，不能改用 latest。
-            if (GitHubReleaseAssets.TagPage(url) is { } page)
+            if (GitHubReleaseAssets.TagPage(url!) is { } page)
             {
                 using var release = await SourceHttp.GetJsonCachedAsync(_http, page.ApiUrl, SourceHttp.DetailTtl, ct);
                 if (Json.Text(release.RootElement, "tag_name") != page.Tag ||
@@ -221,35 +252,26 @@ public sealed class TufSource : IRemoteSource
                     throw new InvalidDataException($"发布页没有唯一匹配当前平台的 UMM 压缩包，请手动选择：{url}");
                 return RemoteDownload.Unverified(file.Url, file.Name);
             }
-            return RemoteDownload.Unverified(url, $"{slug}-{version.VersionId}.zip");
+            return RemoteDownload.Unverified(url!, $"{slug}-{version.VersionId}.zip");
         }
 
         // 通用下载端点只有平台参数，旧版缺少直链时不能用最新版替代。
-        if (!isLatest) return null;
+        if (!isLatest || version.Platforms.Count > 0) return null;
         return RemoteDownload.Unverified(
             $"{BaseUrl}/v2/mods/{Uri.EscapeDataString(slug)}/download?platform={Uri.EscapeDataString(platform)}",
             $"{slug}-{version.VersionId}.zip");
     }
 
-    private static string? PlatformUrl(JsonElement mod, string versionId, string platform)
+    private static string? PlatformUrl(JsonElement item, string platform)
     {
-        if (mod.TryGetProperty("versions", out var list) && list.ValueKind == JsonValueKind.Array)
-        {
-            foreach (var item in list.EnumerateArray())
-            {
-                if (Match(item) is { Length: > 0 } url) return url;
-            }
-        }
-        return mod.TryGetProperty("latestVersion", out var latest) ? Match(latest) : null;
-
-        string? Match(JsonElement item) =>
-            item.ValueKind == JsonValueKind.Object
-            && string.Equals(Json.Text(item, "version"), versionId, StringComparison.OrdinalIgnoreCase)
-            && item.TryGetProperty("platformDownloadUrls", out var platforms)
-            && platforms.ValueKind == JsonValueKind.Object
-            && platforms.TryGetProperty(platform, out var value)
-            && value.ValueKind == JsonValueKind.String ? value.GetString() : null;
+        if (!item.TryGetProperty("platformDownloadUrls", out var platforms) || platforms.ValueKind != JsonValueKind.Object) return null;
+        foreach (var entry in platforms.EnumerateObject())
+            if (entry.Name.Equals(platform, StringComparison.OrdinalIgnoreCase) && entry.Value.ValueKind == JsonValueKind.String
+                && IsDownloadUrl(entry.Value.GetString())) return entry.Value.GetString();
+        return null;
     }
+
+    private static bool IsDownloadUrl(string? url) => Uri.TryCreate(url, UriKind.Absolute, out var uri) && uri.Scheme is "https" or "http";
 
     private static string LatestVersionOf(JsonElement mod)
     {
@@ -288,7 +310,7 @@ public sealed class TufSource : IRemoteSource
         {
             foreach (var item in list.EnumerateObject())
             {
-                if (item.Value.ValueKind == JsonValueKind.String)
+                if (item.Value.ValueKind == JsonValueKind.String && IsDownloadUrl(item.Value.GetString()))
                 {
                     platforms.Add(item.Name);
                 }

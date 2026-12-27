@@ -7,6 +7,30 @@ namespace AdofaiModManager.Tests;
 
 public class SourceDownloadTests
 {
+    [Fact]
+    public void DropOnlyAcceptsOneLocalZipPath()
+    {
+        Assert.True(MainWindow.IsModZipDrop([@"D:\我的下载\Demo.ZIP"]));
+        Assert.False(MainWindow.IsModZipDrop([]));
+        Assert.False(MainWindow.IsModZipDrop(null));
+        Assert.False(MainWindow.IsModZipDrop([@"D:\A.zip", @"D:\B.zip"]));
+        Assert.False(MainWindow.IsModZipDrop([@"D:\Demo.zip.exe"]));
+        Assert.False(MainWindow.IsModZipDrop([@"D:\Demo.7z"]));
+        Assert.False(MainWindow.IsModZipDrop([@"\\server\share\Demo.zip"]));
+        Assert.False(MainWindow.IsModZipDrop(["https://example.org/Demo.zip"]));
+        Assert.False(MainWindow.IsModZipDrop(["Demo.zip"]));
+    }
+
+    [Fact]
+    public void UnknownLengthNeverDisplaysAnInventedPercentage()
+    {
+        Assert.Null(InstallProgress.Download(4096, -1).Percent);
+        Assert.Null(InstallProgress.Download(0, 0).Percent);
+        Assert.Equal(25, InstallProgress.Download(1024, 4096).Percent);
+        Assert.Equal(100, InstallProgress.Download(4096, 4096).Percent);
+        Assert.Contains("1 MB", InstallProgress.Download(1048576, -1).Message);
+    }
+
     private static RemoteMod Item(string id) =>
         new("test", id, id, id, null, null, null, [], "1.0", null, 0, 0, null, null, ModLoader.Umm);
 

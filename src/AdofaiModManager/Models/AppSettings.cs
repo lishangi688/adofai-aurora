@@ -28,6 +28,9 @@ public sealed class AppSettings
     /// <summary>自定义站点：API key（可留空，看站点是否要求鉴权）</summary>
     public string? CustomSiteApiKey { get; set; }
 
+    /// <summary>更改站点访问配置时重新生成，隔离旧客户端的目录快照。与凭据无关。</summary>
+    public string? SiteCacheScope { get; set; }
+
     /// <summary>主题：System（跟随系统） / Light / Dark</summary>
     public string Theme { get; set; } = "System";
 
@@ -39,6 +42,12 @@ public sealed class AppSettings
 
     /// <summary>打开软件时检查更新</summary>
     public bool CheckUpdatesOnStartup { get; set; } = true;
+
+    /// <summary>Aurora 自身更新：两站提供相同版本时优先 GitHub，默认优先 ADOFAITools。</summary>
+    public bool PreferGitHubForAppUpdates { get; set; }
+
+    /// <summary>Mod 下载偏好；留空沿用自动选择。仅在多个来源都有目标版本时生效。</summary>
+    public string? PreferredModSource { get; set; }
 
     /// <summary>
     /// 用户选择「忽略此版本」的 Aurora 版本号。

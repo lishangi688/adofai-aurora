@@ -86,6 +86,18 @@ public sealed class SiteVersionPolicyTests
     }
 
     [Fact]
+    public void LevelLibraryMissingOrDuplicateDeclaredVersionRequiresManualSelection()
+    {
+        var detail = Detail("mod-levellibrary", "v3.4-170", Version("3.4-169"), Version("0023"));
+        Assert.Null(detail.FindVersion());
+        detail.Versions.Add(Version("3.4-170"));
+        Assert.Equal("3.4-170", detail.FindVersion()?.VersionId);
+        detail.Versions.Add(Version("3.4-170"));
+        Assert.Null(detail.FindVersion());
+        Assert.NotNull(detail.FindVersion("0023"));
+    }
+
+    [Fact]
     public void LevelLibrary_WithOnlyResourcePacks_DoesNotAutoSelectPack()
     {
         var detail = Detail(

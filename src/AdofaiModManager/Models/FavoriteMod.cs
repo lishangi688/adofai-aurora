@@ -14,6 +14,17 @@ public sealed class FavoriteMod : INotifyPropertyChanged
     /// <summary>来源标识（adofaitools / tuf / modlist）；旧数据默认按资源站处理。</summary>
     public string SourceId { get; set; } = "adofaitools";
 
+    /// <summary>可配置来源的接口身份。旧自定义收藏缺失此值时需要重新收藏。</summary>
+    public string? SiteIdentity { get; set; }
+
+    internal bool MatchesSource(string? sourceId, string? identity) => SourceId switch
+    {
+        "custom" => sourceId == "custom" && SiteIdentity != null && SiteIdentity == identity,
+        "adofaitools" or "site" or null or "" => sourceId == null &&
+            (SiteIdentity ?? Services.AdofaiToolsClient.OfficialIdentity) == identity,
+        _ => sourceId != null && SourceId.Equals(sourceId, StringComparison.OrdinalIgnoreCase),
+    };
+
     public string? ResourceType { get; set; }
 
     public string Slug { get; set; } = string.Empty;
@@ -27,6 +38,7 @@ public sealed class FavoriteMod : INotifyPropertyChanged
     public string? AuthorsLabel { get; set; }
 
     public string? VersionLabel { get; set; }
+    public string? FileId { get; set; }
 
     public string? HomepageUrl { get; set; }
 

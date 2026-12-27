@@ -23,6 +23,7 @@ public sealed record SelfUpdateResult(bool Success, string Message, bool ShouldE
 public static class AppSelfUpdater
 {
     private static readonly HttpClient Http = CreateHttpClient();
+    private static readonly SemaphoreSlim UpdateGate = new(1, 1);
 
     /// <summary>
     /// 下载并准备更新。
@@ -31,15 +32,21 @@ public static class AppSelfUpdater
     /// </summary>
     /// <param name="info">更新信息</param>
     /// <param name="distribution">当前是安装版还是绿色版</param>
-    /// <param name="progress">进度文本（可直接显示给用户）</param>
+    /// <param name="progress">当前阶段和可用的下载百分比。</param>
     public static async Task<SelfUpdateResult> ApplyAsync(
         AppUpdateInfo info,
         AppDistribution distribution,
-        IProgress<string>? progress = null,
+        IProgress<InstallProgress>? progress = null,
         CancellationToken ct = default)
     {
+        if (CriticalWork.Exiting || !UpdateGate.Wait(0)) return new(false, "Aurora 更新已在进行中。");
+        string? workRoot = null;
+        var handedOff = false;
+        Process? installer = null;
         try
         {
+            await Task.CompletedTask.ConfigureAwait(ConfigureAwaitOptions.ForceYielding);
+            ct.ThrowIfCancellationRequested();
             var url = info.UrlFor(distribution);
 
             if (string.IsNullOrWhiteSpace(url))
@@ -47,23 +54,21 @@ public static class AppSelfUpdater
                 return new SelfUpdateResult(false, "没有找到适合当前版本（安装版 / 绿色版）的下载文件，请手动下载。");
             }
 
-            // 版本号来自远端（tag / 资源站），拼进路径前先清洗：
-            // 这个目录随后会被整个删除重建，不能让 "../" 之类的值把它带到别处
-            var workRoot = Path.Combine(Path.GetTempPath(), $"aurora-update-{SanitizeFileName(info.Version).Replace("..", "_")}");
+            // 不复用同版本目录：旧进程的脚本/安装器可能还在读取文件。
+            workRoot = Directory.CreateTempSubdirectory("aurora-update-").FullName;
             var packageDir = Path.Combine(workRoot, "package");
             var payloadDir = Path.Combine(workRoot, "payload");
 
-            ResetDirectory(workRoot);
             Directory.CreateDirectory(packageDir);
             Directory.CreateDirectory(payloadDir);
 
             var isInstaller = distribution == AppDistribution.Installed;
 
-            // 文件名必须以「实际选中的下载地址」为准：
-            // 安装版会去下 Setup.exe，但 info.FileName 可能带的是绿色版 zip 的名字，
-            // 直接用会把 exe 存成 .zip、再当压缩包解压 →
-            // "End of Central Directory record could not be found"。
+            // 使用检查阶段按安装形态选中的附件名，不能由签名链接的扩展名改变包类型。
             var fileName = ResolveFileName(info, url, isInstaller);
+            if (fileName.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) &&
+                (!isInstaller || !AppUpdateService.IsSetupExecutable(fileName)))
+                return new(false, "更新文件与当前安装形态不符，请手动下载。");
 
             var packagePath = Path.Combine(packageDir, SanitizeFileName(fileName));
 
@@ -73,24 +78,24 @@ public static class AppSelfUpdater
 
             if (info.IsLocalTestPackage)
             {
-                progress?.Report($"正在读取本地更新包 v{info.Version} …");
+                progress?.Report(new($"正在读取本地更新包 v{info.Version} …"));
                 File.Copy(url, packagePath, true);
             }
             else
             {
-                if (!IsHttpUrl(url))
+                if (!ExternalLinks.IsHttpUrl(url))
                 {
                     return new SelfUpdateResult(false, "更新地址不是有效的网络地址，已中止。请到发布页手动下载。");
                 }
 
-                progress?.Report($"正在下载 v{info.Version} …　0%");
+                progress?.Report(new($"正在连接下载源 v{info.Version}…"));
                 await DownloadAsync(url, packagePath, progress, info.Version, ct);
 
                 // 资源站文件自带 SHA256：先按站点公布的哈希核对
                 var siteHashVerified = false;
                 if (!string.IsNullOrWhiteSpace(info.Sha256))
                 {
-                    progress?.Report("正在校验下载的文件…");
+                    progress?.Report(new("正在校验下载的文件…"));
                     var actual = ComputeSha256(packagePath);
                     if (!string.Equals(actual, info.Sha256.Trim(), StringComparison.OrdinalIgnoreCase))
                     {
@@ -104,7 +109,7 @@ public static class AppSelfUpdater
                 }
 
                 // 再用 GitHub Release 里的 SHA256SUMS.txt 做独立核对
-                progress?.Report("正在校验下载的文件…");
+                progress?.Report(new("正在校验下载的文件…"));
                 switch (await VerifyChecksumAsync(packagePath, info.Version, ct))
                 {
                     case ChecksumResult.Mismatch:
@@ -122,15 +127,18 @@ public static class AppSelfUpdater
             }
 
             // ---- 安装包：打开安装程序，交给用户走向导 ----
+            ct.ThrowIfCancellationRequested();
             if (packagePath.EndsWith(".exe", StringComparison.OrdinalIgnoreCase))
             {
-                progress?.Report("下载完成，正在打开安装程序…");
-                return WithNote(LaunchInstaller(packagePath), verifyNote);
+                if (!isInstaller) return new(false, "绿色版更新需要包含 Aurora 的 ZIP 文件。");
+                progress?.Report(new("下载完成，正在打开安装程序…"));
+                return WithNote(LaunchInstaller(packagePath, out installer), verifyNote);
             }
 
             // ---- 压缩包：解压出绿色版文件 ----
-            progress?.Report("正在解压…");
+            progress?.Report(new("正在解压…"));
             var extracted = ExtractPackage(packagePath, payloadDir, out var manifestVersion, out var setupInside);
+            ct.ThrowIfCancellationRequested();
 
             if (!string.IsNullOrWhiteSpace(manifestVersion) &&
                 KernelService.CompareVersions(manifestVersion, info.Version) != 0)
@@ -151,8 +159,8 @@ public static class AppSelfUpdater
                 // 安装程序已经解压出来了，下载的压缩包（可能上百 MB）就没用了，顺手删掉
                 TryDeleteDirectory(packageDir);
 
-                progress?.Report("正在打开安装程序…");
-                return WithNote(LaunchInstaller(setupInside), verifyNote);
+                progress?.Report(new("正在打开安装程序…"));
+                return WithNote(LaunchInstaller(setupInside, out installer), verifyNote);
             }
 
             if (!extracted)
@@ -169,53 +177,72 @@ public static class AppSelfUpdater
             }
 
             // ---- 绿色版：写更新脚本，等 Aurora 退出后替换并重启 ----
-            progress?.Report("准备替换文件…");
-            return WithNote(LaunchPortableUpdater(payloadDir, AppContext.BaseDirectory, workRoot), verifyNote);
+            progress?.Report(new("准备替换文件…"));
+            ct.ThrowIfCancellationRequested();
+            var result = HandoffPortable(() => LaunchPortableUpdater(payloadDir, AppContext.BaseDirectory, workRoot));
+            handedOff = result.ShouldExit;
+            return WithNote(result, verifyNote);
         }
         catch (OperationCanceledException)
         {
-            return new SelfUpdateResult(false, "更新已取消。");
+            return new SelfUpdateResult(false, ct.IsCancellationRequested ? "更新已取消。" : "更新下载超时，请稍后重试。");
         }
         catch (Exception ex)
         {
             return new SelfUpdateResult(false, $"更新失败：{ex.Message}");
+        }
+        finally
+        {
+            if (installer != null) _ = ReleaseAfterInstallerAsync(installer, workRoot!);
+            else if (!handedOff)
+            {
+                if (workRoot != null) TryDeleteDirectory(workRoot);
+                UpdateGate.Release();
+            }
+            // 绿色版交接成功后，更新锁和写入保护一直保留到进程退出。
+        }
+    }
+
+    internal static SelfUpdateResult HandoffPortable(Func<SelfUpdateResult> launch)
+    {
+        var reservation = CriticalWork.TryReserveExit();
+        if (reservation == null) return new(false, "正在写入游戏目录或准备重启，请等待操作完成后再更新。");
+        try
+        {
+            var result = launch();
+            if (result.ShouldExit) reservation = null;
+            return result;
+        }
+        finally { reservation?.Dispose(); }
+    }
+
+    private static async Task ReleaseAfterInstallerAsync(Process installer, string workRoot)
+    {
+        try
+        {
+            await installer.WaitForExitAsync();
+            TryDeleteDirectory(workRoot);
+        }
+        catch (InvalidOperationException) { /* 无法确认安装器状态，保留它的文件。 */ }
+        finally
+        {
+            installer.Dispose();
+            UpdateGate.Release();
         }
     }
 
     private static async Task DownloadAsync(
         string url,
         string targetPath,
-        IProgress<string>? progress,
+        IProgress<InstallProgress>? progress,
         string version,
         CancellationToken ct)
     {
-        using var response = await Http.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, ct);
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        timeout.CancelAfter(Http.Timeout);
+        using var response = await Http.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, timeout.Token);
         response.EnsureSuccessStatusCode();
-
-        var total = response.Content.Headers.ContentLength ?? -1L;
-
-        await using var source = await response.Content.ReadAsStreamAsync(ct);
-        await using var target = File.Create(targetPath);
-
-        var buffer = new byte[81920];
-        long read = 0;
-        int count;
-
-        while ((count = await source.ReadAsync(buffer, ct)) > 0)
-        {
-            await target.WriteAsync(buffer.AsMemory(0, count), ct);
-            read += count;
-
-            if (total > 0)
-            {
-                var percent = (int)(read * 100 / total);
-                progress?.Report($"正在下载 v{version} …　{percent}%（{read / 1048576.0:0.#} / {total / 1048576.0:0.#} MB）");
-            }
-            else
-            {
-                progress?.Report($"正在下载 v{version} …　{read / 1048576.0:0.#} MB");
-            }
-        }
+        await InstallProgress.SaveAsync(response.Content, targetPath, progress, timeout.Token, version);
     }
 
     /// <summary>
@@ -272,8 +299,7 @@ public static class AppSelfUpdater
 
         // 合并包里的安装器
         var setupEntry = archive.Entries.FirstOrDefault(e =>
-            e.Name.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) &&
-            e.Name.Contains("Setup", StringComparison.OrdinalIgnoreCase));
+            !Normalize(e.FullName).Contains('/') && AppUpdateService.IsSetupExecutable(e.Name));
 
         if (setupEntry is not null)
         {
@@ -287,7 +313,9 @@ public static class AppSelfUpdater
         var hasPortableFolder = archive.Entries.Any(e =>
             Normalize(e.FullName).StartsWith(portablePrefix, StringComparison.OrdinalIgnoreCase));
 
-        var copied = 0;
+        // 合并包缺少绿色版目录时只允许提取安装器，不能把根目录当绿色版。
+        if (!hasPortableFolder && (manifestEntry != null || setupEntry != null)) return false;
+        var hasApp = false;
 
         foreach (var entry in archive.Entries)
         {
@@ -335,10 +363,11 @@ public static class AppSelfUpdater
             }
 
             entry.ExtractToFile(destination, true);
-            copied++;
+            if (relative.Equals("Aurora.exe", StringComparison.OrdinalIgnoreCase) ||
+                relative.Equals("AdofaiModManager.exe", StringComparison.OrdinalIgnoreCase)) hasApp = true;
         }
 
-        return copied > 0;
+        return hasApp;
     }
 
     /// <summary>
@@ -346,16 +375,18 @@ public static class AppSelfUpdater
     /// 带 /CLOSEAPPLICATIONS /RESTARTAPPLICATIONS：安装器会在需要时自动关闭本程序，
     /// 装完后再自动把它打开，用户不必手动重启。
     /// </summary>
-    private static SelfUpdateResult LaunchInstaller(string installerPath)
+    private static SelfUpdateResult LaunchInstaller(string installerPath, out Process? installer)
     {
+        installer = null;
         try
         {
-            Process.Start(new ProcessStartInfo(installerPath)
+            installer = Process.Start(new ProcessStartInfo(installerPath)
             {
                 UseShellExecute = true,
                 Arguments = "/CLOSEAPPLICATIONS /RESTARTAPPLICATIONS",
             });
 
+            if (installer == null) return new(false, "无法启动安装程序。");
             return new SelfUpdateResult(
                 true,
                 "安装程序已打开，请按提示完成更新（安装时会自动关闭 Aurora，装完自动重新打开）。",
@@ -381,7 +412,8 @@ public static class AppSelfUpdater
             // 更新包里的新 exe：更新完要启动它。两者可能不同名
             // （例如从旧名 AdofaiModManager.exe 换成 Aurora.exe），所以分开判断。
             var currentExe = Path.GetFileName(Environment.ProcessPath ?? "Aurora.exe");
-            var newExe = PickNewExeName(payloadDir, currentExe);
+            var newExe = File.Exists(Path.Combine(payloadDir, "Aurora.exe")) ? "Aurora.exe" : "AdofaiModManager.exe";
+            if (!File.Exists(Path.Combine(payloadDir, newExe))) return new(false, "更新包中缺少 Aurora 主程序。");
 
             // 按进程号等待，而不是按 exe 名字：
             // 用户同时开着另一份 Aurora（例如别的目录里的绿色版）时，按名字会一直等下去，更新永远不执行
@@ -467,33 +499,19 @@ public static class AppSelfUpdater
                     "程序所在目录或临时目录的路径里有当前系统编码无法表示的字符，无法自动替换文件。请到发布页手动下载更新。");
             }
 
-            Process.Start(new ProcessStartInfo("cmd.exe", $"/c \"{scriptPath}\"")
+            using var scriptProcess = Process.Start(new ProcessStartInfo("cmd.exe", $"/c \"{scriptPath}\"")
             {
                 UseShellExecute = false,
                 CreateNoWindow = true,
                 WindowStyle = ProcessWindowStyle.Hidden,
             });
 
+            if (scriptProcess == null) return new(false, "无法启动更新脚本。");
             return new SelfUpdateResult(true, "正在替换文件，Aurora 即将退出并自动重启完成更新。", ShouldExit: true);
         }
         catch (Exception ex)
         {
             return new SelfUpdateResult(false, $"准备替换失败：{ex.Message}");
-        }
-    }
-
-    private static void ResetDirectory(string path)
-    {
-        try
-        {
-            if (Directory.Exists(path))
-            {
-                Directory.Delete(path, true);
-            }
-        }
-        catch
-        {
-            // 删不掉就在原目录上重试
         }
     }
 
@@ -525,42 +543,9 @@ public static class AppSelfUpdater
     }
 
     /// <summary>
-    /// 从更新包里挑出"要启动的 exe"。
-    /// 优先与当前同名；否则排除 createdump.exe 后、优先名字里带 Aurora 的那个
-    /// （自包含发布包里除了程序本身，还有一个 createdump.exe）。
+    /// 本地测试包沿用原名。网络包以选中的发布附件名为准，缺失时才读取直链中的文件名。
     /// </summary>
-    private static string PickNewExeName(string payloadDir, string currentExe)
-    {
-        try
-        {
-            var candidates = Directory
-                .EnumerateFiles(payloadDir, "*.exe", SearchOption.TopDirectoryOnly)
-                .Select(Path.GetFileName)
-                .Where(name => !string.IsNullOrWhiteSpace(name))
-                .Select(name => name!)
-                .ToList();
-
-            return candidates.FirstOrDefault(n => string.Equals(n, currentExe, StringComparison.OrdinalIgnoreCase))
-                   ?? candidates.FirstOrDefault(n => !n.Equals("createdump.exe", StringComparison.OrdinalIgnoreCase)
-                                                     && n.Contains("Aurora", StringComparison.OrdinalIgnoreCase))
-                   ?? candidates.FirstOrDefault(n => !n.Equals("createdump.exe", StringComparison.OrdinalIgnoreCase))
-                   ?? currentExe;
-        }
-        catch
-        {
-            return currentExe;
-        }
-    }
-
-    /// <summary>
-    /// 决定下载文件用什么名字保存。顺序：本地路径 → URL 路径末段（要有扩展名，
-    /// 资源站的签名直链通常没有扩展名）→ 更新信息里的文件名 → 兜底。
-    ///
-    /// 为什么要这么绕：一个 AppUpdateInfo 里可能同时带「安装包」和「绿色版 zip」，
-    /// 而 FileName 只存得下其中一个。如果安装版下的是 exe、却用 zip 的名字保存，
-    /// 后续会把它当压缩包解压而失败。
-    /// </summary>
-    private static string ResolveFileName(AppUpdateInfo info, string url, bool isInstaller)
+    internal static string ResolveFileName(AppUpdateInfo info, string url, bool isInstaller)
     {
         if (info.IsLocalTestPackage)
         {
@@ -571,6 +556,7 @@ public static class AppSelfUpdater
             }
         }
 
+        if (!string.IsNullOrWhiteSpace(info.FileName)) return info.FileName;
         try
         {
             var fromUrl = Path.GetFileName(new Uri(url).AbsolutePath);
@@ -582,11 +568,6 @@ public static class AppSelfUpdater
         catch
         {
             // 不是合法 URI 就忽略，继续用下面的兜底
-        }
-
-        if (!string.IsNullOrWhiteSpace(info.FileName))
-        {
-            return info.FileName!;
         }
 
         return isInstaller ? "setup.exe" : "update.zip";
@@ -668,10 +649,6 @@ public static class AppSelfUpdater
         AppPaths.AppendDebugLog($"[selfupdate] 校验 {Path.GetFileName(filePath)} sha256={actual} 结果={(ok ? "通过" : "不一致")}");
         return ok ? ChecksumResult.Verified : ChecksumResult.Mismatch;
     }
-
-    private static bool IsHttpUrl(string url) =>
-        Uri.TryCreate(url, UriKind.Absolute, out var uri)
-        && (uri.Scheme == Uri.UriSchemeHttps || uri.Scheme == Uri.UriSchemeHttp);
 
     private static SelfUpdateResult WithNote(SelfUpdateResult result, string note) =>
         result.Success && note.Length > 0 ? result with { Message = result.Message + note } : result;

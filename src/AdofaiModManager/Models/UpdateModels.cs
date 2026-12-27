@@ -70,6 +70,9 @@ public sealed class UpdateCheckResult
     public string? SecondaryNote { get; set; }
 
     internal IReadOnlyList<VersionStamp>? History { get; init; }
+    internal bool HasInstallFile { get; init; } = true;
+    internal string? SiteIdentity { get; init; }
+    internal IReadOnlyList<UpdateCheckResult> Alternatives { get; init; } = [];
 
     /// <summary>版本不同，缺少足够的信息判断先后。</summary>
     public bool VersionSchemeMismatch { get; set; }
@@ -79,7 +82,7 @@ public sealed class UpdateCheckResult
 
     public string ShortStatus => !Success
         ? "检查失败"
-        : UpdateAvailable
+        : !HasInstallFile ? Message : UpdateAvailable
             ? $"可更新 → {RemoteVersion}"
             : VersionSchemeMismatch ? "版本不同，无法判断先后" : "已是最新";
 }
