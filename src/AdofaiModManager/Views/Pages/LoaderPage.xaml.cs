@@ -46,7 +46,7 @@ public partial class LoaderPage : Page
         return new LoaderService(gamePath);
     }
 
-    private void Refresh()
+    internal void Refresh()
     {
         var loader = CreateLoader();
         if (loader is null)
@@ -189,10 +189,30 @@ public partial class LoaderPage : Page
     }
 
     private IDisposable? _lease;
-    private void SetBusy(bool busy)
+
+    /// <summary>取得排他许可后才能改动加载器。主窗口可能正在批量安装，不能同时写入。</summary>
+    private bool TryBegin()
     {
-        if (busy) _lease ??= AppServices.HoldInstance();
-        else { _lease?.Dispose(); _lease = null; }
+        if (_lease != null) return false;
+        _lease = AppServices.TryBeginModOperation();
+        if (_lease == null)
+        {
+            Report(false, AppServices.ModBusyMessage);
+            return false;
+        }
+        ShowBusy(true);
+        return true;
+    }
+
+    private void End()
+    {
+        _lease?.Dispose();
+        _lease = null;
+        ShowBusy(false);
+    }
+
+    private void ShowBusy(bool busy)
+    {
         _busy = busy;
         InstallButton.IsEnabled = !busy;
         UninstallButton.IsEnabled = !busy;
@@ -231,7 +251,7 @@ public partial class LoaderPage : Page
         }
         else if (choice.Choice == KernelSourceChoice.UseBundled)
         {
-            SetBusy(true);
+            if (!TryBegin()) return;
             try
             {
                 var result = new KernelBootstrapper(loader).InstallBundled();
@@ -239,7 +259,7 @@ public partial class LoaderPage : Page
             }
             finally
             {
-                SetBusy(false);
+                End();
                 Refresh();
             }
         }
@@ -252,7 +272,7 @@ public partial class LoaderPage : Page
     /// <summary>从资源站取最新内核；没有更新或失败时用内置内核。</summary>
     private async Task FetchOrBundledAsync(LoaderService loader)
     {
-        SetBusy(true);
+        if (!TryBegin()) return;
         try
         {
             // 优先用资源站上更新的内核，否则用内置内核
@@ -264,7 +284,7 @@ public partial class LoaderPage : Page
         }
         finally
         {
-            SetBusy(false);
+            End();
             Refresh();
         }
     }
@@ -281,7 +301,7 @@ public partial class LoaderPage : Page
 
         var client = BuildClient(out _);
         var kernel = new KernelService(loader);
-        SetBusy(true);
+        if (!TryBegin()) return;
 
         try
         {
@@ -326,7 +346,7 @@ public partial class LoaderPage : Page
         }
         finally
         {
-            SetBusy(false);
+            End();
             Refresh();
         }
     }
@@ -344,7 +364,7 @@ public partial class LoaderPage : Page
             return;
         }
 
-        SetBusy(true);
+        if (!TryBegin()) return;
         try
         {
             var client = BuildClient(out _);
@@ -364,7 +384,7 @@ public partial class LoaderPage : Page
         }
         finally
         {
-            SetBusy(false);
+            End();
 
             // 让提示条和版本号立刻反映更新后的状态；下次刷新重新联网确认一次
             _kernelOnlineCheckedAt = DateTime.MinValue;
@@ -380,17 +400,26 @@ public partial class LoaderPage : Page
             return;
         }
 
-        var kernel = new KernelService(loader);
-        var current = kernel.GetDeployedVersion();
-
-        if (!ConfirmDialog.Confirm(this, "回滚内核",
-            $"当前已部署：{current ?? "未部署"}\n\n将先备份当前版本，再切换到本地保存的上一个内核版本。", "确认回滚"))
+        if (!TryBegin()) return;
+        try
         {
-            return;
-        }
+            var kernel = new KernelService(loader);
+            var current = kernel.GetDeployedVersion();
+            if (kernel.GetRollbackTarget() is not { } target)
+            {
+                Report(kernel.Rollback());
+                return;
+            }
 
-        Report(kernel.Rollback());
-        Refresh();
+            if (ConfirmDialog.Confirm(this, "回滚内核",
+                $"{(current is null ? "未部署" : KernelService.ToDisplayVersion(current))} → {KernelService.ToDisplayVersion(target.Version)}\n\n切换前会先备份当前版本。", "确认回滚"))
+                Report(kernel.Rollback());
+        }
+        finally
+        {
+            End();
+            Refresh();
+        }
     }
 
     private void Report(bool success, string message)
@@ -428,24 +457,18 @@ public partial class LoaderPage : Page
             return;
         }
 
-        var kernel = new KernelService(loader);
-        SetBusy(true);
+        if (!TryBegin()) return;
 
         try
         {
-            Report(true, "正在导入内核…");
-            var (imported, message) = await kernel.ImportAsync(dialog.FileName, allowLocalFile: true);
-            if (imported is null)
-            {
-                Report(false, message);
-                return;
-            }
-
-            Report(kernel.Deploy(imported));
+            Report(true, "正在核对并导入 UMM…");
+            var result = await LocalKernel.ImportAsync(this, loader, dialog.FileName);
+            if (result is null) StatusBar.IsOpen = false;
+            else Report(result);
         }
         finally
         {
-            SetBusy(false);
+            End();
             Refresh();
         }
     }
@@ -457,14 +480,18 @@ public partial class LoaderPage : Page
             return;
         }
 
-        if (!ConfirmDialog.Confirm(this, "卸载游戏加载器",
-            "将移除 UMM 代理、启动配置和加载器组件。\n\n已安装的 Mod、启用状态和自定义配置会保留。", "确认卸载"))
+        if (!TryBegin()) return;
+        try
         {
-            return;
+            if (ConfirmDialog.Confirm(this, "卸载游戏加载器",
+                "将移除 UMM 代理、启动配置和加载器组件。\n\n已安装的 Mod、启用状态和自定义配置会保留。", "确认卸载"))
+                Report(loader.Uninstall());
         }
-
-        Report(loader.Uninstall());
-        Refresh();
+        finally
+        {
+            End();
+            Refresh();
+        }
     }
 
     private void OpenGameFolder_Click(object sender, RoutedEventArgs e)

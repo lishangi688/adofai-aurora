@@ -331,6 +331,13 @@ public partial class FirstRunWizard : FluentWindow
             return;
         }
 
+        // 向导可以从设置里重新打开，主窗口的安装可能还在进行
+        using var lease = AppServices.TryBeginModOperation();
+        if (lease is null)
+        {
+            Report(false, AppServices.ModBusyMessage);
+            return;
+        }
         SetKernelButtonsEnabled(false);
         try
         {
@@ -358,6 +365,12 @@ public partial class FirstRunWizard : FluentWindow
             return;
         }
 
+        using var lease = AppServices.TryBeginModOperation();
+        if (lease is null)
+        {
+            Report(false, AppServices.ModBusyMessage);
+            return;
+        }
         var result = new KernelBootstrapper(loader).InstallBundled();
         Report(result.Success, result.Message);
         RefreshLoaderStatus();
@@ -383,20 +396,19 @@ public partial class FirstRunWizard : FluentWindow
             return;
         }
 
+        using var lease = AppServices.TryBeginModOperation();
+        if (lease is null)
+        {
+            Report(false, AppServices.ModBusyMessage);
+            return;
+        }
         SetKernelButtonsEnabled(false);
         try
         {
-            var kernel = new KernelService(loader);
-            var (imported, message) = await kernel.ImportAsync(dialog.FileName, allowLocalFile: true);
-
-            if (imported is null)
-            {
-                Report(false, message);
-                return;
-            }
-
-            var result = kernel.Deploy(imported);
-            Report(result.Success, result.Message);
+            Report(true, "正在核对并导入 UMM…");
+            var result = await LocalKernel.ImportAsync(this, loader, dialog.FileName);
+            if (result is null) StatusBar.IsOpen = false;
+            else Report(result.Success, result.Message);
         }
         finally
         {

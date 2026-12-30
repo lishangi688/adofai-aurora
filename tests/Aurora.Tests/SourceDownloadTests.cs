@@ -8,17 +8,18 @@ namespace AdofaiModManager.Tests;
 public class SourceDownloadTests
 {
     [Fact]
-    public void DropOnlyAcceptsOneLocalZipPath()
+    public void DropOnlyAcceptsLocalZipPaths()
     {
-        Assert.True(MainWindow.IsModZipDrop([@"D:\我的下载\Demo.ZIP"]));
-        Assert.False(MainWindow.IsModZipDrop([]));
-        Assert.False(MainWindow.IsModZipDrop(null));
-        Assert.False(MainWindow.IsModZipDrop([@"D:\A.zip", @"D:\B.zip"]));
-        Assert.False(MainWindow.IsModZipDrop([@"D:\Demo.zip.exe"]));
-        Assert.False(MainWindow.IsModZipDrop([@"D:\Demo.7z"]));
-        Assert.False(MainWindow.IsModZipDrop([@"\\server\share\Demo.zip"]));
-        Assert.False(MainWindow.IsModZipDrop(["https://example.org/Demo.zip"]));
-        Assert.False(MainWindow.IsModZipDrop(["Demo.zip"]));
+        Assert.True(MainWindow.IsZipDrop([@"D:\我的下载\Demo.ZIP"]));
+        Assert.False(MainWindow.IsZipDrop([]));
+        Assert.False(MainWindow.IsZipDrop(null));
+        Assert.True(MainWindow.IsZipDrop([@"D:\A.zip", @"D:\B.zip"]));
+        Assert.False(MainWindow.IsZipDrop([@"D:\A.zip", @"D:\B.7z"]));
+        Assert.False(MainWindow.IsZipDrop([@"D:\Demo.zip.exe"]));
+        Assert.False(MainWindow.IsZipDrop([@"D:\Demo.7z"]));
+        Assert.False(MainWindow.IsZipDrop([@"\\server\share\Demo.zip"]));
+        Assert.False(MainWindow.IsZipDrop(["https://example.org/Demo.zip"]));
+        Assert.False(MainWindow.IsZipDrop(["Demo.zip"]));
     }
 
     [Fact]

@@ -14,7 +14,7 @@ namespace AdofaiModManager.Services;
 public sealed class ModService
 {
     private static readonly HttpClient Http = CreateHttpClient();
-    private static readonly JsonSerializerOptions JsonOptions = new()
+    internal static readonly JsonSerializerOptions JsonOptions = new()
     {
         PropertyNameCaseInsensitive = true,
         ReadCommentHandling = JsonCommentHandling.Skip,
@@ -195,6 +195,12 @@ public sealed class ModService
     public InstallResult InstallFromZip(string zipPath, string? expectedId = null) =>
         RunExclusive(() => InstallFromZipCore(zipPath, expectedId));
 
+    /// <summary>包里可能不止一个 Info.json（例如附带的示例 / 依赖），取层级最浅的那个。</summary>
+    internal static ZipArchiveEntry? FindInfoEntry(ZipArchive archive) => archive.Entries
+        .Where(e => NameOf(e).Equals("Info.json", StringComparison.OrdinalIgnoreCase))
+        .OrderBy(e => Normalize(e.FullName).Count(c => c == '/'))
+        .FirstOrDefault();
+
     private InstallResult InstallFromZipCore(string zipPath, string? expectedId)
     {
         if (!File.Exists(zipPath))
@@ -224,11 +230,7 @@ public sealed class ModService
 
             using (var archive = ZipFile.OpenRead(zipPath))
             {
-                // 包里可能不止一个 Info.json（例如附带的示例 / 依赖），取层级最浅的那个
-                var infoEntry = archive.Entries
-                    .Where(e => NameOf(e).Equals("Info.json", StringComparison.OrdinalIgnoreCase))
-                    .OrderBy(e => Normalize(e.FullName).Count(c => c == '/'))
-                    .FirstOrDefault();
+                var infoEntry = FindInfoEntry(archive);
 
                 if (infoEntry is null)
                 {

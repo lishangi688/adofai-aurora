@@ -585,6 +585,16 @@ public sealed class LoaderService
     }
 
     /// <summary>
+    /// Aurora 以前内置过的 UMM 官方代理（0.32.5～0.33.4 共用同一份）。
+    /// 更换内置内核的 winhttp 时，把旧文件的 SHA256 加到这里。
+    /// </summary>
+    private static readonly HashSet<string> HistoricalProxies = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "8c6cdbc38836dee87e3368f5de1994d7c0ccebf29e4ce7aba3c0981f9375412c", // x64
+        "cc643b54484f694a8e0e6641cac79d74141009afc9e24d826f6fd7fd48fd182a", // x86
+    };
+
+    /// <summary>
     /// winhttp.dll 是不是 Aurora 部署的那份：
     /// 和内置的逐字节比较，或者和部署时记下的哈希一致（资源站 / 本地导入的内核）。
     /// </summary>
@@ -600,6 +610,10 @@ public sealed class LoaderService
 
             // 没有部署记录的早期安装不再仅凭 doorstop_config 指向 UMM 就当成本身的代理：
             // 第三方只替换 winhttp.dll、保留配置时，误删代理会破坏其它加载器。未知代理按保守策略保留。
+            // 内置内核升级后，旧版本部署的代理和现在内置的不同，要认得历史上内置过的那一份，
+            // 否则早期安装会被误判为"不完整"，升级前也不会备份，之后无法回滚。
+            if (HistoricalProxies.Contains(Sha256Of(WinhttpPath))) return true;
+
             foreach (var name in new[] { "winhttp_x64.dll", "winhttp_x86.dll" })
             {
                 var candidate = Path.Combine(AppContext.BaseDirectory, "Resources", "UmmLoader", name);

@@ -401,8 +401,9 @@ public partial class InstalledModsPage : Page
 
         var dialog = new OpenFileDialog
         {
-            Title = "选择 UMM 格式的 mod 压缩包",
+            Title = "选择要安装的 Mod 压缩包（可多选）",
             Filter = "Mod 压缩包 (*.zip)|*.zip|所有文件 (*.*)|*.*",
+            Multiselect = true,
         };
 
         if (dialog.ShowDialog() != true)
@@ -414,7 +415,7 @@ public partial class InstalledModsPage : Page
         InstallZipButton.IsEnabled = false;
         try
         {
-            await shell.InstallLocalZipAsync(dialog.FileName, confirm: false);
+            await shell.InstallLocalZipsAsync(dialog.FileNames);
         }
         finally
         {

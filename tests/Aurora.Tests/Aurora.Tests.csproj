@@ -14,6 +14,8 @@
   <!-- 安装 / 卸载共用 ModService 里的静态互斥锁：测试并行跑会互相看到"另一个操作正在进行"，所以关掉并行（见 xunit.runner.json） -->
   <ItemGroup>
     <Content Include="xunit.runner.json" CopyToOutputDirectory="PreserveNewest" />
+    <!-- 旧版 Aurora 内置的 UnityDoorstop 代理（LGPL-2.1，许可证见 Resources/UmmLoader），用于验证早期安装能升级和回滚 -->
+    <Content Include="Fixtures\*.dll" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
   <ItemGroup>
