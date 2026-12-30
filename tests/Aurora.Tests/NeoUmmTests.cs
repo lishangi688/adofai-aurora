@@ -151,6 +151,38 @@ public sealed class NeoUmmTests
     }
 
     [Fact]
+    public void DllOnlyZip_UpdatesExistingUmmModAsPatch()
+    {
+        using var game = new TestGame();
+        game.AddMod("AdofaiTweaks", "AdofaiTweaks", "2.9.5",
+            ("AdofaiTweaks.dll", "old-dll"), ("GlobalSettings.xml", "keep-settings"));
+        var newDll = Path.Combine(game.Root, "new.dll");
+        WriteAssembly(newDll, "AdofaiTweaks");
+        var zipPath = Path.Combine(game.Root, "AdofaiTweaks-patch.zip");
+        using (var zip = ZipFile.Open(zipPath, ZipArchiveMode.Create))
+        {
+            zip.CreateEntryFromFile(newDll, "AdofaiTweaks.dll");
+            using (var writer = new StreamWriter(zip.CreateEntry("install-test.ps1").Open())) writer.Write("Write-Host test");
+            using (var writer = new StreamWriter(zip.CreateEntry("README.md").Open())) writer.Write("readme");
+        }
+
+        var package = LocalPackage.Inspect(zipPath);
+        Assert.Equal((LocalPackageKind.Mod, "AdofaiTweaks"), (package.Kind, package.Id));
+
+        var result = game.Mods().InstallFromZip(zipPath, package.Id);
+
+        Assert.True(result.Success, result.Message);
+        Assert.Equal("keep-settings", File.ReadAllText(Path.Combine(game.ModsPath, "AdofaiTweaks", "GlobalSettings.xml")));
+        Assert.Contains("\"Id\":\"AdofaiTweaks\"", File.ReadAllText(Path.Combine(game.ModsPath, "AdofaiTweaks", "Info.json")));
+        Assert.True(AssemblyName.GetAssemblyName(Path.Combine(game.ModsPath, "AdofaiTweaks", "AdofaiTweaks.dll")).Name == "AdofaiTweaks");
+        Assert.False(File.Exists(Path.Combine(game.ModsPath, "AdofaiTweaks", "install-test.ps1")));
+        Assert.False(File.Exists(Path.Combine(game.ModsPath, "AdofaiTweaks", "README.md")));
+        var mod = Assert.Single(game.Mods().Scan());
+        Assert.Equal(ModLoaderKind.Umm, mod.LoaderKind);
+        Assert.Empty(game.TempFolders());
+    }
+
+    [Fact]
     public void ExternalZip_IsInspectedInstalledAndScanned()
     {
         using var game = new TestGame();
