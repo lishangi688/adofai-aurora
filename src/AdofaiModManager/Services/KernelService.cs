@@ -134,34 +134,83 @@ public sealed class KernelService
         using var criticalWork = CriticalWork.TryBegin("部署 UMM 内核");
         if (criticalWork is null) return new(false, CriticalWork.ExitMessage);
 
+        var previous = GetDeployedVersion();
         SnapshotDeployed();
         var result = _loader.DeployFromDirectory(kernel.Directory);
 
         if (result.Success)
         {
+            // 重新部署同一版本不改变"上一个版本"
+            if (previous is not null && CompareVersions(previous, GetDeployedVersion()) != 0) RememberPrevious(previous);
             return new InstallResult(true, $"内核 {kernel.Version} 已部署。");
         }
 
         return result;
     }
 
-    /// <summary>回滚到更早的某个本地内核版本。</summary>
-    public InstallResult Rollback()
+    // 各游戏目录上一次成功切换前的版本。内核缓存由所有实例共用，所以要按目录记录。
+    private string HistoryPath => Path.Combine(KernelsRoot, "previous.json");
+
+    private string HistoryKey => SteamGameLocator.NormalizePath(_loader.GamePath);
+
+    private Dictionary<string, string> ReadHistory()
+    {
+        try
+        {
+            if (File.Exists(HistoryPath) &&
+                JsonSerializer.Deserialize<Dictionary<string, string>>(File.ReadAllText(HistoryPath)) is { } saved)
+                return new(saved, StringComparer.OrdinalIgnoreCase);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException or ArgumentException)
+        {
+            AppPaths.AppendDebugLog($"[kernel] 无法读取回滚记录：{ex.Message}");
+        }
+        return new(StringComparer.OrdinalIgnoreCase);
+    }
+
+    private void RememberPrevious(string version)
+    {
+        lock (_kernelLock)
+        {
+            try
+            {
+                var history = ReadHistory();
+                history[HistoryKey] = version;
+                AppPaths.WriteAllTextAtomic(HistoryPath, JsonSerializer.Serialize(history, WriteOptions));
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                AppPaths.AppendDebugLog($"[kernel] 无法保存回滚记录：{ex.Message}");
+            }
+        }
+    }
+
+    /// <summary>
+    /// 回滚的目标：优先恢复上一次切换前的版本（降级后就是更高的那个版本）；
+    /// 没有记录或备份已不在时，选比当前低的最高版本。
+    /// </summary>
+    internal KernelInfo? GetRollbackTarget()
     {
         var current = GetDeployedVersion();
+        var kernels = GetLocalKernels();
+        if (ReadHistory().GetValueOrDefault(HistoryKey) is { } previous &&
+            (current is null || CompareVersions(previous, current) != 0) &&
+            kernels.FirstOrDefault(k => CompareVersions(k.Version, previous) == 0) is { } last)
+            return last;
 
-        var candidates = GetLocalKernels()
+        return kernels
             .Where(k => current is null || CompareVersions(k.Version, current) < 0)
-            .ToList();
-
-        if (candidates.Count == 0)
-        {
-            return new InstallResult(false, "没有更早的内核版本可以回滚。");
-        }
-
-        var chosen = candidates
             .OrderByDescending(k => k.Version, Comparer<string>.Create(CompareVersions))
-            .First();
+            .FirstOrDefault();
+    }
+
+    /// <summary>回滚到上一次部署的内核版本。</summary>
+    public InstallResult Rollback()
+    {
+        if (GetRollbackTarget() is not { } chosen)
+        {
+            return new InstallResult(false, "没有可以回滚的内核版本。");
+        }
 
         var result = Deploy(chosen);
         return result.Success ? new InstallResult(true, $"已回滚到内核 {chosen.Version}。") : result;

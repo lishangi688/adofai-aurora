@@ -13,7 +13,7 @@ internal enum LocalPackageKind { Invalid, Mod, Kernel }
 /// 用户拖入或选择的本地 ZIP。只读取清单和程序集元数据，不解压、不加载其中的程序。
 /// 按内容识别，不看压缩包文件名（下载时可能被改名）。
 /// </summary>
-internal sealed record LocalPackage(string Path, LocalPackageKind Kind, string Id, string Name, string? Version, string? Error = null)
+internal sealed record LocalPackage(string Path, LocalPackageKind Kind, string Id, string Name, string? Version, string? Error = null, long Size = 0)
 {
     // 官方的 UnityModManager.dll 约 200 KB。上限用于避免异常压缩包占满内存。
     private const long MaxAssemblyBytes = 16 * 1024 * 1024;
@@ -22,7 +22,21 @@ internal sealed record LocalPackage(string Path, LocalPackageKind Kind, string I
 
     internal string Label => string.IsNullOrWhiteSpace(Version) ? Name : $"{Name} {Version}";
 
+    /// <summary>
+    /// 能确定比其它文件都新的那一个；版本写法无法比较先后（例如 2.1.2 与 2.1.2_hotfix1）时返回 null，由用户选择。
+    /// </summary>
+    internal static LocalPackage? Newest(IReadOnlyList<LocalPackage> packages) => packages.FirstOrDefault(p =>
+        packages.All(other => ReferenceEquals(p, other) || VersionScheme.IsRemoteNewer(other.Version, p.Version)));
+
     internal static LocalPackage Inspect(string path)
+    {
+        // 大小在这里一并读出，之后文件被移走也不影响选择窗口
+        var package = InspectCore(path);
+        try { return package with { Size = new FileInfo(path).Length }; }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return package; }
+    }
+
+    private static LocalPackage InspectCore(string path)
     {
         try
         {

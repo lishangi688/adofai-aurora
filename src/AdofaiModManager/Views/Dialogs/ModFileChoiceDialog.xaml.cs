@@ -38,13 +38,19 @@ public partial class ModFileChoiceDialog : FluentWindow
     }
 
     /// <summary>一次拖入同一个 Mod 的多个文件时，选择要安装哪一个。</summary>
-    internal static ModFileChoiceDialog ForLocalFiles(string name, IReadOnlyList<ModVersionFile> files)
+    /// <param name="preferred">默认选中的文件；为 null 时不预选，用户选择后才能继续</param>
+    internal static ModFileChoiceDialog ForLocalFiles(string name, IReadOnlyList<ModVersionFile> files, ModVersionFile? preferred)
     {
         var dialog = new ModFileChoiceDialog(name, null, files, null);
         dialog.Title = dialog.TitleBarControl.Title = "选择要安装的文件";
-        dialog.HeadlineText.Text = $"有 {files.Count} 个文件属于同一个项目，请选择要安装的一个。";
+        dialog.HeadlineText.Text = preferred is null
+            ? $"有 {files.Count} 个文件属于同一个项目，无法确定哪个更新，请选择要安装的一个。"
+            : $"有 {files.Count} 个文件属于同一个项目，请选择要安装的一个。";
         dialog.RememberHint.Visibility = Visibility.Collapsed;
         dialog.OkAction.Content = "安装";
+        dialog.FileList.SelectedItem = preferred;
+        dialog.OkAction.IsEnabled = preferred != null;
+        dialog.FileList.SelectionChanged += (_, _) => dialog.OkAction.IsEnabled = dialog.Selected != null;
         return dialog;
     }
 

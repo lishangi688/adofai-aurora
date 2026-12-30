@@ -35,6 +35,17 @@ public partial class ConfirmDialog : FluentWindow
     internal static bool Confirm(FrameworkElement parent, string title, string message, string action) =>
         Ask(parent, title, message, action) == Choice.Confirm;
 
+    /// <summary>只展示内容（可滚动），没有需要确认的操作。</summary>
+    internal static void Show(FrameworkElement parent, string title, string message)
+    {
+        var owner = parent as Window ?? Window.GetWindow(parent);
+        if (owner?.IsVisible != true) return;
+        var dialog = new ConfirmDialog(title, message, "", null) { Owner = owner };
+        dialog.CancelAction.Content = "关闭";
+        dialog.ConfirmAction.Visibility = Visibility.Collapsed;
+        dialog.ShowDialog();
+    }
+
     internal static bool ConfirmExit(Window owner, string work) => Confirm(owner, "操作尚未完成",
         $"Aurora 正在{work}。\n\n现在关闭可能会中断写入，游戏目录里可能留下不完整的文件。", "仍然退出");
 

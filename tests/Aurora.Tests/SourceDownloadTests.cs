@@ -8,7 +8,7 @@ namespace AdofaiModManager.Tests;
 public class SourceDownloadTests
 {
     [Fact]
-    public void DropOnlyAcceptsOneLocalZipPath()
+    public void DropOnlyAcceptsLocalZipPaths()
     {
         Assert.True(MainWindow.IsZipDrop([@"D:\我的下载\Demo.ZIP"]));
         Assert.False(MainWindow.IsZipDrop([]));

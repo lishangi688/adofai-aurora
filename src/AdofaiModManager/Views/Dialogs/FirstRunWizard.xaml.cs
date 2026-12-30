@@ -331,6 +331,13 @@ public partial class FirstRunWizard : FluentWindow
             return;
         }
 
+        // 向导可以从设置里重新打开，主窗口的安装可能还在进行
+        using var lease = AppServices.TryBeginModOperation();
+        if (lease is null)
+        {
+            Report(false, AppServices.ModBusyMessage);
+            return;
+        }
         SetKernelButtonsEnabled(false);
         try
         {
@@ -358,6 +365,12 @@ public partial class FirstRunWizard : FluentWindow
             return;
         }
 
+        using var lease = AppServices.TryBeginModOperation();
+        if (lease is null)
+        {
+            Report(false, AppServices.ModBusyMessage);
+            return;
+        }
         var result = new KernelBootstrapper(loader).InstallBundled();
         Report(result.Success, result.Message);
         RefreshLoaderStatus();
@@ -383,6 +396,12 @@ public partial class FirstRunWizard : FluentWindow
             return;
         }
 
+        using var lease = AppServices.TryBeginModOperation();
+        if (lease is null)
+        {
+            Report(false, AppServices.ModBusyMessage);
+            return;
+        }
         SetKernelButtonsEnabled(false);
         try
         {

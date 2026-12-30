@@ -39,9 +39,17 @@ internal static class LocalKernel
     internal static Task<InstallResult> InstallAsync(LoaderService loader, LocalPackage package, KernelVerdict verdict) =>
         Task.Run(async () =>
         {
-            var kernel = new KernelService(loader);
-            var (imported, message) = await kernel.ImportAsync(package.Path, allowLocalFile: true, sha256: verdict.Sha256);
-            return imported is null ? new InstallResult(false, message) : kernel.Deploy(imported);
+            try
+            {
+                var kernel = new KernelService(loader);
+                var (imported, message) = await kernel.ImportAsync(package.Path, allowLocalFile: true, sha256: verdict.Sha256);
+                return imported is null ? new InstallResult(false, message) : kernel.Deploy(imported);
+            }
+            catch (Exception ex)
+            {
+                AppPaths.AppendDebugLog($"[kernel] 本地 UMM 安装失败：{ex}");
+                return new InstallResult(false, ex.Message);
+            }
         });
 
     /// <summary>「UMM 环境」和首次向导的「导入本地 ZIP」。返回 null 表示用户取消。</summary>
@@ -52,7 +60,12 @@ internal static class LocalKernel
             return new(false, package.Kind == LocalPackageKind.Mod
                 ? "这是一个 Mod，请到「已安装」页安装。"
                 : package.Error ?? "这不是 UnityModManager 压缩包。");
-        var verdict = await KernelVerifier.VerifyAsync(package);
+        KernelVerdict verdict;
+        try { verdict = await KernelVerifier.VerifyAsync(package); }
+        catch (Exception ex) when (ex is System.IO.IOException or UnauthorizedAccessException)
+        {
+            return new(false, $"无法读取 UMM 压缩包：{ex.Message}");
+        }
         if (Ask(owner, package, verdict) != Decision.Install) return null;
         var result = await InstallAsync(loader, package, verdict);
         return result.Success && verdict.Trust == KernelTrust.Official

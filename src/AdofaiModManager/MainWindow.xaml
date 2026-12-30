@@ -167,6 +167,23 @@
         <DockPanel Grid.Column="1" Grid.Row="3">
             <StackPanel DockPanel.Dock="Top">
                 <ui:InfoBar x:Name="DropStatus" Margin="12,8,12,0" IsOpen="False" IsClosable="True" />
+                <ui:Button x:Name="DropDetails" Content="查看详情" Click="ShowZipDetails_Click" IsEnabled="False"
+                           HorizontalAlignment="Right" Margin="12,6,12,0">
+                    <ui:Button.Style>
+                        <Style TargetType="ui:Button" BasedOn="{StaticResource {x:Type ui:Button}}">
+                            <Setter Property="Visibility" Value="Collapsed" />
+                            <Style.Triggers>
+                                <MultiDataTrigger>
+                                    <MultiDataTrigger.Conditions>
+                                        <Condition Binding="{Binding IsOpen, ElementName=DropStatus}" Value="True" />
+                                        <Condition Binding="{Binding IsEnabled, RelativeSource={RelativeSource Self}}" Value="True" />
+                                    </MultiDataTrigger.Conditions>
+                                    <Setter Property="Visibility" Value="Visible" />
+                                </MultiDataTrigger>
+                            </Style.Triggers>
+                        </Style>
+                    </ui:Button.Style>
+                </ui:Button>
                 <ProgressBar x:Name="LocalZipProgress" Height="4" Margin="12,4,12,0" Visibility="Collapsed"
                              AutomationProperties.Name="本地 Mod 安装进度" />
             </StackPanel>

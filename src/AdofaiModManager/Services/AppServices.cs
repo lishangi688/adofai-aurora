@@ -23,6 +23,7 @@ public static class AppServices
     private static int _operations;
     internal const string ModBusyMessage = "另一个操作正在进行，请等待完成后再试。";
 
+    // Mod 和 UMM 的安装、更新、卸载、回滚共用这一个排他许可。
     // 各页面在第一次 await 之前占用实例，直到下载、换源和安装全部结束。
     // ModService 仍独立保护后台写入；这里也覆盖尚未取得下载地址的时间窗口。
     internal static IDisposable? TryBeginModOperation()
@@ -32,7 +33,7 @@ public static class AppServices
         return new InstanceLease();
     }
 
-    // UI 线程上的目录操作，包括尚未进入实际写入阶段的下载解析。
+    // 仅供启动游戏使用：调用方先检查 InstanceBusy。写入 Mod 或 UMM 的操作要用上面的排他许可。
     internal static IDisposable HoldInstance()
     {
         Interlocked.Increment(ref _operations);

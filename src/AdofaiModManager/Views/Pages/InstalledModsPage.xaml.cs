@@ -415,7 +415,7 @@ public partial class InstalledModsPage : Page
         InstallZipButton.IsEnabled = false;
         try
         {
-            await shell.InstallLocalZipsAsync(dialog.FileNames, dropped: false);
+            await shell.InstallLocalZipsAsync(dialog.FileNames);
         }
         finally
         {

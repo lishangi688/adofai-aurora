@@ -53,7 +53,7 @@ public partial class MainWindow
         // 先结束资源管理器的拖放，再弹出模态对话框。
         await Dispatcher.Yield(DispatcherPriority.Normal);
         if (!IsVisible || context != AppServices.Updates) return;
-        await InstallLocalZipsAsync(paths, dropped: true);
+        await InstallLocalZipsAsync(paths);
     }
 
     private void ShowZipStatus(InfoBarSeverity severity, string title, string message)
@@ -62,13 +62,37 @@ public partial class MainWindow
         DropStatus.Title = title;
         DropStatus.Message = message;
         DropStatus.IsOpen = true;
+        _zipDetails = null;
+        DropDetails.IsEnabled = false;
+    }
+
+    private string? _zipDetails;
+
+    private void ShowZipDetails_Click(object sender, RoutedEventArgs e)
+    {
+        if (_zipDetails != null) ConfirmDialog.Show(this, "安装详情", _zipDetails);
+    }
+
+    /// <summary>顶部提示最多显示几行，其余放进可滚动的详情，避免几十个文件把页面挤出窗口。</summary>
+    internal static (string Message, string? Details) Summarize(IReadOnlyList<string> failures, IReadOnlyList<string> installed)
+    {
+        const int maxLines = 3, maxChars = 160;
+        var all = string.Join("\n", failures.Concat(installed));
+        if (failures.Count + installed.Count <= maxLines && all.Length <= maxLines * maxChars && all.Count(c => c == '\n') < maxLines)
+            return (all, null);
+        var lines = failures.Take(maxLines).Select(f => f.ReplaceLineEndings(" "))
+            .Select(f => f.Length > maxChars ? f[..maxChars] + "…" : f).ToList();
+        if (failures.Count > maxLines) lines.Add($"还有 {failures.Count - maxLines} 个未安装。");
+        if (installed.Count > 0) lines.Add($"已安装 {installed.Count} 个文件。");
+        return (string.Join("\n", lines), all);
     }
 
     /// <summary>
     /// 安装一个或多个本地 ZIP（Mod 或 UMM）。先识别全部文件，再逐个安装，某个失败不影响其它文件。
-    /// 只有一个实例时，Mod 直接安装；有多个实例时，拖放可能装错目录，需要确认。更换 UMM 影响所有 Mod，始终确认。
+    /// 只有一个实例时，Mod 直接安装；有多个实例时可能装错目录，先确认一次。更换 UMM 影响所有 Mod，始终确认。
+    /// 拖放和「安装本地 ZIP」规则相同。
     /// </summary>
-    internal async Task InstallLocalZipsAsync(IReadOnlyList<string> files, bool dropped)
+    internal async Task InstallLocalZipsAsync(IReadOnlyList<string> files)
     {
         using var lease = AppServices.TryBeginModOperation();
         if (lease is null)
@@ -102,12 +126,13 @@ public partial class MainWindow
             var mods = chosen.Where(p => p.Kind == LocalPackageKind.Mod).ToList();
             if (chosen.Count == 0)
             {
-                ShowZipStatus(InfoBarSeverity.Error, "无法安装", string.Join("\n", failures));
+                ShowZipResult(failures, []);
                 return;
             }
 
             var loader = new LoaderService(path);
             KernelVerdict? verdict = null;
+            var confirmed = false;
             var instance = AppServices.Instances.Active?.Name ?? Path.GetFileName(path);
             var detail = $"目标实例：{instance}\n{path}";
             if (mods.Count > 0)
@@ -117,7 +142,24 @@ public partial class MainWindow
             if (kernel != null)
             {
                 ShowZipStatus(InfoBarSeverity.Informational, "正在核对 UMM", kernel.FileName);
-                verdict = await KernelVerifier.VerifyAsync(kernel);
+                try { verdict = await KernelVerifier.VerifyAsync(kernel); }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                    // 识别之后文件被移走或占用：只影响 UMM，其余 Mod 由用户决定
+                    failures.Add($"UMM：无法读取 {kernel.FileName}（{ex.Message}）");
+                    if (mods.Count == 0 || !ConfirmDialog.Confirm(this, "无法读取 UMM",
+                        $"{ex.Message}\n\n{detail}\n\n这些 Mod 可能需要新版 UMM，是否继续安装？", "只安装 Mod"))
+                    {
+                        failures.AddRange(mods.Select(m => $"{m.Label}：已取消"));
+                        ShowZipResult(failures, []);
+                        return;
+                    }
+                    kernel = null;
+                    confirmed = true;
+                }
+            }
+            if (kernel != null && verdict != null)
+            {
                 var deployed = await Task.Run(() => new KernelService(loader).GetDeployedVersion());
                 var change = $"UMM：{(deployed is null ? "未安装" : KernelService.ToDisplayVersion(deployed))} → {kernel.Version}";
                 var decision = LocalKernel.Ask(this, kernel, verdict, $"\n\n{change}\n{detail}", mods.Count > 0);
@@ -128,7 +170,7 @@ public partial class MainWindow
                 if (decision == LocalKernel.Decision.Cancel) { DropStatus.IsOpen = false; return; }
                 if (decision == LocalKernel.Decision.ModsOnly) kernel = null;
             }
-            else if (dropped && AppServices.Instances.Items.Count > 1 &&
+            else if (!confirmed && AppServices.Instances.Items.Count > 1 &&
                 !ConfirmDialog.Confirm(this, "安装本地 Mod", $"{detail}\n\n同 ID 的 Mod 将被更新。", "确认安装"))
             {
                 DropStatus.IsOpen = false;
@@ -187,9 +229,7 @@ public partial class MainWindow
                 else failures.Add($"{mod.Label}：{result.Message}");
             }
 
-            ShowZipStatus(failures.Count == 0 ? InfoBarSeverity.Success : installed.Count == 0 ? InfoBarSeverity.Error : InfoBarSeverity.Warning,
-                failures.Count == 0 ? "安装完成" : installed.Count == 0 ? "安装失败" : $"已安装 {installed.Count} 个，{failures.Count} 个未安装",
-                string.Join("\n", failures.Concat(installed)));
+            ShowZipResult(failures, installed);
 
             if (kernelInstalled)
             {
@@ -210,22 +250,33 @@ public partial class MainWindow
         finally { ProgressDisplay.Finish(LocalZipProgress); }
     }
 
-    /// <summary>同一个 Mod（或 UMM）有多个文件时让用户选一个，默认选版本最高的。返回 null 表示取消整次安装。</summary>
+    private void ShowZipResult(IReadOnlyList<string> failures, IReadOnlyList<string> installed)
+    {
+        var (message, details) = Summarize(failures, installed);
+        ShowZipStatus(failures.Count == 0 ? InfoBarSeverity.Success : installed.Count == 0 ? InfoBarSeverity.Error : InfoBarSeverity.Warning,
+            failures.Count == 0 ? "安装完成" : installed.Count == 0 ? "安装失败" : $"已安装 {installed.Count} 个，{failures.Count} 个未安装",
+            message);
+        _zipDetails = details;
+        DropDetails.IsEnabled = details != null;
+    }
+
+    /// <summary>同一个 Mod（或 UMM）有多个文件时让用户选一个，能确定最新版时默认选中它。返回 null 表示取消整次安装。</summary>
     private List<LocalPackage>? ChooseVersions(IEnumerable<LocalPackage> packages)
     {
         var result = new List<LocalPackage>();
         foreach (var group in packages.Where(p => p.Kind != LocalPackageKind.Invalid)
                      .GroupBy(p => (p.Kind, Id: p.Id.ToUpperInvariant())))
         {
-            var items = group.OrderByDescending(p => p.Version, Comparer<string?>.Create(KernelService.CompareVersions)).ToList();
+            var items = group.ToList();
             if (items.Count == 1) { result.Add(items[0]); continue; }
             var choices = items.Select(p => new ModVersionFile
             {
                 Id = p.Path,
                 Name = string.IsNullOrWhiteSpace(p.Version) ? p.FileName : $"{p.Version}　·　{p.FileName}",
-                Size = new FileInfo(p.Path).Length,
+                Size = p.Size,
             }).ToList();
-            var dialog = ModFileChoiceDialog.ForLocalFiles(items[0].Name, choices);
+            var dialog = ModFileChoiceDialog.ForLocalFiles(items[0].Name, choices,
+                LocalPackage.Newest(items) is { } newest ? choices[items.IndexOf(newest)] : null);
             dialog.Owner = this;
             if (dialog.ShowDialog() != true || dialog.Selected is not { } selected) return null;
             result.Add(items.First(p => p.Path == selected.Id));
