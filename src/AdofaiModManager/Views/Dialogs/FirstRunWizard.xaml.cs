@@ -386,17 +386,10 @@ public partial class FirstRunWizard : FluentWindow
         SetKernelButtonsEnabled(false);
         try
         {
-            var kernel = new KernelService(loader);
-            var (imported, message) = await kernel.ImportAsync(dialog.FileName, allowLocalFile: true);
-
-            if (imported is null)
-            {
-                Report(false, message);
-                return;
-            }
-
-            var result = kernel.Deploy(imported);
-            Report(result.Success, result.Message);
+            Report(true, "正在核对并导入 UMM…");
+            var result = await LocalKernel.ImportAsync(this, loader, dialog.FileName);
+            if (result is null) StatusBar.IsOpen = false;
+            else Report(result.Success, result.Message);
         }
         finally
         {

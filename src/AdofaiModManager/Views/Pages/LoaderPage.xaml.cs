@@ -46,7 +46,7 @@ public partial class LoaderPage : Page
         return new LoaderService(gamePath);
     }
 
-    private void Refresh()
+    internal void Refresh()
     {
         var loader = CreateLoader();
         if (loader is null)
@@ -428,20 +428,14 @@ public partial class LoaderPage : Page
             return;
         }
 
-        var kernel = new KernelService(loader);
         SetBusy(true);
 
         try
         {
-            Report(true, "正在导入内核…");
-            var (imported, message) = await kernel.ImportAsync(dialog.FileName, allowLocalFile: true);
-            if (imported is null)
-            {
-                Report(false, message);
-                return;
-            }
-
-            Report(kernel.Deploy(imported));
+            Report(true, "正在核对并导入 UMM…");
+            var result = await LocalKernel.ImportAsync(this, loader, dialog.FileName);
+            if (result is null) StatusBar.IsOpen = false;
+            else Report(result);
         }
         finally
         {
