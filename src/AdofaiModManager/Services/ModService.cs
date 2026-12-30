@@ -1340,29 +1340,6 @@ public sealed class ModService
         return string.IsNullOrWhiteSpace(id) || !IsSafeFolderName(id) ? null : (id, null);
     }
 
-    private (string Folder, ModInfoJson Manifest)? FindUmmPatchTarget(string id, string? expectedId, string mainDllName)
-    {
-        if (!Directory.Exists(ModsPath)) return null;
-        foreach (var folder in Directory.EnumerateDirectories(ModsPath))
-        {
-            if (IsTempFolder(folder)) continue;
-            try
-            {
-                if (ReadManifest(folder) is not { } manifest || string.IsNullOrWhiteSpace(manifest.Id)) continue;
-                var idMatches = string.Equals(manifest.Id, id, StringComparison.OrdinalIgnoreCase) ||
-                                expectedId is not null && string.Equals(manifest.Id, expectedId, StringComparison.OrdinalIgnoreCase);
-                var assemblyMatches = string.Equals(manifest.AssemblyName, mainDllName, StringComparison.OrdinalIgnoreCase) ||
-                                      File.Exists(Path.Combine(folder, mainDllName));
-                if (idMatches && assemblyMatches) return (folder, manifest);
-            }
-            catch
-            {
-                // 单个目录损坏不影响查找其它 UMM Mod
-            }
-        }
-        return null;
-    }
-
     private InstallResult InstallExternalFromZipCore(string zipPath, ZipArchive archive, string? expectedId)
     {
         if (UpdateTarget is { LoaderKind: ModLoaderKind.Umm })
@@ -1412,46 +1389,6 @@ public sealed class ModService
                 return new InstallResult(false, "压缩包里的主 DLL 结构不受支持，已取消安装。");
 
             var targetDir = Path.Combine(ModsPath, id);
-            // 只有 DLL 的补丁包：如果 Mods 下已有同名 UMM Mod，把它当作 UMM Mod 的文件更新，
-            // 保留原 Info.json、配置和其它文件，不要误判成 MelonLoader / BepInEx Mod。
-            var patch = FindUmmPatchTarget(id, expectedId, Path.GetFileName(mainRel));
-            if (patch is { } patchTarget)
-            {
-                var (patchFolder, manifest) = patchTarget;
-                if (new DirectoryInfo(patchFolder).LinkTarget is not null)
-                    return new InstallResult(false, "目标 Mod 目录是符号链接，请手动处理。");
-                var oldInfo = Path.Combine(patchFolder, "Info.json");
-                if (!File.Exists(oldInfo))
-                    return new InstallResult(false, "旧 UMM Mod 缺少 Info.json，请刷新后重试。");
-                // 补丁包可能同时附带 README、安装脚本或补丁文本；只把 DLL 覆盖进现有 UMM Mod。
-                foreach (var stagedFile in Directory.EnumerateFiles(staging, "*", SearchOption.AllDirectories))
-                {
-                    if (!stagedFile.EndsWith(".dll", StringComparison.OrdinalIgnoreCase)) File.Delete(stagedFile);
-                }
-                // 先放旧 Info.json 到暂存目录；MergePreviousFiles 会保留暂存里已有新文件，
-                // 把旧版其余配置和工作区补回来。
-                File.Copy(oldInfo, Path.Combine(staging, "Info.json"), true);
-                string? recoveryDir = null;
-                MergePreviousFiles(patchFolder, staging, ref recoveryDir, null, preserveConflicts: false);
-                File.Open(Path.Combine(staging, CompleteMarkerName), FileMode.CreateNew).Dispose();
-                old = Path.Combine(ModsPath, $"{TempFolderPrefix}old-{Guid.NewGuid():N}");
-                Directory.Move(patchFolder, old);
-                try
-                {
-                    Directory.Move(staging, patchFolder);
-                    staging = null!;
-                }
-                catch
-                {
-                    if (Directory.Exists(old) && !Directory.Exists(patchFolder))
-                        Directory.Move(old, patchFolder);
-                    throw;
-                }
-                TryDeleteDirectory(old);
-                old = null;
-                return new InstallResult(true, $"已更新 {manifest.DisplayName ?? manifest.Id} 的程序文件（保留 Info.json 和原有配置）。", manifest.Id);
-            }
-
             if (Directory.Exists(targetDir))
             {
                 if (new DirectoryInfo(targetDir).LinkTarget is not null)
