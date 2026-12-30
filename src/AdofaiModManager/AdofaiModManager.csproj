@@ -11,7 +11,7 @@
     <Product>Aurora</Product>
     <AssemblyName>Aurora</AssemblyName>
     <RootNamespace>AdofaiModManager</RootNamespace>
-    <Version>0.2.5</Version>
+    <Version>0.3.0</Version>
     <ApplicationIcon>Assets\app.ico</ApplicationIcon>
   </PropertyGroup>
 
@@ -32,6 +32,10 @@
   <!-- 随程序分发的 UMM 加载器组件与第三方许可证 -->
   <ItemGroup>
     <Content Include="Resources\UmmLoader\**\*">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </Content>
+    <!-- NeoUMM v26.1.20 测试版运行时（AGPL-3.0-only，许可证与来源见 Resources\NeoUmm） -->
+    <Content Include="Resources\NeoUmm\**\*">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </Content>
     <Content Include="Resources\WebP\*.txt" CopyToOutputDirectory="PreserveNewest" />

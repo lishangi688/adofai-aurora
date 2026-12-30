@@ -32,6 +32,8 @@
     <Compile Include="..\..\src\AdofaiModManager\Services\UpdateSourceStore.cs" />
     <Compile Include="..\..\src\AdofaiModManager\Services\VersionScheme.cs" />
     <Compile Include="..\..\src\AdofaiModManager\Models\InstalledMod.cs" />
+    <Compile Include="..\..\src\AdofaiModManager\Models\ModLoaderKind.cs" />
+    <Compile Include="..\..\src\AdofaiModManager\Services\NeoUmmService.cs" />
     <Compile Include="..\..\src\AdofaiModManager\Models\ModInfoJson.cs" />
     <Compile Include="..\..\src\AdofaiModManager\Models\KernelManifest.cs" />
     <Compile Include="..\..\src\AdofaiModManager\Models\UpdateModels.cs" />

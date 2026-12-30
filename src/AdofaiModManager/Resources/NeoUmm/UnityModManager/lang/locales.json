@@ -1,0 +1,24 @@
+{
+  "schema": 1,
+  "layers": [
+    "game",
+    "installer"
+  ],
+  "locales": [
+    {
+      "id": "en",
+      "tag": "en",
+      "label": "English"
+    },
+    {
+      "id": "ko",
+      "tag": "ko",
+      "label": "한국어"
+    },
+    {
+      "id": "zh-CN",
+      "tag": "zh-CN",
+      "label": "简体中文"
+    }
+  ]
+}

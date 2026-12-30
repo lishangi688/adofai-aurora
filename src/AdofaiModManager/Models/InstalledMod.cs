@@ -32,6 +32,19 @@ public sealed class InstalledMod : INotifyPropertyChanged
 
     public string FolderName { get; init; } = string.Empty;
 
+    /// <summary>UMM / MelonLoader / BepInEx。</summary>
+    public ModLoaderKind LoaderKind { get; init; } = ModLoaderKind.Umm;
+
+    /// <summary>非 UMM Mod 的主 DLL 文件名（不含 .disabled）。</summary>
+    public string? MainDll { get; init; }
+
+    public string LoaderLabel => LoaderKind switch
+    {
+        ModLoaderKind.MelonLoader => "MelonLoader",
+        ModLoaderKind.BepInEx => "BepInEx",
+        _ => "UMM",
+    };
+
     /// <summary>
     /// 更新检查结果的键。
     ///
@@ -92,7 +105,7 @@ public sealed class InstalledMod : INotifyPropertyChanged
     {
         get
         {
-            var parts = new List<string>();
+            var parts = new List<string> { LoaderLabel };
             if (!string.IsNullOrWhiteSpace(Author))
             {
                 parts.Add($"作者 {Author}");

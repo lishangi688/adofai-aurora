@@ -56,7 +56,11 @@ internal sealed record LocalPackage(string Path, LocalPackageKind Kind, string I
             if (ReadKernelVersion(archive) is { } version)
                 return new(path, LocalPackageKind.Kernel, "UnityModManager", "UnityModManager", version);
 
-            return Invalid(path, "不是 UMM 格式的 Mod，也不是 UnityModManager 压缩包。");
+            // NeoUMM 也能直接加载文件夹形式的 MelonLoader / BepInEx Mod（没有 Info.json）。
+            if (ModService.InspectExternalZip(archive, System.IO.Path.GetFileNameWithoutExtension(path)) is { } external)
+                return new(path, LocalPackageKind.Mod, external.Id, external.Id, external.Version);
+
+            return Invalid(path, "不是支持格式的 Mod（没有 Info.json / 主 DLL），也不是 UnityModManager 压缩包。");
         }
         catch (InvalidDataException) { return Invalid(path, "压缩包已损坏或不是 ZIP 格式。"); }
         catch (JsonException) { return Invalid(path, "Info.json 格式有误。"); }

@@ -57,6 +57,10 @@ public partial class LoaderPage : Page
             UninstallButton.IsEnabled = false;
             RollbackButton.IsEnabled = false;
             CheckUpdateButton.IsEnabled = false;
+            NeoStateText.Text = "未设置游戏目录";
+            NeoInstallButton.IsEnabled = false;
+            NeoRollbackButton.IsEnabled = false;
+            NeoUninstallButton.IsEnabled = false;
             return;
         }
 
@@ -65,6 +69,8 @@ public partial class LoaderPage : Page
         var deployed = kernel.GetDeployedVersion();
         var kernels = kernel.GetLocalKernels();
         var bundled = kernel.GetBundled();
+        var neoSvc = new NeoUmmService(loader);
+        var neo = neoSvc.Detect();
 
         if (!status.GameExists)
         {
@@ -74,6 +80,10 @@ public partial class LoaderPage : Page
             UninstallButton.IsEnabled = false;
             RollbackButton.IsEnabled = false;
             CheckUpdateButton.IsEnabled = false;
+            NeoStateText.Text = "无法检测：找不到游戏主程序";
+            NeoInstallButton.IsEnabled = false;
+            NeoRollbackButton.IsEnabled = false;
+            NeoUninstallButton.IsEnabled = false;
             return;
         }
 
@@ -97,27 +107,54 @@ public partial class LoaderPage : Page
             lines.Add($"内核说明：{bundled!.Notes}");
         }
 
-        // 更新提示只认站点标注的「最新版本」（见 RefreshKernelFromSiteAsync）：
-        // 内置内核可能已经跟到上游最新版，但站长还没把它标为最新（例如 0.34.0 有问题时）。
-        ApplyKernelUpdateBanner(deployed);
-
-        RefreshKernelFromSiteAsync(loader, deployed);
-
-        if (status.IsInstalled)
+        if (neo.Active)
         {
-            StateText.Text = "✓ 加载器已安装（DoorstopProxy）";
-            lines.Insert(3, $"注入方式：UnityDoorstop / DoorstopProxy    winhttp.dll：已部署    doorstop_config.ini：已部署");
-        }
-        else if (status.IsPartial)
-        {
-            StateText.Text = "⚠ 加载器不完整";
-            lines.Insert(1, "检测到部分加载器文件，建议点「安装 / 修复加载器」补齐。");
+            StateText.Text = "✓ 已启用 NeoUMM（测试版）";
+            lines.Insert(1, $"当前加载器：NeoUMM {neo.Version}（测试版）");
+            lines.Insert(2, $"运行时目录：{neoSvc.RuntimePath}");
+            lines.Insert(3, "回退：在下方点击「切回之前的加载器」即可恢复原来的 UMM 配置，Mods 不受影响。");
+            KernelUpdateBar.Visibility = Visibility.Collapsed;
         }
         else
         {
-            StateText.Text = "○ 尚未安装加载器";
-            lines.Insert(1, "点击「安装 / 修复加载器」即可为游戏装上 mod 支持。");
+            // 更新提示只认站点标注的「最新版本」（见 RefreshKernelFromSiteAsync）：
+            // 内置内核可能已经跟到上游最新版，但站长还没把它标为最新（例如 0.34.0 有问题时）。
+            ApplyKernelUpdateBanner(deployed);
+
+            RefreshKernelFromSiteAsync(loader, deployed);
+
+            if (status.IsInstalled)
+            {
+                StateText.Text = "✓ 加载器已安装（DoorstopProxy）";
+                lines.Insert(3, $"注入方式：UnityDoorstop / DoorstopProxy    winhttp.dll：已部署    doorstop_config.ini：已部署");
+            }
+            else if (status.IsPartial)
+            {
+                StateText.Text = "⚠ 加载器不完整";
+                lines.Insert(1, "检测到部分加载器文件，建议点「安装 / 修复加载器」补齐。");
+            }
+            else
+            {
+                StateText.Text = "○ 尚未安装加载器";
+                lines.Insert(1, "点击「安装 / 修复加载器」即可为游戏装上 mod 支持。");
+            }
         }
+
+        if (neo.Installed)
+        {
+            NeoStateText.Text = neo.Active
+                ? $"✓ NeoUMM {neo.Version} 已启用"
+                : $"NeoUMM {neo.Version} 已安装但未启用";
+            NeoInstallButton.Content = neo.Active ? "NeoUMM 测试版已启用" : "启用 NeoUMM（测试版）";
+        }
+        else
+        {
+            NeoStateText.Text = "未安装 NeoUMM 运行时";
+            NeoInstallButton.Content = "安装 NeoUMM（测试版）";
+        }
+        NeoInstallButton.IsEnabled = !_busy && !neo.Active;
+        NeoRollbackButton.IsEnabled = !_busy && neo.CanRollback;
+        NeoUninstallButton.IsEnabled = !_busy && neo.Installed;
 
         if (status.LegacyBackups.Length > 0)
         {
@@ -131,11 +168,15 @@ public partial class LoaderPage : Page
 
         var hasAnything = status.IsInstalled || status.IsPartial;
 
-        InstallButton.IsEnabled = !_busy;
-        UninstallButton.IsEnabled = !_busy && hasAnything;
-        RollbackButton.IsEnabled = !_busy && kernels.Count > 1;
-        CheckUpdateButton.IsEnabled = !_busy;
-        UpdateKernelButton.IsEnabled = !_busy;
+        // NeoUMM 激活期间禁用 UMM 的部署/回滚/卸载，避免两套加载器互相覆盖；先切回 UMM 再操作。
+        InstallButton.IsEnabled = !_busy && !neo.Active;
+        UninstallButton.IsEnabled = !_busy && hasAnything && !neo.Active;
+        RollbackButton.IsEnabled = !_busy && kernels.Count > 1 && !neo.Active;
+        CheckUpdateButton.IsEnabled = !_busy && !neo.Active;
+        UpdateKernelButton.IsEnabled = !_busy && !neo.Active;
+        if (neo.Active)
+            DetailText.Text += Environment.NewLine + Environment.NewLine
+                + "UMM 维护操作已暂停：切回 UMM 后可以继续安装、更新或回滚 UMM 内核。";
     }
 
     /// <summary>
@@ -176,7 +217,8 @@ public partial class LoaderPage : Page
     private void ApplyKernelUpdateBanner(string? deployed)
     {
         if (deployed is null || _kernelRecommendation is not { FromSite: true } recommendation ||
-            KernelService.CompareVersions(recommendation.Version, deployed) <= 0)
+            KernelService.CompareVersions(recommendation.Version, deployed) <= 0 ||
+            (CreateLoader() is { } current && new NeoUmmService(current).Detect().Active))
         {
             KernelUpdateBar.Visibility = Visibility.Collapsed;
             return;
@@ -219,6 +261,9 @@ public partial class LoaderPage : Page
         RollbackButton.IsEnabled = !busy;
         CheckUpdateButton.IsEnabled = !busy;
         UpdateKernelButton.IsEnabled = !busy;
+        NeoInstallButton.IsEnabled = !busy;
+        NeoRollbackButton.IsEnabled = !busy;
+        NeoUninstallButton.IsEnabled = !busy;
         if (IsLoaded) RefreshLaunch(true);
     }
 
@@ -465,6 +510,85 @@ public partial class LoaderPage : Page
             var result = await LocalKernel.ImportAsync(this, loader, dialog.FileName);
             if (result is null) StatusBar.IsOpen = false;
             else Report(result);
+        }
+        finally
+        {
+            End();
+            Refresh();
+        }
+    }
+
+    private void NeoInstall_Click(object sender, RoutedEventArgs e)
+    {
+        var loader = CreateLoader();
+        if (loader is null)
+        {
+            Report(false, "请先在「设置」里指定游戏目录。");
+            return;
+        }
+
+        var service = new NeoUmmService(loader);
+        var current = service.Detect();
+        var message = "将安装并启用 NeoUMM 测试版运行时（v26.1.20）。\n\n"
+            + "它会替换当前加载器的注入代理和 doorstop_config.ini，但不会改动 Mods 里的任何文件。"
+            + "安装前会备份当前加载器，随时可以点击「切回之前的加载器」恢复。\n\n"
+            + "已知问题：ADOFAI Tweaks 的设置菜单可能无法正常显示；部分新 Mod 的兼容性尚未完整验证。";
+        if (current.Installed && !current.Active)
+            message += "\n\n检测到游戏目录里已有未启用的 NeoUMM 运行时，本次会重新部署测试版运行时。";
+        if (!ConfirmDialog.Confirm(this, "启用 NeoUMM（测试版）", message, "安装并启用"))
+            return;
+        if (!TryBegin()) return;
+        try
+        {
+            Report(new NeoUmmService(loader).InstallBundled());
+        }
+        finally
+        {
+            End();
+            Refresh();
+        }
+    }
+
+    private void NeoRollback_Click(object sender, RoutedEventArgs e)
+    {
+        var loader = CreateLoader();
+        if (loader is null) return;
+        var service = new NeoUmmService(loader);
+        if (!service.Detect().CanRollback)
+        {
+            Report(false, "没有可以恢复的 NeoUMM 安装备份。");
+            return;
+        }
+        if (!ConfirmDialog.Confirm(this, "切回之前的加载器",
+                "将恢复安装 NeoUMM 之前保存的 winhttp.dll 和 doorstop_config.ini。\n\n"
+                + "已安装的 Mod 和 Mods 目录不会改动；NeoUMM 的运行时文件如仍存在，只会作为未启用的备份保留。",
+                "确认切回"))
+            return;
+        if (!TryBegin()) return;
+        try
+        {
+            Report(new NeoUmmService(loader).Rollback());
+        }
+        finally
+        {
+            End();
+            Refresh();
+        }
+    }
+
+    private void NeoUninstall_Click(object sender, RoutedEventArgs e)
+    {
+        var loader = CreateLoader();
+        if (loader is null) return;
+        if (!ConfirmDialog.Confirm(this, "卸载 NeoUMM",
+                "将卸载 NeoUMM 测试版运行时并恢复之前的加载器代理配置。\n\n"
+                + "已安装的 Mod、Mods 目录以及 NeoUMM 运行目录里的 Params.xml / 日志等用户文件会保留。",
+                "确认卸载"))
+            return;
+        if (!TryBegin()) return;
+        try
+        {
+            Report(new NeoUmmService(loader).Uninstall());
         }
         finally
         {

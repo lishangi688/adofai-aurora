@@ -1,8 +1,12 @@
 using System.IO;
 using System.IO.Compression;
 using System.Net.Http;
+using System.Reflection;
+using System.Reflection.Metadata;
+using System.Reflection.PortableExecutable;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json;
 using AdofaiModManager.Models;
 
@@ -27,7 +31,14 @@ public sealed class ModService
 
     public string LoaderPath { get; }
 
-    public UmmParamsService Params { get; }
+    private readonly LoaderService _loader;
+
+    // UMM 和 NeoUMM 各自读写自己运行目录里的 Params.xml；NeoUMM 激活时不能改到旧 UMM 的那份。
+    public UmmParamsService Params => new(NeoUmmActive
+        ? Path.Combine(GamePath, "UnityModManager", "Params.xml")
+        : Path.Combine(LoaderPath, "Params.xml"));
+
+    private bool NeoUmmActive => new NeoUmmService(_loader).Detect().Active;
 
     // 只有已安装页的「更新」绑定检查时的本地版本。用户仍可从在线页或 ZIP 主动换版。
     private InstalledMod? UpdateTarget { get; init; }
@@ -57,14 +68,16 @@ public sealed class ModService
 
         var dataFolder = Path.GetFileNameWithoutExtension(SteamGameLocator.GameExeName) + "_Data";
         LoaderPath = Path.Combine(gamePath, dataFolder, "Managed", "UnityModManager");
-
-        Params = new UmmParamsService(Path.Combine(LoaderPath, "Params.xml"));
+        _loader = new LoaderService(gamePath);
     }
 
     /// <summary>是否已部署 UMM 的托管程序集。</summary>
     public bool IsLoaderInstalled =>
         Directory.Exists(LoaderPath) &&
         File.Exists(Path.Combine(LoaderPath, "UnityModManager.dll"));
+
+    /// <summary>UMM 或 NeoUMM 任意一个加载器可用。</summary>
+    public bool IsAnyLoaderInstalled => IsLoaderInstalled || NeoUmmActive;
 
     /// <summary>
     /// 安装过程中在 Mods 下用到的临时文件夹前缀（解压暂存 / 旧版本备份）。
@@ -145,6 +158,21 @@ public sealed class ModService
                 var info = ReadManifest(dir);
                 if (info is null || string.IsNullOrWhiteSpace(info.Id))
                 {
+                    // 没有 Info.json：按 NeoUMM 的规则识别为 MelonLoader / BepInEx Mod（主 DLL 可带 .disabled）。
+                    if (DetectExternalMod(dir) is { } external)
+                    {
+                        result.Add(new InstalledMod
+                        {
+                            Id = external.Id,
+                            DisplayName = external.DisplayName,
+                            Version = external.Version,
+                            FolderPath = dir,
+                            FolderName = Path.GetFileName(dir),
+                            IsEnabled = external.Enabled,
+                            LoaderKind = external.Kind,
+                            MainDll = external.MainDll,
+                        });
+                    }
                     continue;
                 }
 
@@ -162,6 +190,7 @@ public sealed class ModService
                     FolderPath = dir,
                     FolderName = Path.GetFileName(dir),
                     IsEnabled = !enabledStates.TryGetValue(info.Id, out var enabled) || enabled,
+                    LoaderKind = ModLoaderKind.Umm,
                 });
             }
             catch
@@ -234,7 +263,7 @@ public sealed class ModService
 
                 if (infoEntry is null)
                 {
-                    return new InstallResult(false, "这不是 UMM 格式的 mod（压缩包里没有 Info.json，可能是 MelonLoader 等其它加载器的版本）。");
+                    return InstallExternalFromZipCore(zipPath, archive, UpdateTarget?.Id ?? expectedId);
                 }
 
                 using (var stream = infoEntry.Open())
@@ -1127,12 +1156,282 @@ public sealed class ModService
             new DirectoryInfo(mod.FolderPath).LinkTarget is not null)
             return "Mod 目录是符号链接或目录联接，请手动处理。";
 
-        if (IsTempFolder(mod.FolderPath) || ReadManifest(mod.FolderPath) is not { } manifest ||
+        if (IsTempFolder(mod.FolderPath)) return "Mod 目录内容已变化，请刷新后重试。";
+
+        if (mod.LoaderKind != ModLoaderKind.Umm)
+        {
+            var detected = DetectExternalMod(mod.FolderPath);
+            if (detected is null || !string.Equals(detected.Id, mod.Id, StringComparison.OrdinalIgnoreCase) ||
+                !string.Equals(detected.MainDll, mod.MainDll, StringComparison.OrdinalIgnoreCase) ||
+                checkVersion && !VersionScheme.SameLocalVersion(detected.Version, mod.Version))
+                return "Mod 目录内容已变化，请刷新后重试。";
+            return null;
+        }
+
+        if (ReadManifest(mod.FolderPath) is not { } manifest ||
             !string.Equals(manifest.Id, mod.Id, StringComparison.OrdinalIgnoreCase) ||
             checkVersion && !VersionScheme.SameLocalVersion(manifest.Version, mod.Version))
             return "Mod 目录内容已变化，请刷新后重试。";
 
         return null;
+    }
+
+    private InstallResult SetExternalEnabledCore(InstalledMod mod, bool enabled)
+    {
+        if (string.IsNullOrWhiteSpace(mod.MainDll))
+            return new InstallResult(false, "无法确认这个 Mod 的主 DLL，请刷新后重试。");
+
+        RejectLinkedFolder(mod.FolderPath);
+        var active = Path.Combine(mod.FolderPath, mod.MainDll);
+        var disabled = active + ".disabled";
+        if (new FileInfo(active).LinkTarget is not null || new FileInfo(disabled).LinkTarget is not null)
+            return new InstallResult(false, "Mod 文件是符号链接，请手动处理。");
+
+        if (enabled)
+        {
+            if (!File.Exists(active))
+            {
+                if (!File.Exists(disabled)) return new InstallResult(false, "找不到 Mod 的主 DLL。");
+                File.Move(disabled, active);
+            }
+        }
+        else
+        {
+            if (File.Exists(active)) File.Move(active, disabled);
+            else if (!File.Exists(disabled)) return new InstallResult(false, "找不到 Mod 的主 DLL。");
+        }
+
+        return new InstallResult(true, enabled ? $"已启用 {mod.DisplayName}。" : $"已禁用 {mod.DisplayName}。", mod.Id);
+    }
+
+    internal sealed record ExternalModInfo(
+        ModLoaderKind Kind, string Id, string DisplayName, string MainDll, bool Enabled, string? Version);
+
+    internal static ExternalModInfo? DetectExternalMod(string folder)
+    {
+        try
+        {
+            var dlls = Directory.EnumerateFiles(folder, "*", SearchOption.TopDirectoryOnly)
+                .Select(Path.GetFileName)
+                .Where(n => n is not null &&
+                            (n.EndsWith(".dll", StringComparison.OrdinalIgnoreCase) ||
+                             n.EndsWith(".dll.disabled", StringComparison.OrdinalIgnoreCase)))
+                .Select(n => n!.EndsWith(".disabled", StringComparison.OrdinalIgnoreCase) ? n![..^".disabled".Length] : n!)
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .OrderBy(n => n, StringComparer.OrdinalIgnoreCase)
+                .ToList();
+            if (dlls.Count == 0) return null;
+
+            var folderName = Path.GetFileName(folder);
+            var main = dlls.FirstOrDefault(n =>
+                           string.Equals(Path.GetFileNameWithoutExtension(n), folderName, StringComparison.OrdinalIgnoreCase))
+                       ?? dlls[0];
+            var active = Path.Combine(folder, main);
+            var disabled = active + ".disabled";
+            var file = File.Exists(active) ? active : File.Exists(disabled) ? disabled : null;
+            if (file is null) return null;
+
+            string? version = null;
+            try
+            {
+                var assembly = AssemblyName.GetAssemblyName(file);
+                version = assembly.Version?.ToString();
+            }
+            catch
+            {
+                // 不是托管程序集也能被 NeoUMM 当作文件加载，版本号留空
+            }
+
+            var stem = Path.GetFileNameWithoutExtension(main);
+            var kind = IsBepInExPlugin(file) ? ModLoaderKind.BepInEx : ModLoaderKind.MelonLoader;
+            return new ExternalModInfo(kind, stem, folderName, main, File.Exists(active), version);
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    private static bool IsBepInExPlugin(string file)
+    {
+        try
+        {
+            var needle = Encoding.ASCII.GetBytes("BepInPlugin\0");
+            using var stream = File.OpenRead(file);
+            var buffer = new byte[64 * 1024 + needle.Length - 1];
+            var carry = 0;
+            int read;
+            while ((read = stream.Read(buffer, carry, buffer.Length - carry)) > 0)
+            {
+                var total = carry + read;
+                if (buffer.AsSpan(0, total).IndexOf(needle) >= 0) return true;
+                carry = Math.Min(needle.Length - 1, total);
+                buffer.AsSpan(total - carry, carry).CopyTo(buffer);
+            }
+        }
+        catch
+        {
+            // 读不了按 MelonLoader 处理
+        }
+        return false;
+    }
+
+    private static (string Rel, ZipArchiveEntry Entry)? ChooseExternalMain(
+        IReadOnlyList<(string Rel, ZipArchiveEntry Entry)> files, string? preferredStem)
+    {
+        var dlls = files
+            .Where(f => f.Rel.EndsWith(".dll", StringComparison.OrdinalIgnoreCase) &&
+                        !Path.GetFileName(f.Rel).Equals("UnityModManager.dll", StringComparison.OrdinalIgnoreCase) &&
+                        IsManagedAssembly(f.Entry))
+            .ToList();
+        if (dlls.Count == 0) return null;
+        var selfNamed = dlls.FirstOrDefault(f =>
+            f.Rel.Contains('/') && string.Equals(
+                Path.GetFileNameWithoutExtension(f.Rel), f.Rel.Split('/')[^2], StringComparison.OrdinalIgnoreCase));
+        if (selfNamed.Entry is not null) return selfNamed;
+        if (!string.IsNullOrWhiteSpace(preferredStem))
+        {
+            var preferred = dlls.FirstOrDefault(f =>
+                string.Equals(Path.GetFileNameWithoutExtension(f.Rel), preferredStem, StringComparison.OrdinalIgnoreCase));
+            if (preferred.Entry is not null) return preferred;
+        }
+        return dlls.OrderBy(f => f.Rel.Count(c => c == '/')).ThenBy(f => f.Rel, StringComparer.OrdinalIgnoreCase).First();
+    }
+
+    private static bool IsManagedAssembly(ZipArchiveEntry entry)
+    {
+        try
+        {
+            if (entry.Length is <= 0 or > 128L * 1024 * 1024) return false;
+            using var buffer = new MemoryStream();
+            using (var stream = entry.Open()) stream.CopyTo(buffer);
+            buffer.Position = 0;
+            using var pe = new PEReader(buffer);
+            return pe.HasMetadata && pe.GetMetadataReader().IsAssembly;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    private static List<(string Rel, ZipArchiveEntry Entry)> NormalizedZipFiles(ZipArchive archive)
+    {
+        var files = new List<(string Rel, ZipArchiveEntry Entry)>();
+        foreach (var entry in archive.Entries)
+        {
+            if (string.IsNullOrEmpty(entry.Name) || entry.FullName.EndsWith('/') || entry.FullName.EndsWith('\\')) continue;
+            var rel = Normalize(entry.FullName).TrimStart('/');
+            while (rel.StartsWith("./", StringComparison.Ordinal)) rel = rel[2..];
+            if (rel.StartsWith("Mods/", StringComparison.OrdinalIgnoreCase)) rel = rel["Mods/".Length..];
+            if (rel.StartsWith("__MACOSX/", StringComparison.OrdinalIgnoreCase) || rel.Length == 0) continue;
+            if (rel.Split('/').Any(part => part is ".." or "." || part.Contains(':'))) continue;
+            files.Add((rel, entry));
+        }
+        return files;
+    }
+
+    internal static (string Id, string? Version)? InspectExternalZip(ZipArchive archive, string? preferredStem)
+    {
+        var files = NormalizedZipFiles(archive);
+        var main = ChooseExternalMain(files, preferredStem);
+        if (main is null) return null;
+        var id = Path.GetFileNameWithoutExtension(main.Value.Rel);
+        return string.IsNullOrWhiteSpace(id) || !IsSafeFolderName(id) ? null : (id, null);
+    }
+
+    private InstallResult InstallExternalFromZipCore(string zipPath, ZipArchive archive, string? expectedId)
+    {
+        if (UpdateTarget is { LoaderKind: ModLoaderKind.Umm })
+            return new InstallResult(false, "这个压缩包不是 UMM 格式的 Mod，不能用来更新当前 UMM Mod。");
+        if (UpdateTarget is { } target && target.LoaderKind == ModLoaderKind.Umm)
+            return new InstallResult(false, "当前 Mod 不是 MelonLoader / BepInEx 格式。");
+
+        var files = NormalizedZipFiles(archive);
+        var preferred = Path.GetFileNameWithoutExtension(zipPath);
+        var main = ChooseExternalMain(files, preferred);
+        if (main is null)
+            return new InstallResult(false, "压缩包里没有 Info.json，也没有可以识别的主 DLL。");
+
+        var mainRel = main.Value.Rel;
+        var id = Path.GetFileNameWithoutExtension(mainRel);
+        if (!IsSafeFolderName(id))
+            return new InstallResult(false, $"压缩包里的 Mod 名称「{id}」不能用作文件夹名，已拒绝安装。");
+        expectedId = UpdateTarget?.Id ?? expectedId;
+        if (expectedId is not null && !string.Equals(id, expectedId, StringComparison.OrdinalIgnoreCase))
+            return new InstallResult(false, $"下载到的是「{id}」，不是要更新的「{expectedId}」，已取消安装。");
+
+        var prefix = mainRel.Contains('/') ? mainRel[..(mainRel.LastIndexOf('/') + 1)] : string.Empty;
+
+        RejectLinkedFolder(ModsPath);
+        Directory.CreateDirectory(ModsPath);
+        CleanupTempFolders();
+        var staging = Path.Combine(ModsPath, $"{TempFolderPrefix}new-{Guid.NewGuid():N}");
+        string? old = null;
+        try
+        {
+            Directory.CreateDirectory(staging);
+            var root = Path.GetFullPath(staging) + Path.DirectorySeparatorChar;
+            foreach (var (rel, entry) in files)
+            {
+                if (prefix.Length > 0 && !rel.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)) continue;
+                var relative = prefix.Length > 0 ? rel[prefix.Length..] : rel;
+                if (string.IsNullOrEmpty(relative) || Path.IsPathRooted(relative)) continue;
+                var full = Path.GetFullPath(Path.Combine(staging, relative.Replace('/', Path.DirectorySeparatorChar)));
+                if (!full.StartsWith(root, SteamGameLocator.PathComparison)) continue;
+                Directory.CreateDirectory(Path.GetDirectoryName(full)!);
+                entry.ExtractToFile(full, true);
+            }
+
+            var mainInStaging = Path.Combine(staging, (prefix.Length > 0 ? mainRel[prefix.Length..] : mainRel)
+                .Replace('/', Path.DirectorySeparatorChar));
+            if (!File.Exists(mainInStaging))
+                return new InstallResult(false, "压缩包里的主 DLL 结构不受支持，已取消安装。");
+
+            var targetDir = Path.Combine(ModsPath, id);
+            if (Directory.Exists(targetDir))
+            {
+                if (new DirectoryInfo(targetDir).LinkTarget is not null)
+                    return new InstallResult(false, "目标 Mod 目录是符号链接，请手动处理。");
+                if (ReadManifest(targetDir) is not null)
+                    return new InstallResult(false, $"目录 {targetDir} 已存在 UMM Mod，不能覆盖为 MelonLoader / BepInEx Mod。");
+                string? recoveryDir = null;
+                MergePreviousFiles(targetDir, staging, ref recoveryDir, null, preserveConflicts: false);
+            }
+
+            if (ValidateUpdate() is { } changed) return new(false, changed);
+            File.Open(Path.Combine(staging, CompleteMarkerName), FileMode.CreateNew).Dispose();
+            if (Directory.Exists(targetDir))
+            {
+                old = Path.Combine(ModsPath, $"{TempFolderPrefix}old-{Guid.NewGuid():N}");
+                Directory.Move(targetDir, old);
+            }
+            try
+            {
+                Directory.Move(staging, targetDir);
+                staging = null!;
+            }
+            catch
+            {
+                if (old is not null && Directory.Exists(old) && !Directory.Exists(targetDir))
+                    Directory.Move(old, targetDir);
+                throw;
+            }
+            if (old is not null) TryDeleteDirectory(old);
+            return new InstallResult(true, $"已安装 {id}（{(DetectExternalMod(targetDir)?.Kind == ModLoaderKind.BepInEx ? "BepInEx" : "MelonLoader")} Mod）。", id);
+        }
+        catch (InvalidDataException)
+        {
+            return new InstallResult(false, "安装失败：压缩包已损坏或不是 zip 格式。");
+        }
+        catch (Exception ex)
+        {
+            return new InstallResult(false, $"安装失败：{ex.Message}");
+        }
+        finally
+        {
+            if (!string.IsNullOrEmpty(staging) && Directory.Exists(staging)) TryDeleteDirectory(staging);
+        }
     }
 
     private InstallResult UninstallCore(InstalledMod mod)
@@ -1193,17 +1492,30 @@ public sealed class ModService
         {
             if (ValidateInstalledMod(mod) is { } error) return new InstallResult(false, error);
 
+            if (mod.LoaderKind != ModLoaderKind.Umm)
+            {
+                return SetExternalEnabledCore(mod, enabled);
+            }
+
             // 启停直接写入 Params.xml，不经过加载器的部署检查。允许游戏库别名，
             // 但不能沿游戏目录内部的链接写到另一个实例。
-            var managed = Path.GetDirectoryName(LoaderPath)!;
-            RejectLinkedFolder(Path.GetDirectoryName(managed)!);
-            RejectLinkedFolder(managed);
-            RejectLinkedFolder(LoaderPath);
-            if (new FileInfo(Params.ParamsFilePath).LinkTarget is not null)
+            var activeParams = Params;
+            if (NeoUmmActive)
+            {
+                RejectLinkedFolder(Path.Combine(GamePath, "UnityModManager"));
+            }
+            else
+            {
+                var managed = Path.GetDirectoryName(LoaderPath)!;
+                RejectLinkedFolder(Path.GetDirectoryName(managed)!);
+                RejectLinkedFolder(managed);
+                RejectLinkedFolder(LoaderPath);
+            }
+            if (new FileInfo(activeParams.ParamsFilePath).LinkTarget is not null)
             {
                 return new InstallResult(false, "Params.xml 是符号链接，请先检查加载器配置。");
             }
-            var brokenBackup = Params.SetEnabled(mod.Id, enabled);
+            var brokenBackup = activeParams.SetEnabled(mod.Id, enabled);
             var message = enabled ? $"已启用 {mod.DisplayName}。" : $"已禁用 {mod.DisplayName}。";
 
             if (brokenBackup is not null)

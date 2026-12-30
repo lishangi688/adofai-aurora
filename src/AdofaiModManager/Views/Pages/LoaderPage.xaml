@@ -96,6 +96,38 @@
                            Content="卸载加载器"
                            Icon="{ui:SymbolIcon Symbol=Delete24}" />
             </WrapPanel>
+            <TextBlock Style="{StaticResource SectionHeading}" Text="NeoUMM 多加载器（测试版）" />
+            <Border Margin="0,0,0,8" Padding="22,18" Style="{StaticResource Surface}">
+                <StackPanel>
+                    <TextBlock x:Name="NeoStateText" FontSize="16" FontWeight="SemiBold" TextWrapping="Wrap"
+                               Text="未检测到 NeoUMM 运行时" />
+                    <TextBlock x:Name="NeoDetailText"
+                               Margin="0,8,0,12"
+                               LineHeight="22"
+                               Foreground="{DynamicResource MutedBrush}"
+                               TextWrapping="Wrap"
+                               Text="测试功能：NeoUMM 可同时加载 UMM、MelonLoader 和 BepInEx 模组。切换前会备份当前加载器，可随时切回；不会改动 Mods 里的文件。已知问题：ADOFAI Tweaks 的设置菜单可能无法正常显示。" />
+                    <WrapPanel>
+                        <ui:Button x:Name="NeoInstallButton"
+                                   Margin="0,0,8,8"
+                                   Appearance="Primary"
+                                   Click="NeoInstall_Click"
+                                   Content="安装 NeoUMM（测试版）"
+                                   Icon="{ui:SymbolIcon Symbol=ArrowDownload24}" />
+                        <ui:Button x:Name="NeoRollbackButton"
+                                   Margin="0,0,8,8"
+                                   Click="NeoRollback_Click"
+                                   Content="切回之前的加载器"
+                                   Icon="{ui:SymbolIcon Symbol=ArrowUndo24}" />
+                        <ui:Button x:Name="NeoUninstallButton"
+                                   Margin="0,0,8,8"
+                                   Click="NeoUninstall_Click"
+                                   Content="卸载 NeoUMM"
+                                   Icon="{ui:SymbolIcon Symbol=Delete24}" />
+                    </WrapPanel>
+                </StackPanel>
+            </Border>
+
             <TextBlock Style="{StaticResource SectionHeading}" Text="游戏与目录" />
             <WrapPanel>
                 <ui:Button Margin="0,0,8,8"

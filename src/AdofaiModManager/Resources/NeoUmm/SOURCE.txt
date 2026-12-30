@@ -1,0 +1,5 @@
+﻿NeoUMM v26.1.20
+https://github.com/modlist-org/NeoUMM/tree/v26.1.20
+commit b87fcea336d0c999e7c7dce030f48692bbc2b635
+Runtime files extracted from official neoumm-windows-x64.exe v26.1.20 (SHA256 815545F28F17B43796BFA128CA13AE514F3B0F846864E618C52F4334BFBFC566).
+License: AGPL-3.0-only with Mod/Plugin Linking Exception (see LICENSE-NeoUMM-AGPL-3.0.txt and NOTICE-NeoUMM.txt).

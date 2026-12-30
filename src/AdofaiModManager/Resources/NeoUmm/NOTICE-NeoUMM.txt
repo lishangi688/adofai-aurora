@@ -1,0 +1,56 @@
+NeoUMM is licensed under the GNU Affero General Public License, version 3
+(see LICENSE), with the additional permission below (AGPL-3.0 section 7).
+
+MOD / PLUGIN LINKING EXCEPTION
+
+As a special exception to the terms and conditions of version 3 of the GNU
+Affero General Public License (AGPL-3.0), the copyright holders of this
+Program give you permission to:
+
+1. Create, compile, and distribute independent modifications, plugins, or
+   add-ons ("Mods") that interface with, link against, or call the public
+   APIs of this Program, under any license terms of your choice (including
+   proprietary, permissive, or other copyleft licenses).
+
+2. Distribute this Program alongside such Mods as a combined package,
+   provided that you comply with all requirements of AGPL-3.0 for this
+   Program itself.
+
+This exception does not apply to modified versions of this Program itself.
+If you modify the source code of this Program (other than creating an
+independent Mod via its public APIs), you must license and distribute those
+modifications under the terms of AGPL-3.0.
+
+If you modify this Program, you may extend this exception to your version of
+the Program, but you are not obligated to do so. If you do not wish to do so,
+delete this exception statement from your version.
+
+========================================================================
+
+THIRD-PARTY NOTICES
+
+NeoUMM is based on Unity Mod Manager (https://github.com/newman55/unity-mod-manager),
+which is distributed under the following license. NeoUMM as a whole is licensed
+under the GNU AGPL v3 (see LICENSE).
+
+MIT License
+
+Copyright (c) 2018 newman55
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.

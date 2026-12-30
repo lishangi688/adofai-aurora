@@ -200,7 +200,7 @@ public partial class InstalledModsPage : Page
             + (updatable > 0 ? $"，{updatable} 个可更新" : string.Empty)
             + "）"
             + (string.IsNullOrWhiteSpace(gameVersion) ? string.Empty : $"　·　游戏版本 {gameVersion}")
-            + (service.IsLoaderInstalled ? string.Empty : "　·　⚠ 未检测到 UMM loader");
+            + (service.IsAnyLoaderInstalled ? string.Empty : "　·　⚠ 未检测到可用加载器");
 
         if (_mods.Count == 0)
         {
@@ -325,6 +325,7 @@ public partial class InstalledModsPage : Page
         a.Version == b.Version && a.Author == b.Author && a.GameVersion == b.GameVersion &&
         a.ManagerVersion == b.ManagerVersion && a.RequirementsLabel == b.RequirementsLabel &&
         a.HomePage == b.HomePage && a.Repository == b.Repository && a.IsEnabled == b.IsEnabled &&
+        a.LoaderKind == b.LoaderKind && a.MainDll == b.MainDll &&
         a.UpdateSourceLabel == b.UpdateSourceLabel && a.UpdateStatus == b.UpdateStatus &&
         a.HasUpdate == b.HasUpdate && a.RemoteVersion == b.RemoteVersion &&
         a.UpdateDownloadUrl == b.UpdateDownloadUrl && a.UpdateFileName == b.UpdateFileName &&

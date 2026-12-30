@@ -119,6 +119,11 @@ public sealed class LoaderService
             return new InstallResult(false, $"内核目录不存在：{kernelDirectory}");
         }
 
+        if (new NeoUmmService(this).Detect().Active)
+        {
+            return new InstallResult(false, "当前启用了 NeoUMM 测试版加载器，请先在「UMM 环境」切回之前的加载器，再安装或更新 UMM。");
+        }
+
         // 游戏运行时 winhttp.dll / UnityModManager.dll 都被占用，复制到一半失败会留下新旧混杂的加载器
         if (SteamGameLocator.IsGameRunning())
         {
@@ -414,6 +419,11 @@ public sealed class LoaderService
         if (SteamGameLocator.IsGameRunning())
         {
             return new InstallResult(false, SteamGameLocator.GameRunningMessage);
+        }
+
+        if (new NeoUmmService(this).Detect().Active)
+        {
+            return new InstallResult(false, "当前启用了 NeoUMM 测试版加载器，请使用「卸载 NeoUMM」或先切回之前的加载器。");
         }
 
         using var writeLease = LaunchGate.TryEnterWrite(out var gameRunning);
